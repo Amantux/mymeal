@@ -1,5 +1,5 @@
-import { describe, expect, test, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import { flushPromises, mount as vueMount } from '@vue/test-utils'
 
 // Mock the API + UI store the component pulls in on mount.
 vi.mock('../../api', () => ({
@@ -36,6 +36,23 @@ vi.mock('../../api', () => ({
 vi.mock('../../stores/ui', () => ({ useUI: () => ({ toast: vi.fn(), error: vi.fn() }) }))
 
 import IngredientRows from '../IngredientRows.vue'
+
+// Mount tracking with teardown. The component keeps two debounce timers alive
+// (400 ms suggestion refresh, 200 ms picker search) and only clears them in
+// onBeforeUnmount. A wrapper that outlives its test lets one of those timers
+// fire after the file's jsdom environment is torn down; the re-render it
+// triggers then patches a v-model input against missing DOM globals — an
+// unhandled rejection that fails the whole run even when every assertion
+// passed. Unmounting after each test closes that window.
+const mounted = []
+const mount = (...args) => {
+  const w = vueMount(...args)
+  mounted.push(w)
+  return w
+}
+afterEach(() => {
+  while (mounted.length) mounted.pop().unmount()
+})
 
 const lastEmit = (w) => w.emitted('update:modelValue').at(-1)[0]
 const mountIt = (rows) => mount(IngredientRows, { props: { modelValue: rows } })

@@ -33,5 +33,9 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
+    // Node's experimental Web Storage globals (undefined without
+    // --localstorage-file) shadow jsdom's Storage and crash the useUI store;
+    // this setup file installs an in-memory fallback when that happens.
+    setupFiles: ['./vitest.setup.js'],
   },
 })

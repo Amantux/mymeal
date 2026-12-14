@@ -11,9 +11,9 @@
  *   - the card never uses a word a reader could take as a clearance.
  *   - an engine failure is stated, not rendered as an empty panel.
  */
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount as vueMount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -39,6 +39,19 @@ vi.mock('../../api', () => ({
 }))
 
 import RecipeDetail from '../RecipeDetail.vue'
+
+// Unmount every mount after its test — see the note in IngredientRows.spec.js
+// for the teardown race this closes (live instances + v-model inputs + a
+// pending fetch resolving after the environment is gone).
+const mounted = []
+const mount = (...args) => {
+  const w = vueMount(...args)
+  mounted.push(w)
+  return w
+}
+afterEach(() => {
+  while (mounted.length) mounted.pop().unmount()
+})
 
 const RECIPE = {
   id: 'r1', slug: 'r1', name: 'Test Recipe', servings: 2, ingredients: [],

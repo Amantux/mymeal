@@ -142,7 +142,14 @@ const nutritionProvenance = computed(() => {
   if (r.nutritionSource === 'manual') return 'Entered by hand'
   return 'Source unknown \u2014 saved before figures recorded where they came from'
 })
-function resetServings() { viewServings.value = recipe.value?.servings || null }
+// "Back to base" is a commit like any other, so it is remembered too: the
+// store then holds the recipe's own count and the next open starts unscaled,
+// instead of resurrecting a scale the reader explicitly dropped.
+function resetServings() {
+  const base = recipe.value?.servings
+  if (base) commitServings(base)
+  else viewServings.value = null // no base count: nothing to remember
+}
 
 // Split the ingredient into what you scan (the amount) and what you read (the
 // rest), losing nothing. `restText` is `display` minus its leading amount, so
@@ -191,10 +198,33 @@ function splitOne(ing) {
   }
   return { ...extra, food: rest, note: '', weight }
 }
+// The recipe's own line per ingredient id — the "was X" source for scaled
+// rows. Built from the BASE payload only: scaled rows overwrite `display`
+// with the scaled line, so a map built from them would say "was 400 ml"
+// beside "400 ml".
+const baseDisplayById = computed(() => {
+  const m = new Map()
+  for (const ing of recipe.value?.ingredients || []) {
+    if (ing.id != null && ing.display) m.set(ing.id, ing.display)
+  }
+  return m
+})
 // Mapped once per render rather than calling the splitter twice per row in the
 // template (once for the food, once for the note).
 const shownRows = computed(() => plainIngredients.value.map((ing) => ({
   id: ing.id, section: ing.section || '', ...splitOne(ing),
+  // The base line, VERBATIM, only while the view is scaled AND the backend
+  // marked this row as one whose amount actually moved (`scaled === true` —
+  // set only when scale_line rewrote the text, so "Salt to taste" and every
+  // line it declined carry no hint, and weight-only views set no flag at
+  // all). Joined by id, never by position or text: an edit between the two
+  // payloads must not shift a hint onto the wrong row. No client-side
+  // quantity math anywhere — the hint is the base `display` string as the
+  // serializer wrote it, and the word "was", not a colour, carries the
+  // difference.
+  was: isScaledView.value && ing.scaled === true
+    ? baseDisplayById.value.get(ing.id) || ''
+    : '',
 })))
 // Consecutive rows sharing a section render under one sub-heading. Grouping is
 // by adjacency, never by sorting: the author's order is the recipe's order.
@@ -272,6 +302,154 @@ async function refreshView() {
 }
 watch([viewServings, useWeight], refreshView)
 
+// --- Serving controls -------------------------------------------------------
+//
+// Three ways to choose the serving count — the 1x/2x/4x presets, the stepper,
+// and the typed field — and exactly ONE function that writes viewServings.
+// The watch above is the only fetch trigger, so every control reuses it: a
+// commit fires at most the one existing ?servings= request, keystrokes fire
+// none. This is also the single hook point where the "remember the last
+// scale" task adds persistence — keep it one function.
+
+const SERVING_PRESETS = [1, 2, 4]
+
+// --- Remembering the last committed count (per recipe) -----------------------
+//
+// The key follows the app's existing localStorage convention (mymeal_token,
+// mymeal_theme — `mymeal_` prefix, snake_case). The write lives inside
+// commitServings below — the one validated commit path — so a partial or
+// invalid entry is never stored; the read is wrapped because storage throws
+// outright in some private-mode browsers.
+
+function servingsStoreKey() {
+  return `mymeal_recipe_servings_${route.params.id}`
+}
+
+// One validator for both sources (the stored value and the URL's ?servings=):
+// integer-shaped strings only, clamped to >= 1. Anything else — 'abc', '1.5',
+// '1e5', '', an array from a repeated param — is null: a stale or hand-edited
+// value must never seed a view the controls did not choose.
+function parseServings(raw) {
+  const s = raw == null ? '' : String(raw).trim()
+  if (!/^[+-]?\d+$/.test(s)) return null
+  const n = Number(s)
+  return Number.isSafeInteger(n) ? Math.max(1, n) : null
+}
+
+function storedServings() {
+  try {
+    return parseServings(localStorage.getItem(servingsStoreKey()))
+  } catch {
+    return null // private mode / storage blocked: the view simply starts at base
+  }
+}
+
+function rememberServings(n) {
+  // A write gate, not just the field's: only a committed integer >= 1 is ever
+  // stored, so no code path can leave a partial entry behind.
+  if (!Number.isSafeInteger(n) || n < 1) return
+  try {
+    localStorage.setItem(servingsStoreKey(), String(n))
+  } catch {
+    /* private mode: remembering is a convenience, not a requirement */
+  }
+}
+
+function commitServings(n) {
+  const v = Math.max(1, n)
+  viewServings.value = v
+  rememberServings(v)
+}
+
+// The multiplier is DERIVED (viewServings / base), never stored: two refs
+// answering "what scale is this?" are two answers waiting to disagree.
+// null when the count matches no preset — a typed 3 on a base-2 recipe must
+// leave every preset unpressed, not snap to the nearest.
+const currentServings = computed(() => viewServings.value || recipe.value?.servings || 0)
+const activePreset = computed(() => {
+  const base = recipe.value?.servings
+  if (!base || !currentServings.value) return null
+  return SERVING_PRESETS.find((k) => base * k === currentServings.value) ?? null
+})
+
+// Presets are ONE tab stop (roving tabindex): Tab lands on the group once,
+// arrows walk within it, Enter/Space (native button behaviour) commits. The
+// tabbable button follows focus, and follows the active preset whenever a
+// commit moves it — so Shift+Tab always returns to the last one touched.
+const presetFocus = ref(0)
+watch(activePreset, (a) => {
+  if (a != null) presetFocus.value = SERVING_PRESETS.indexOf(a)
+})
+
+function applyPreset(k, i) {
+  presetFocus.value = i
+  commitServings(recipe.value.servings * k)
+}
+
+function onPresetKeydown(e, i) {
+  const n = SERVING_PRESETS.length
+  let idx
+  if (e.key === 'ArrowRight') idx = (i + 1) % n
+  else if (e.key === 'ArrowLeft') idx = (i - 1 + n) % n
+  else if (e.key === 'Home') idx = 0
+  else if (e.key === 'End') idx = n - 1
+  else return
+  e.preventDefault()
+  presetFocus.value = idx
+  // tabindex is reactive, but the element already exists — move focus now.
+  e.currentTarget?.closest('.scale-presets')?.querySelectorAll('button')[idx]?.focus()
+}
+
+// The field's text. Mirrors the committed count whenever that count changes;
+// while the reader is typing it holds the draft instead (Enter/blur commit,
+// Escape reverts).
+const servingsText = ref('')
+watch(currentServings, (n) => { servingsText.value = n ? String(n) : '' })
+
+// Double-click selects the value AND switches the field to digits-only for the
+// rest of that editing session: the select-then-type gesture is a replacement,
+// and a replacement must not be able to leave "2." or "12abc" in the box.
+// Blur ends the session — the next focus is a fresh edit, and the commit-time
+// validation below is the gate that matters either way.
+let servingsReplaceMode = false
+
+function onServingsDblclick(e) {
+  servingsReplaceMode = true
+  e.target.select()
+}
+
+function onServingsInput(e) {
+  let v = e.target.value
+  if (servingsReplaceMode) {
+    const digits = v.replace(/\D+/g, '')
+    if (digits !== v) e.target.value = digits
+    v = digits
+  }
+  servingsText.value = v
+}
+
+// The ONE validation gate for the field: an integer >= 1. Anything else —
+// '1.5', 'abc', '', '0', '-1', '1e5' — reverts the text to the last committed
+// count and touches nothing else: no fetch, no state change.
+function commitServingsText() {
+  const raw = servingsText.value.trim()
+  if (/^\d+$/.test(raw) && Number(raw) >= 1) {
+    commitServings(Number(raw))
+    servingsText.value = String(Number(raw)) // normalizes '007', even if the count didn't move
+  } else {
+    revertServingsText()
+  }
+}
+
+function revertServingsText() {
+  servingsText.value = currentServings.value ? String(currentServings.value) : ''
+}
+
+function onServingsBlur() {
+  servingsReplaceMode = false
+  commitServingsText() // Enter keeps focus (mid-edit); blur is the session's end.
+}
+
 // Edit buffers (ingredients/steps edited as one line per row).
 const form = ref({})
 const editIngredients = ref([]) // structured rows for the edit-mode editor
@@ -337,11 +515,26 @@ async function tidyIngredients() {
 }
 const editSteps = ref([]) // [{title, text}]
 
+// The FIRST load seeds the view: the URL's ?servings= wins (a link the reader
+// followed), then the last count committed for THIS recipe, then the recipe's
+// own base. Seeding happens before the initial refresh, so restore costs no
+// fetch beyond the one ?servings= request the seeded view makes anyway — and
+// only when a base count exists at all (without one the scale controls never
+// render, so there is no choice to remember). Later loads — promoting a
+// version, a media change — keep resetting to base: the stored count is a
+// memory of the reader's choice, not something a re-read should re-apply.
+let viewSeeded = false
+
 async function load() {
   loading.value = true
   try {
     recipe.value = await api.get(`/recipes/${route.params.id}`)
-    viewServings.value = recipe.value.servings || null // reset the view to base
+    const base = recipe.value.servings || null
+    viewServings.value =
+      !viewSeeded && base
+        ? parseServings(route.query.servings) ?? storedServings() ?? base
+        : base
+    viewSeeded = true
     useWeight.value = false
     scaled.value = null
   } catch (e) {
@@ -1212,12 +1405,39 @@ const imageSrc = computed(() =>
           <div class="grow"></div>
           <div v-if="recipe.ingredients.length" class="ing-tools">
             <template v-if="recipe.servings">
-              <button class="secondary sm" aria-label="Fewer servings"
-                @click="viewServings = Math.max(1, (viewServings || recipe.servings) - 1)">−</button>
-              <span class="tnum" style="min-width:5ch;text-align:center"
-                :title="`${viewServings || recipe.servings} servings`">🍽 {{ viewServings || recipe.servings }}</span>
-              <button class="secondary sm" aria-label="More servings"
-                @click="viewServings = (viewServings || recipe.servings) + 1">＋</button>
+              <!-- One toolbar, three ways to pick the count — presets, stepper,
+                   typed field — all through commitServings(), the one writer of
+                   viewServings and the one hook a persistence task will add.
+                   Presets and stepper are wrapped as units so the row wraps
+                   BETWEEN them at phone width, never inside the stepper. -->
+              <div class="scale-presets" role="group" aria-label="Scale presets">
+                <button v-for="(k, i) in SERVING_PRESETS" :key="k" type="button"
+                        class="secondary sm" :class="{ active: activePreset === k }"
+                        :aria-pressed="String(activePreset === k)"
+                        :aria-label="`${k}x, ${recipe.servings * k} servings`"
+                        :tabindex="i === presetFocus ? 0 : -1"
+                        @click="applyPreset(k, i)"
+                        @keydown="onPresetKeydown($event, i)">{{ k }}x</button>
+              </div>
+              <div class="servings-stepper">
+                <button type="button" class="secondary sm" aria-label="Fewer servings"
+                  @click="commitServings((viewServings || recipe.servings) - 1)">−</button>
+                <!-- type=text, NOT number: number inputs accept 1e5 and 1.5 and
+                     change value on scroll — every one of them a servings count
+                     this field must never hold. Validation owns the rest. -->
+                <label class="field servings-field">
+                  <span>Servings</span>
+                  <input type="text" inputmode="numeric" autocomplete="off"
+                         :value="servingsText"
+                         @input="onServingsInput"
+                         @keydown.enter="commitServingsText"
+                         @keydown.esc="revertServingsText"
+                         @blur="onServingsBlur"
+                         @dblclick="onServingsDblclick" />
+                </label>
+                <button type="button" class="secondary sm" aria-label="More servings"
+                  @click="commitServings((viewServings || recipe.servings) + 1)">＋</button>
+              </div>
             </template>
             <button class="secondary sm" :class="{ active: useWeight }"
               :aria-pressed="useWeight" @click="useWeight = !useWeight">⚖️ Weights</button>
@@ -1256,7 +1476,8 @@ const imageSrc = computed(() =>
                 }}<span v-if="row.alt" class="ing-alt">or {{ row.alt }}</span
                 ><span v-if="row.optional" class="ing-alt">· optional</span
                 ><span v-if="row.weight" class="ing-weight">{{ row.weight }}</span
-                ><span v-if="row.note" class="ing-note">· {{ row.note }}</span></span>
+                ><span v-if="row.note" class="ing-note">· {{ row.note }}</span
+                ><span v-if="row.was" class="ing-was">· was {{ row.was }}</span></span>
             </li>
           </template>
         </ul>
@@ -1695,7 +1916,7 @@ const imageSrc = computed(() =>
    inheriting generic `button.sm` at ~31px — under the 44px touch guidance and
    only 8px apart. Sized here rather than by changing `.sm`, which is doing its
    job in dense desktop toolbars elsewhere. */
-.ing-tools { display: flex; align-items: center; gap: 8px; }
+.ing-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .ing-tools button { min-height: 40px; min-width: 40px; padding: 8px 14px; font-size: 0.9rem; }
 @media (max-width: 620px) { .ing-tools button { min-height: 44px; min-width: 44px; } }
 /* A pressed VIEW TOGGLE, not a primary action: filled with the accent it won the
@@ -1704,6 +1925,17 @@ const imageSrc = computed(() =>
    It also turned the ⚖️ glyph muddy, since emoji ignore currentColor. */
 .ing-tools .active {
   background: var(--surface-2); border-color: var(--text); font-weight: 600;
+}
+/* The presets are one unit and the stepper is one unit, so at phone width the
+   row wraps BETWEEN them — never inside the stepper, where a − separated from
+   its ＋ reads as two buttons that lost their number. Right-aligned when it
+   wraps, the same bargain .head-actions makes. */
+.scale-presets { display: inline-flex; gap: 6px; }
+.servings-stepper { display: inline-flex; align-items: center; gap: 8px; }
+label.servings-field { margin: 0; }
+.servings-field input {
+  width: 5ch; min-width: 44px; text-align: center; padding: 9px 6px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* The ingredient list is the one surface people read mid-cook, at arm's length,
@@ -1792,6 +2024,10 @@ const imageSrc = computed(() =>
    generated content, so copying a row yields readable text. */
 .ing-note { color: var(--muted); margin-left: 6px; }
 .ing-weight { color: var(--muted); margin-left: 6px; }
+/* The base line behind a scaled amount ("· was 200 ml milk"). The WORDS
+   carry the difference — muted like the other asides, never colour-alone, so
+   the hint survives monochrome, colour-blindness and print. */
+.ing-was { color: var(--muted); margin-left: 6px; }
 /* Annotations lifted out of the food name — the alternative measure ("or 1/2
    tsp") and "optional". ONE class for both, deliberately: they are the same
    kind of thing (a property of the ingredient, not part of its name) and giving
