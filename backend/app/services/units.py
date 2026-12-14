@@ -196,6 +196,11 @@ _APPROXIMATORS = (
     "a scant", "scant", "heaping", "heaped", "generous", "a generous",
 )
 
+# The hedge scale_line writes when IT is the one making an amount approximate
+# (see _smallest_rendered): the word a recipe author would have written, and the
+# one _APPROXIMATORS already teaches the parser to read back out of a line.
+_APPROXIMATOR_WORD = "About"
+
 # "1 (14.5 oz) can diced tomatoes" — the bracketed pack size sits between the
 # count and the unit and blocked the unit match. Skipped when looking for the
 # unit; left in the food text, where a cook expects to read it.
@@ -550,6 +555,11 @@ def pluralize_unit(unit: str | None, qty: float | None) -> str:
     return _PLURALS.get(u, u)
 
 
+# The finest fraction format_qty will print. Shared with _smallest_rendered,
+# which clamps a scaled line up to it rather than let the line render as zero.
+_FRACTION_DENOMINATOR = 8
+
+
 def format_qty(value: float) -> str:
     """Render a quantity for display: nearest common fraction for small values,
     otherwise a tidy decimal."""
@@ -557,7 +567,7 @@ def format_qty(value: float) -> str:
         return ""
     if value <= 0:
         return "0"
-    frac = Fraction(value).limit_denominator(8)
+    frac = Fraction(value).limit_denominator(_FRACTION_DENOMINATOR)
     if abs(float(frac) - value) < 0.02 and frac.denominator != 1:
         whole, rem = divmod(frac, 1)
         return (f"{int(whole)} {rem}" if whole else str(rem))
@@ -595,6 +605,26 @@ def format_qty_for_unit(value: float, unit: str | None) -> str:
     if places == 0 and value < 1:
         return f"{round(value, 1):g}"
     return f"{round(value, places):g}"
+
+
+def _smallest_rendered(unit: str | None) -> float:
+    """The smallest positive amount :func:`format_qty_for_unit` will PRINT for
+    ``unit`` — the floor a scaled line is clamped up to instead of rendering
+    "0 g salt".
+
+    Taken from the same precision the renderer uses, never invented: the metric
+    step is the unit's places in _DECIMAL_UNITS, and it is never coarser than the
+    one decimal that function keeps below 1 (a fraction of a gram rounds away,
+    a tenth of one does not). Everything else is written as a fraction, so the
+    floor is format_qty's finest step, 1/8.
+
+    A COUNT never gets here: round_count already floors a positive count at one
+    increment (0.5 at worst), which is far above either floor.
+    """
+    places = _DECIMAL_UNITS.get(canonical_unit(unit) or unit)
+    if places is None:
+        return 1 / _FRACTION_DENOMINATOR
+    return 10 ** -max(places, 1)
 
 
 # --- Rounding a scaled COUNT -------------------------------------------------
@@ -874,6 +904,24 @@ def split_amount(display: str, quantity: float | None = None) -> tuple[str, str,
             pluralize_unit(p["unit"], round(qty, 2)), p["rest"])
 
 
+def _scale_amount(qty: float, factor: float, unit: str | None,
+                  food_text: str = "") -> tuple[float, bool]:
+    """``(amount, clamped)`` for one quantity of a scaled line.
+
+    The count policy first (round_count), then a floor: a line that still lists
+    the ingredient may not render "0 g salt" however small the factor, so an
+    amount that would print as zero is clamped up to the smallest amount the
+    display can express for that unit — see _smallest_rendered. ``clamped``
+    means the number is no longer arithmetic, which is what scale_line turns
+    into the "About" hedge instead of presenting a made-up amount as exact.
+    """
+    scaled = round_count(qty * factor, unit, food_text)
+    floor = _smallest_rendered(unit)
+    if 0 < scaled < floor:
+        return floor, True
+    return scaled, False
+
+
 def scale_line(text: str, factor: float) -> str:
     """Return the ingredient line with its leading quantity multiplied by
     ``factor``. Lines with no parseable quantity are returned unchanged."""
@@ -888,7 +936,8 @@ def scale_line(text: str, factor: float) -> str:
     # factor, and it is deliberately NOT applied to an unscaled line: a cook who
     # typed "1.5 eggs" meant it, and rewriting what they typed is a different
     # (and unasked-for) behaviour from rounding what WE computed.
-    scaled = round_count(parsed["qty"] * factor, parsed["unit"], parsed["rest"])
+    scaled, clamped = _scale_amount(parsed["qty"], factor, parsed["unit"],
+                                    parsed["rest"])
     new_qty = format_qty_for_unit(scaled, parsed["unit"])
     # Scale BOTH ends of a range. Only the display text grows a range here — the
     # structured quantity stays the low end (see parse_line), so shopping
@@ -897,7 +946,8 @@ def scale_line(text: str, factor: float) -> str:
     # regex and silently destroyed.
     hi = parsed.get("range_hi")
     if hi is not None:
-        hi = round_count(hi * factor, parsed["unit"], parsed["rest"])
+        hi, hi_clamped = _scale_amount(hi, factor, parsed["unit"], parsed["rest"])
+        clamped = clamped or hi_clamped
         new_qty = f"{new_qty}-{format_qty_for_unit(hi, parsed['unit'])}"
     # Pluralize on the value we actually RENDER, not the raw product: format_qty
     # rounds, so 1.0003 prints "1" and an exact comparison would print "1 cups".
@@ -918,9 +968,10 @@ def scale_line(text: str, factor: float) -> str:
     if alt:
         ap = parse_line(alt)
         if ap["qty"] is not None:
-            alt = _render_measure(
-                round_count(ap["qty"] * factor, ap["unit"], parsed["rest"]),
-                ap["unit"])
+            alt_qty, alt_clamped = _scale_amount(ap["qty"], factor, ap["unit"],
+                                                 parsed["rest"])
+            clamped = clamped or alt_clamped
+            alt = _render_measure(alt_qty, ap["unit"])
     tail = " ".join(p for p in (unit_text, rest) if p)
     if alt:
         tail = f"{tail} or {alt}"
@@ -931,8 +982,14 @@ def scale_line(text: str, factor: float) -> str:
         tail = f"{tail}, optional"
     # Restore whatever sat in front of the quantity — "About" (the amount is
     # still approximate after scaling) or a leading "(optional)" bracket. Goes
-    # back at the FRONT, where the user wrote it.
-    head = f"{parsed['prefix']} " if parsed.get("prefix") else ""
+    # back at the FRONT, where the user wrote it. A clamp of ours is the one
+    # case where WE are the reason the number is approximate, so it earns the
+    # same hedge; an author who already wrote one keeps their own word.
+    # (_split_approximator wants a trailing space to see the word as a word.)
+    prefix = parsed.get("prefix") or ""
+    if clamped and not _split_approximator(f"{prefix} ")[0]:
+        prefix = f"{_APPROXIMATOR_WORD} {prefix}".strip()
+    head = f"{prefix} " if prefix else ""
     return f"{head}{new_qty} {tail}".strip()
 
 

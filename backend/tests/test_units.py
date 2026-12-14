@@ -541,6 +541,72 @@ def test_a_real_measure_keeps_its_arithmetic(line, factor, expected):
     assert units.scale_line(line, factor) == expected
 
 
+@pytest.mark.parametrize("line,factor,expected", [
+    # One 4x case per unit FAMILY, because the four families leave scale_line by
+    # three different doors: the metric decimal renderer, the fraction renderer,
+    # and round_count's count tiers. x1.5 is covered above and at the API level
+    # (test_ingredient_editor.py); x4 is where a family that silently loses its
+    # multiplier — or stops pluralizing, or rounds a fraction off — shows.
+    ("125 g butter", 4, "500 g butter"),
+    ("200 ml milk", 4, "800 ml milk"),
+    ("1/2 tsp salt", 4, "2 tsp salt"),
+    ("1 tbsp oil", 4, "4 tbsp oil"),
+    ("1/2 cup flour", 4, "2 cups flour"),        # AND the unit turns plural
+    ("1 egg", 4, "4 eggs"),                     # bare count: the FOOD pluralizes
+    ("2 cloves garlic", 4, "8 cloves garlic"),  # count unit: the unit carries it
+])
+def test_quadrupling_lands_in_the_right_notational_family(line, factor, expected):
+    assert units.scale_line(line, factor) == expected
+
+
+@pytest.mark.parametrize("line,factor,expected", [
+    # The defect: scale_line("1 g salt", 0.02) printed "0 g salt" — an ingredient
+    # the recipe still calls for, displayed as none of it. The clamp goes to the
+    # smallest amount the renderer can express for that unit (see
+    # _smallest_rendered): the unit's own decimal places, never coarser than the
+    # one decimal it keeps below 1, and 1/8 for everything written in fractions.
+    ("1 g salt", 0.02, "About 0.1 g salt"),
+    ("1 ml vanilla", 0.02, "About 0.1 ml vanilla"),
+    ("1 kg flour", 0.0001, "About 0.01 kg flour"),   # two decimal places
+    ("1 tsp salt", 0.001, "About 1/8 tsp salt"),
+    ("1 tbsp oil", 0.001, "About 1/8 tbsp oil"),
+    ("1 cup flour", 0.001, "About 1/8 cup flour"),
+    # An unknown unit has no precision of its own, so it takes the fraction step
+    # rather than the metric one — and must not fall through to "0 dl cream".
+    ("2 dl cream", 0.001, "About 1/8 dl cream"),
+])
+def test_a_shrunken_amount_is_clamped_to_the_smallest_readable_one(
+        line, factor, expected):
+    out = units.scale_line(line, factor)
+    assert out == expected
+    # Both halves of the invariant, stated as such: something is still asked
+    # for, and the line says so is approximate rather than presenting a made-up
+    # number as arithmetic.
+    assert units.parse_line(out)["qty"] > 0
+    assert out.startswith("About ")
+
+
+def test_a_count_is_floored_by_round_count_and_not_by_the_zero_clamp():
+    """A count already never reaches zero — round_count floors it at one
+    increment — so the clamp must not be what saves it, and must not hedge a
+    number that IS arithmetic."""
+    assert units.scale_line("3 eggs", 0.001) == "1 egg"
+    assert units.scale_line("2 cloves garlic", 0.001) == "1 clove garlic"
+
+
+def test_a_clamped_amount_does_not_double_the_authors_own_hedge():
+    assert units.scale_line("about 1 g salt", 0.02) == "about 0.1 g salt"
+    # ...and a lifted-out bracket still comes back in front, behind the hedge.
+    assert units.scale_line("(optional) 1 g salt", 0.02) \
+        == "About (optional) 0.1 g salt"
+
+
+def test_a_factor_of_one_leaves_the_finest_fraction_exactly_as_written():
+    """"1/8 tsp" is the finest step format_qty will print. A factor of 1 must
+    hand the line back untouched rather than re-render it as "0.13"."""
+    assert units.scale_line("1/8 tsp salt", 1.0) == "1/8 tsp salt"
+
+
 def test_rounding_never_touches_a_quantity_the_cook_typed():
     """Only amounts WE computed are rounded. A cook who typed "1.5 eggs" meant
     it, and an unscaled render must not rewrite their own line."""
