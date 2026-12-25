@@ -84,17 +84,30 @@ vinegar") is untouched.
 
 **A line that states no amount asks only that the food be there.** "Salt, to
 taste", "olive oil, for frying", "flour, for dusting": there is no quantity to
-fall short of, so having the food — any lot, by identity or by name, a
-presence-only lot included — satisfies the line. Most real recipes carry such
-a line, and treating it as `unknown` meant almost nothing was ever `canMake`.
-It is reported as `quantity: "enough"` with `basis: "no_amount_required"`, so
-the three states stay three and no consumer is told a comparison happened; it
-spends nothing from the lot ledger. Not on hand, it is missing like any other
-line. The rule is deliberately narrow — **no amount stated**, not "no amount
-understood": a numeral anywhere in the line ("a 400g tin of tomatoes", "juice
-of 1 lemon") is a stated amount the parser did not structure, and a stated
-amount that cannot be compared is `unknown`. Number *words* ("two eggs", "half
-a lemon") are not seen as amounts and do read as amountless.
+fall short of, so having the food satisfies the line. Most real recipes carry
+such a line, and treating it as `unknown` meant almost nothing was ever
+`canMake`. It is reported as `quantity: "enough"` with `basis:
+"no_amount_required"`, so the three states stay three and no consumer is told a
+comparison happened; it spends nothing from the lot ledger. Two things are said
+exactly, because presence standing in for an amount is the easiest way for this
+feature to lie:
+
+- *What states no amount.* Not "no number was parsed". The line must have no
+  numeral anywhere ("a 400g tin of tomatoes", "juice of 1 lemon" state one the
+  parser did not structure) **and its text must be the food and nothing else**
+  — nothing dropped on the way to the canonical name but preparation and
+  grade. "Two dozen eggs", "a pound of butter", "half a lemon", "cup of sugar"
+  carry their amount in words; those words are exactly what canonicalising
+  drops, so the same test that decides whether a bare number counts the food
+  decides this. A stated amount that cannot be read is `unknown`. The price:
+  a variety word reads the same way, so "sea salt, to taste" is `unknown`.
+- *What having it means.* At least one matched lot — by identity or by name, a
+  presence-only lot included — that is not a confident zero and not of Edibl's
+  kind `unknown` ("we don't even know if we have it"). Only zeros: `short`.
+  Only zeros and unknown-kind lots: `unknown`. An Edibl too old to send
+  `quantityKind` cannot say `unknown`, so its lots count unless they are zero.
+
+Not on hand, the line is missing like any other.
 
 **Three states; `unknown` is never `enough`.** Per ingredient: `enough`,
 `short` (with `shortBy` in the recipe's unit), or `unknown`. A recipe is

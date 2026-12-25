@@ -189,7 +189,9 @@ def _need(ing, mult: float) -> tuple[bool, float | None, str | None]:
     that is not finite, or one in the text that never made it into the
     structured row ("a 400g tin of tomatoes", "juice of 1 lemon") — asked for
     a quantity nobody here can check, and that is ``unknown``. So any numeral
-    in the line counts as stated; only a line with none is amountless.
+    in the line counts as stated. That is half the test, and only half: "two
+    dozen eggs" and "a pound of butter" contain no numeral. The caller applies
+    the other half — the text must BE the food (``_text_is_the_food``).
 
     ``amount`` is None whenever there is no usable number. ``unit`` is None for
     a bare count ("2 eggs"), a canonical unit where ``units`` knows the word,
@@ -209,22 +211,30 @@ def _need(ing, mult: float) -> tuple[bool, float | None, str | None]:
     unit = units.canonical_unit(name) or name.strip().lower() or None
     if unit == "count":
         # A unit row that says "count" is a bare count, and must face the same
-        # question a bare count does (`_counts_the_food`) rather than slip past
+        # question a bare count does (`_text_is_the_food`) rather than slip past
         # it by spelling Edibl's own unit.
         unit = None
     return stated, (qty if qty and qty > 0 else None), unit
 
 
-def _counts_the_food(ing, text: str) -> bool:
-    """Whether a bare number in front of `text` counts the FOOD itself.
-
-    "2 eggs" does. "2 dozen eggs", "3 rashers bacon", "1 loaf bread" and
-    "1 14oz can tomatoes" do not — the number counts dozens, rashers, loaves
-    and cans, and two of those are not two of whatever Edibl counted. So the
-    text has to BE the food: nothing dropped on the way to its canonical name
-    but preparation and grade, and that name one the lexicon knows — or, for a
+def _text_is_the_food(ing, text: str) -> bool:
+    """Whether `text` — the line minus its parsed amount — names the food and
+    nothing else: nothing dropped on the way to its canonical name but
+    preparation and grade, and that name one the lexicon knows — or, for a
     food it has never heard of, the name on the ingredient's own food row.
-    Anything else is not comparable, which reports ``unknown``.
+
+    Two questions rest on it, and both fail the same way when it is false:
+
+    * Does a bare number count the FOOD? "2 eggs" does. "2 dozen eggs",
+      "3 rashers bacon", "1 loaf bread" and "1 14oz can tomatoes" do not — the
+      number counts dozens, rashers, loaves and cans, and two of those are not
+      two of whatever Edibl counted.
+    * Does a line with no number state NO AMOUNT? "Salt, to taste" does.
+      "Two dozen eggs", "a pound of butter", "half a lemon" and "cup of sugar"
+      do not: the amount is in words this parser does not read, and the words
+      it leaves behind are exactly the ones canonicalising drops.
+
+    False is "not comparable", which reports ``unknown``.
     """
     if food_resolve.dropped_qualifier(text):
         return False
@@ -235,6 +245,31 @@ def _counts_the_food(ing, text: str) -> bool:
         return True
     name = getattr(getattr(ing, "food", None), "name", "") or ""
     return food_resolve.match_key(name) == key
+
+
+def _holds_some(item: dict) -> bool | None:
+    """Whether this lot is the food BEING THERE: True, False, or None when
+    Edibl itself does not know.
+
+    For a line that asks for no amount, having the food is the whole
+    requirement, so what counts as having it has to be said exactly:
+
+    * False — a confident zero. A lot Edibl measured at nothing is a record of
+      something that ran out, not a supply.
+    * None — Edibl's quantity kind ``unknown``: "we don't even know if we have
+      it". (``presence`` is the opposite claim — "there is some" — and is True.)
+    * True — everything else, an unmeasured lot included.
+
+    An Edibl too old to send ``quantityKind`` cannot say ``unknown``, so its
+    lots are True unless they are a zero.
+    """
+    amounts = [_amount(item.get("quantity"))]
+    base = item.get("baseQuantity")
+    if isinstance(base, dict):
+        amounts.append(_amount(base.get("value")))
+    if 0.0 in amounts:
+        return False
+    return None if item.get("quantityKind") == "unknown" else True
 
 
 def _scale_is_a_guess(recipe) -> bool:
@@ -433,17 +468,27 @@ def rank_recipes(recipes: list, on_hand: list[dict]) -> list[dict]:
                     p for p in positions if p not in by_identity
                     and food_reference.declared_states(
                         on_hand[p].get("name") or "") != states)
-                if not stated:
+                is_food = _text_is_the_food(ing, text)
+                if not stated and is_food:
                     # No amount asked for, so there is nothing to compare and
                     # nothing to spend from the ledger: having the food — any
-                    # lot, a presence-only one included — is the requirement.
-                    state, short_by, fraction = "enough", None, 0.0
-                    basis = "no_amount_required"
+                    # lot that is not empty, a presence-only one included — is
+                    # the requirement.
+                    held = {_holds_some(on_hand[p]) for p in positions}
+                    if True in held:
+                        state, short_by, fraction = "enough", None, 0.0
+                        basis = "no_amount_required"
+                    elif None in held:
+                        state, short_by, fraction = "unknown", None, 0.0
+                    else:
+                        state, short_by, fraction = "short", None, 1.0
                 else:
+                    # An amount that is stated in words the parser did not
+                    # read arrives here with no number, and is `unknown`.
                     state, short_by, fraction = _assess(
                         need_qty, need_unit,
                         [(p, on_hand[p]) for p in positions], claimed, grams_of,
-                        counts_food=_counts_the_food(ing, text), unsure=unsure)
+                        counts_food=is_food, unsure=unsure)
                     if state != "unknown":
                         basis = "compared"
             else:

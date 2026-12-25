@@ -129,7 +129,8 @@ def _component(parent, sub, quantity, unit):
                       unit=_Unit(unit), ref_recipe_id=sub.id, ref_recipe=sub)
 
 
-def lot(name, quantity=None, unit="g", *, base=None, key=None, version=VERSION):
+def lot(name, quantity=None, unit="g", *, base=None, key=None, version=VERSION,
+        kind=None):
     """One stock item in the shape `EdiblClient.get_stock()` returns.
 
     `base` is Edibl's `baseQuantity` as `(value, unit)`. Leaving it out is what
@@ -140,6 +141,8 @@ def lot(name, quantity=None, unit="g", *, base=None, key=None, version=VERSION):
         item["baseQuantity"] = {"value": base[0], "unit": base[1]}
     if key is not None:
         item["foodIdentity"] = {"foodKey": key, "datasetVersion": version}
+    if kind is not None:
+        item["quantityKind"] = kind
     return item
 
 
@@ -709,6 +712,105 @@ def test_a_line_with_no_amount_is_satisfied_by_any_lot_even_an_unmeasured_one(
 
     assert (got["onHand"], got["quantity"], got["basis"]) == (
         True, "enough", "no_amount_required")
+
+
+@pytest.mark.parametrize("written", [
+    "salt, to taste", "olive oil, for frying", "flour, for dusting",
+    "butter, for greasing", "fresh basil", "Salt"])
+def test_these_lines_state_no_amount(written):
+    name = written.split(",")[0].replace("fresh ", "")
+    got = line(written, [lot(name.capitalize(), None, "g", kind="presence")])
+
+    assert (got["quantity"], got["basis"]) == ("enough", "no_amount_required")
+
+
+@pytest.mark.parametrize("written, on_shelf", [
+    ("two dozen eggs", count("Eggs", 1)),
+    ("a pound of butter", grams("Butter", 5)),
+    ("two cups flour", grams("Flour", 10)),
+    ("three eggs", count("Eggs", 1)),
+    ("a pint of milk", ml("Milk", 0)),
+    ("a kilo of flour", grams("Flour", 10)),
+    ("cup of sugar", grams("Sugar", 10)),
+    ("dozen eggs", count("Eggs", 1)),
+    ("can of tomatoes", count("Tomatoes", 1)),
+    ("half a lemon", lot("Lemons", None, "count", kind="presence")),
+])
+def test_an_amount_in_words_is_a_stated_amount_not_no_amount(written, on_shelf):
+    """No numeral, and still an amount: it is in words this parser does not
+    read. Presence is not enough for a pound of butter. The words left in
+    front of the food are exactly what canonicalising drops, so the test for
+    "no amount" is the test for "a bare number counts the food": the text has
+    to BE the food."""
+    assert units.parse_line(written)["qty"] is None     # the parser saw none
+
+    (got,) = inventory.rank_recipes([_Recipe("R", [written])], [on_shelf])
+
+    assert [(i["onHand"], i["quantity"], i["basis"])
+            for i in got["ingredients"]] == [(True, "unknown", None)]
+    assert (got["canMake"], got["unknownCount"]) == (False, 1)
+
+
+def test_recipes_written_in_number_words_are_not_makeable_from_scraps():
+    """The two the review found: one egg and five grams of butter made "two
+    dozen eggs, a pound of butter"."""
+    stock = [count("Eggs", 1), grams("Butter", 5), grams("Flour", 10),
+             ml("Milk", 0)]
+    recipes = [_Recipe("Brioche", ["two dozen eggs", "a pound of butter"]),
+               _Recipe("Batter", ["two cups flour", "three eggs",
+                                  "a pint of milk"])]
+
+    ranked = inventory.rank_recipes(recipes, stock)
+
+    assert [(r["name"], r["canMake"], r["unknownCount"]) for r in ranked] == [
+        ("Brioche", False, 2), ("Batter", False, 3)]
+
+
+# --- what counts as having it --------------------------------------------
+
+def test_a_lot_measured_at_zero_is_not_having_the_food():
+    """An empty jar on the shelf is a record of something that ran out."""
+    for empty in (grams("Salt", 0), lot("Salt", 0, "tub"),
+                  lot("Salt", 0, "g", kind="exact")):
+        got = line("salt, to taste", [empty])
+        assert (got["onHand"], got["quantity"], got["basis"], got["shortBy"]) == (
+            True, "short", None, None), empty
+
+    recipe = _Recipe("Chips", ["500 g potatoes", "salt, to taste"])
+    (got,) = inventory.rank_recipes(
+        [recipe], [grams("Potatoes", 1000), grams("Salt", 0)])
+    assert (got["canMake"], got["shortCount"]) == (False, 1)
+
+
+def test_a_lot_edibl_is_not_sure_exists_is_not_having_the_food_either():
+    """Edibl's kind `unknown` is "we don't even know if we have it" — neither
+    there nor gone, so neither enough nor short. `presence` is the opposite
+    claim: there is some."""
+    unsure = line("salt, to taste", [lot("Salt", None, "g", kind="unknown")])
+    assert (unsure["onHand"], unsure["quantity"], unsure["basis"]) == (
+        True, "unknown", None)
+
+    some = line("salt, to taste", [lot("Salt", None, "g", kind="presence")])
+    assert (some["quantity"], some["basis"]) == ("enough", "no_amount_required")
+
+
+def test_one_real_lot_among_empty_and_unsure_ones_is_having_it():
+    stock = [grams("Salt", 0), lot("Salt", None, "g", kind="unknown"),
+             grams("Sea salt", 30)]
+    stock[2]["name"] = "Salt"
+
+    got = line("salt, to taste", stock)
+
+    assert (got["quantity"], got["basis"]) == ("enough", "no_amount_required")
+
+
+def test_an_edibl_too_old_to_send_a_kind_is_taken_at_its_word():
+    """No `quantityKind` to read, so a lot with no number is some of it — as
+    it was. A zero is still a zero."""
+    assert line("salt, to taste", _old_edibl(("Salt", None, "g")))[
+        "basis"] == "no_amount_required"
+    assert line("salt, to taste", _old_edibl(("Salt", 0, "g")))[
+        "quantity"] == "short"
 
 
 def test_a_line_with_no_amount_whose_food_is_not_on_hand_is_still_missing():

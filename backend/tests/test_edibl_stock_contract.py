@@ -94,20 +94,48 @@ def test_absent_means_absent_not_none_and_not_zero(edibl):
     assert (items["Chickpeas"]["quantity"], items["Chickpeas"]["unit"]) == (2.0, "can")
 
 
+_LEGACY = ("name", "quantity", "unit", "expiresAt")
+
+
 def test_an_old_edibl_yields_exactly_the_items_it_always_did(edibl):
     """Four keys, the same four values. Every consumer written against that
     shape — the stock endpoint, the assistant's tools, the matcher's name
-    fallback — sees no difference at all."""
-    items = _stock(edibl, OLD_EDIBL)
+    fallback — sees no difference at all. An Edibl that predates the two new
+    fields does already send `quantityKind`, which rides along beside them."""
+    four = [{"name": row["product"]["name"], "quantity": row["quantity"],
+             "unit": row["unit"], "expiresAt": row["expiryDate"]}
+            for row in OLD_EDIBL["items"]]
 
-    assert items == [
-        {"name": row["product"]["name"], "quantity": row["quantity"],
-         "unit": row["unit"], "expiresAt": row["expiryDate"]}
-        for row in OLD_EDIBL["items"]
-    ]
+    old = _stock(edibl, OLD_EDIBL)
+    assert [{k: i[k] for k in _LEGACY} for i in old] == four
+    assert [set(i) - set(_LEGACY) for i in old] == [{"quantityKind"}] * len(old)
+
+    # An Edibl that sends none of the three yields the four keys and no more.
+    ancient = copy.deepcopy(OLD_EDIBL)
+    for row in ancient["items"]:
+        row.pop("quantityKind")
+    assert _stock(edibl, ancient) == four
+
     # ...and the new Edibl changes nothing about those four.
-    assert [{k: i[k] for k in ("name", "quantity", "unit", "expiresAt")}
-            for i in _stock(edibl, NEW_EDIBL)] == items
+    assert [{k: i[k] for k in _LEGACY} for i in _stock(edibl, NEW_EDIBL)] == four
+
+
+def test_the_quantity_kind_is_kept_when_it_is_one_edibl_defines(edibl):
+    kinds = [i.get("quantityKind") for i in _stock(edibl, NEW_EDIBL)]
+
+    assert kinds == ["exact", "exact", "exact", "exact", "presence", "exact",
+                     "exact"]
+
+
+@pytest.mark.parametrize("kind", ["roughly", "", "UNKNOWN", None, 7, ["unknown"],
+                                  {"kind": "unknown"}])
+def test_a_quantity_kind_edibl_does_not_define_is_dropped(edibl, kind):
+    row = {"product": {"name": "Flour"}, "quantity": 1, "unit": "kg",
+           "quantityKind": kind}
+
+    (item,) = _stock(edibl, {"items": [row]})
+
+    assert "quantityKind" not in item
 
 
 @pytest.mark.parametrize("identity", [

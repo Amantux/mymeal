@@ -32,6 +32,9 @@ _BASE_UNITS = frozenset({"g", "ml", "count"})
 #: another service and ends up as a dict key (Edibl caps its own at the same
 #: width, the column's).
 _KEY_MAX = 128
+#: The quantity kinds Edibl defines (its ADR-0002). Anything else is not one.
+_QUANTITY_KINDS = frozenset({"exact", "estimated", "approximate", "presence",
+                             "unknown"})
 
 
 def _number(value) -> float | None:
@@ -264,15 +267,15 @@ class EdiblClient:
     def get_stock(self) -> dict:
         """Read Edibl's current stock, normalised to myMeal's pantry shape:
         {name, quantity, unit, expiresAt} plus, when Edibl sends them,
-        ``foodIdentity`` and ``baseQuantity``. Returns {configured, reachable,
-        items}.
+        ``foodIdentity``, ``baseQuantity`` and ``quantityKind``. Returns
+        {configured, reachable, items}.
 
-        The two extra keys are the pantry-match contract (Edibl's
+        The extra keys are the pantry-match contract (Edibl's
         docs/integration.md §1a). They are ADDED ONLY WHEN PRESENT AND VALID:
-        an older Edibl sends neither, and the item it produces here is then
-        exactly the four-key item this method has always returned — so every
-        consumer written against that shape, and the matcher's name/presence
-        fallback, see no difference at all.
+        an Edibl old enough to send none of them produces exactly the four-key
+        item this method has always returned — so every consumer written
+        against that shape, and the matcher's name/presence fallback, see no
+        difference at all.
         """
         res = self._get("/api/v1/stock")
         if not res.get("ok"):
@@ -299,6 +302,12 @@ class EdiblClient:
                 item["foodIdentity"] = identity
             if base:
                 item["baseQuantity"] = base
+            # How sure Edibl is of the amount. The matcher reads exactly one
+            # value of it: "unknown" is Edibl saying it does not know whether
+            # there is any, which is not the same as having some.
+            kind = row.get("quantityKind")
+            if isinstance(kind, str) and kind in _QUANTITY_KINDS:
+                item["quantityKind"] = kind
             items.append(item)
         return {"ok": True, "configured": True, "reachable": True, "items": items}
 
