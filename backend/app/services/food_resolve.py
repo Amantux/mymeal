@@ -714,6 +714,11 @@ def _is_functional(qualifier: str) -> bool:
 # "pepper". Without this, "extra virgin olive oil" resolves to plain oil.
 _SEED_BY_LENGTH = sorted(SEED_FOODS, key=lambda n: (-len(n), n))
 
+# Each with the suffix ``normalize`` looks for, folded ONCE. Folding all ~400
+# seed names again on every call was nearly the whole cost of canonicalising a
+# name, and "what can I cook" canonicalises every line of every recipe.
+_SEED_SUFFIXES = tuple((head, " " + fold(head)) for head in _SEED_BY_LENGTH)
+
 
 def normalize(raw: str) -> tuple[str, str, str]:
     """``(food, qualifier, matched_on)`` for a free-text ingredient name.
@@ -736,8 +741,7 @@ def normalize(raw: str) -> tuple[str, str, str]:
         return direct, "", ("exact" if fold(direct) == fold(text) else "alias")
 
     folded = fold(text)
-    for head in _SEED_BY_LENGTH:
-        suffix = " " + fold(head)
+    for head, suffix in _SEED_SUFFIXES:
         if not folded.endswith(suffix):
             continue
         qualifier = folded[: -len(suffix)].strip()
