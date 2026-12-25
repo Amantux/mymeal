@@ -411,6 +411,36 @@ def test_a_bigger_pantry_does_not_mean_more_lookups():
     assert big == small
 
 
+def test_no_food_row_is_read_per_line_per_stocked_key(monkeypatch):
+    """600 keyed lots — more than any memo this module keeps — against twelve
+    lines. Asking whether a line could be one of the stocked keys used to read
+    each key's food row for each line (7,200 reads here, 530,000 for a real
+    recipe book): it is one set intersection now, so the rows read are the few
+    a matched lot is checked against."""
+    recipe = _Recipe("Cake", ["2 tbsp honey", "1 cup milk", "250 g flour",
+                              "100 g butter", "2 eggs", "1 pinch saffron",
+                              "1 onion", "2 carrots", "1 tsp cumin",
+                              "3 cloves garlic", "1 lemon", "200 g rice"])
+    pantry = ([grams("Clear Blossom", 500, key=HONEY)]
+              + [grams(f"Thing {i}", 1, key=f"usda:x{i}") for i in range(600)])
+    ds = food_reference._dataset()
+    read = []
+    real = type(ds).food
+
+    def counting(self, key):
+        read.append(key)
+        return real(self, key)
+
+    monkeypatch.setattr(type(ds), "food", counting)
+    food_reference.reset_cache()
+
+    (ranked,) = inventory.rank_recipes([recipe], pantry)
+
+    assert ranked["ingredients"][0]["matchedOn"] == "identity"
+    assert len(read) <= len(recipe.ingredients)
+    assert food_reference._scope.cache_info().misses == 1
+
+
 def test_a_name_foodcore_does_not_know_has_no_identity():
     assert food_reference.food_identity("dragon fruit") is None
     assert food_reference.food_identity("") is None
