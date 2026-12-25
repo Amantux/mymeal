@@ -16,6 +16,7 @@ Against the old one myMeal must be exactly what it was: name matching, presence
 counting, and no amount ever reported as enough by a conversion it cannot make.
 """
 import copy
+import logging
 import json
 import os
 
@@ -46,10 +47,13 @@ OLD_EDIBL = _without_the_new_fields(NEW_EDIBL)
 @pytest.fixture()
 def edibl(monkeypatch):
     """Serve `payload` (or a status) as Edibl, through the REAL client."""
-    def serve(payload=None, status=200, error=None):
+    def serve(payload=None, status=200, error=None, raw=None):
         def handler(request):
             if error:
                 raise error
+            if raw is not None:
+                return httpx.Response(status, content=raw, headers={
+                    "content-type": "application/json"})
             return httpx.Response(status, json=payload)
 
         transport = httpx.MockTransport(handler)
@@ -477,6 +481,158 @@ def test_the_name_index_agrees_with_the_shipped_dataset_line_for_line(
 
     assert indexed == plain
     assert sum(found is not None for found in indexed.values()) >= 60
+
+
+# ------------------------------------- a body somebody else wrote: shapes
+
+_GOOD = {"product": {"name": "Honey"}, "quantity": 600, "unit": "g",
+         "baseQuantity": {"value": 600, "unit": "g"}}
+
+#: A 200 whose body is JSON and is not a stock response at all.
+_NOT_STOCK = {
+    "a list": [1, 2],
+    "a string": "hello <b>there</b>",
+    "a number": 5,
+    "true": True,
+    "items null": {"items": None},
+    "items a string": {"items": "abc"},
+    "items an object": {"items": {"a": 1}},
+    "items a number": {"items": 7},
+}
+
+#: A stock response with one row that is not a usable row, beside a good one.
+_BAD_ROWS = {
+    "a number": 1,
+    "null": None,
+    "a string": "honey",
+    "a list": [1, 2],
+    "name a number": {"name": 5},
+    "name a list": {"name": ["honey"]},
+    "name an object": {"name": {"a": 1}},
+    "product a string": {"product": "honey"},
+    "product a list": {"product": ["honey"]},
+    "product name a number": {"product": {"name": 5}},
+    "product name a list": {"product": {"name": ["x"]}},
+}
+
+
+def _three_endpoints(client):
+    return (client.post("/api/v1/ai/suggest", json={}),
+            client.post("/api/v1/ai/use-it-up", json={}),
+            client.get("/api/v1/edibl/stock"))
+
+
+@pytest.mark.parametrize("body", _NOT_STOCK.values(), ids=_NOT_STOCK.keys())
+def test_a_body_that_is_not_a_stock_response_is_unavailable_not_a_500(
+        auth_client, edibl, body):
+    _recipe(auth_client, "Honey Milk", ["500 g honey"])
+    edibl(body)
+
+    suggest, use_it_up, stock = _three_endpoints(auth_client)
+
+    assert (suggest.status_code, use_it_up.status_code, stock.status_code) == (
+        200, 200, 502)
+    answer = suggest.get_json()
+    assert (answer["ediblAvailable"], answer["suggestions"]) == (False, [])
+    # The reason is this side's wording; nothing of the body is repeated.
+    assert answer["message"] == ("Edibl answered, but its stock response was "
+                                 "not in the expected form.")
+    assert stock.get_json()["items"] == []
+
+
+@pytest.mark.parametrize("row", _BAD_ROWS.values(), ids=_BAD_ROWS.keys())
+def test_a_row_that_is_not_a_row_is_skipped_and_the_rest_is_used(
+        auth_client, edibl, row):
+    _recipe(auth_client, "Honey Milk", ["500 g honey"])
+    edibl({"items": [row, _GOOD]})
+
+    suggest, use_it_up, stock = _three_endpoints(auth_client)
+
+    assert (suggest.status_code, use_it_up.status_code, stock.status_code) == (
+        200, 200, 200)
+    assert [i["name"] for i in stock.get_json()["items"]] == ["Honey"]
+    (line,) = suggest.get_json()["suggestions"][0]["ingredients"]
+    assert (line["onHand"], line["quantity"]) == (True, "enough")
+
+
+def test_json_nested_too_deep_to_parse_is_not_an_edibl_endpoint(
+        auth_client, edibl):
+    """`json.loads` raises RecursionError, not ValueError, for this."""
+    _recipe(auth_client, "Honey Milk", ["500 g honey"])
+    edibl(raw=b'{"items":' + b"[" * 5000 + b"]" * 5000 + b"}")
+
+    suggest, use_it_up, stock = _three_endpoints(auth_client)
+
+    assert (suggest.status_code, use_it_up.status_code, stock.status_code) == (
+        200, 200, 502)
+    assert suggest.get_json()["ediblAvailable"] is False
+
+
+@pytest.mark.parametrize("body", [b"null", b"{}", b'{"total": 0}',
+                                  b'{"items": []}', b"[]", b"0", b'""'])
+def test_an_empty_body_is_an_empty_pantry_as_it_always_was(edibl, body):
+    edibl(raw=body)
+
+    assert EdiblClient("http://edibl:8080", "t").get_stock() == {
+        "ok": True, "configured": True, "reachable": True, "items": []}
+
+
+# -------------------------------------------- how much stock is too much
+
+def _lots(n):
+    return {"items": [{"product": {"name": f"Thing {i}"}, "quantity": 1,
+                       "unit": "g"} for i in range(n)]}
+
+
+def test_a_pantry_at_the_limit_is_read_and_one_past_it_is_refused(
+        auth_client, edibl, caplog):
+    """Refused whole, never truncated: whatever fell off the end would be
+    reported as missing."""
+    from app.services import edibl as client
+
+    edibl(_lots(client._STOCK_MAX_ROWS))
+    assert len(_stock(edibl, _lots(client._STOCK_MAX_ROWS))) == 5000
+
+    edibl(_lots(client._STOCK_MAX_ROWS + 1))
+    with caplog.at_level(logging.WARNING, logger=client.logger.name):
+        suggest, use_it_up, stock = _three_endpoints(auth_client)
+
+    assert (suggest.status_code, use_it_up.status_code, stock.status_code) == (
+        200, 200, 502)
+    assert suggest.get_json() == {
+        "suggestions": [], "inventorySource": "edibl", "ediblAvailable": False,
+        "message": "Edibl answered, but its stock is too large to use "
+                   "(5001 lots; the limit is 5000)."}
+    assert "stock is too large to use (5001 lots" in caplog.text
+
+
+def test_a_response_past_the_byte_limit_is_refused_before_it_is_parsed(
+        auth_client, edibl, monkeypatch):
+    from app.services import edibl as client
+
+    size = len(httpx.Response(200, json=NEW_EDIBL).content)   # as served
+    edibl(NEW_EDIBL)
+
+    monkeypatch.setattr(client, "_STOCK_MAX_BYTES", size)
+    assert client.EdiblClient("http://edibl:8080", "t").get_stock()["ok"] is True
+
+    monkeypatch.setattr(client, "_STOCK_MAX_BYTES", size - 1)
+    got = client.EdiblClient("http://edibl:8080", "t").get_stock()
+    assert (got["ok"], got["items"], got["unusable"]) == (False, [], True)
+    assert got["error"] == (f"its response is too large to use ({size} bytes; "
+                            f"the limit is {size - 1})")
+    assert auth_client.post("/api/v1/ai/suggest", json={}).get_json()[
+        "ediblAvailable"] is False
+
+
+def test_the_limits_are_generous_for_a_household():
+    """A lot is ~1.4 kB on the wire; 5,000 of them is a quarter of the byte
+    limit, so the row limit is the one a real pantry would meet first."""
+    from app.services import edibl as client
+
+    per_lot = len(json.dumps(NEW_EDIBL).encode()) / len(NEW_EDIBL["items"])
+    assert client._STOCK_MAX_ROWS >= 5000
+    assert client._STOCK_MAX_ROWS * per_lot * 2 < client._STOCK_MAX_BYTES
 
 
 def test_another_households_recipes_are_never_ranked(app, auth_client, edibl):

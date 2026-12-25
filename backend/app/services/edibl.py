@@ -32,6 +32,15 @@ _BASE_UNITS = frozenset({"g", "ml", "count"})
 #: another service and ends up as a dict key (Edibl caps its own at the same
 #: width, the column's).
 _KEY_MAX = 128
+#: The most stock ``get_stock`` will take in. A household's pantry is a few
+#: hundred lots; these are an order of magnitude past a large one, and a long
+#: way short of what pins a worker — every consumer walks the whole list, and
+#: "what can I cook" walks it against every recipe. Past either, the answer is
+#: "unavailable", with the reason logged and shown: truncating instead would
+#: report whatever fell off the end as missing.
+_STOCK_MAX_ROWS = 5000
+_STOCK_MAX_BYTES = 32 * 1024 * 1024
+
 #: The quantity kinds Edibl defines (its ADR-0002). Anything else is not one.
 _QUANTITY_KINDS = frozenset({"exact", "estimated", "approximate", "presence",
                              "unknown"})
@@ -52,6 +61,14 @@ def _number(value) -> float | None:
     except OverflowError:   # json parses an integer of any length
         return None
     return number if math.isfinite(number) else None
+
+
+def _unusable(reason: str) -> dict:
+    """Edibl answered and the answer cannot be used. Logged here, once; the
+    reason is this module's own wording, never the response's."""
+    logger.warning("edibl response rejected: %s", reason)
+    return {"ok": False, "configured": True, "reachable": True,
+            "unusable": True, "error": reason}
 
 
 def _food_identity(row: dict) -> dict | None:
@@ -125,7 +142,7 @@ class EdiblClient:
         # only if Edibl itself runs with auth disabled behind ingress.
         return {"Authorization": f"Bearer {self.token}"} if self.token else {}
 
-    def _finish(self, call) -> dict:
+    def _finish(self, call, max_bytes: int | None = None) -> dict:
         """Run an httpx call and classify the outcome as {ok, reachable, ...}.
 
         `ok` is True ONLY on a 2xx with a body. `reachable` distinguishes
@@ -149,13 +166,18 @@ class EdiblClient:
         try:
             r = call()
             r.raise_for_status()
+            if max_bytes is not None and len(r.content) > max_bytes:
+                return _unusable(
+                    f"its response is too large to use ({len(r.content)} bytes; "
+                    f"the limit is {max_bytes})")
             try:
                 data = r.json()
-            except ValueError:
+            except (ValueError, RecursionError):
                 # A 200 that isn't JSON means the URL points at something that
                 # isn't Edibl (ingress root, captive portal, wrong port). That is
                 # "unreachable", not a 500 — this client's contract is to never
-                # raise at the caller.
+                # raise at the caller. JSON nested past the interpreter's
+                # recursion limit is not something Edibl sends either.
                 logger.warning("edibl returned non-JSON from %s", r.request.url)
                 return {"ok": False, "configured": True, "reachable": False,
                         "error": "not an Edibl endpoint (non-JSON response)"}
@@ -170,10 +192,11 @@ class EdiblClient:
             return {"ok": False, "configured": True, "reachable": False,
                     "error": safe_upstream_detail(exc)}
 
-    def _get(self, path: str, params: dict | None = None) -> dict:
+    def _get(self, path: str, params: dict | None = None,
+             max_bytes: int | None = None) -> dict:
         return self._finish(lambda: httpx.get(
             f"{self.base_url}{path}", params=params,
-            headers=self._headers(), timeout=self.timeout))
+            headers=self._headers(), timeout=self.timeout), max_bytes)
 
     def _post(self, path: str, payload: dict) -> dict:
         return self._finish(lambda: httpx.post(
@@ -256,7 +279,9 @@ class EdiblClient:
         # but did NOT give us inventory, so the feature is unavailable — never
         # rank against a falsely-empty stock and claim Edibl is fine.
         if not stock.get("ok"):
-            if stock.get("reachable"):
+            if stock.get("unusable"):
+                reason = f"Edibl answered, but {stock.get('error')}."
+            elif stock.get("reachable"):
                 reason = (f"Edibl responded with an error ({stock.get('error')}). "
                           "Check MYMEAL_EDIBL_API_TOKEN and that Edibl is healthy.")
             else:
@@ -277,18 +302,38 @@ class EdiblClient:
         against that shape, and the matcher's name/presence fallback, see no
         difference at all.
         """
-        res = self._get("/api/v1/stock")
+        res = self._get("/api/v1/stock", max_bytes=_STOCK_MAX_BYTES)
         if not res.get("ok"):
-            # Reachable-but-errored (401/500) and unreachable both mean "no
-            # usable stock". Carry ok/reachable/error through so callers can
-            # tell the user which it was.
+            # Reachable-but-errored (401/500), unreachable and unusable all
+            # mean "no usable stock". Carry ok/reachable/error through so
+            # callers can tell the user which it was.
             return {"ok": False, "configured": self.configured,
                     "reachable": res.get("reachable", False),
-                    "error": res.get("error"), "items": []}
-        raw = (res.get("data") or {}).get("items", [])
+                    "error": res.get("error"), "items": [],
+                    **({"unusable": True} if res.get("unusable") else {})}
+        # Everything below reads a body somebody else wrote. A reachable Edibl
+        # that sends the wrong shape is unusable, not a 500: a body that is
+        # not an object, or whose `items` is not a list, is not a stock
+        # response; a row that is not an object with a name is skipped like a
+        # blank one. (An empty body — null, {} — is an empty pantry, as it
+        # always was.)
+        data = res.get("data") or {}
+        raw = data.get("items", []) if isinstance(data, dict) else None
+        if not isinstance(raw, list):
+            return {**_unusable("its stock response was not in the expected form"),
+                    "items": []}
+        if len(raw) > _STOCK_MAX_ROWS:
+            return {**_unusable(
+                f"its stock is too large to use ({len(raw)} lots; the limit "
+                f"is {_STOCK_MAX_ROWS})"), "items": []}
         items = []
         for row in raw:
-            name = (row.get("name") or (row.get("product") or {}).get("name") or "").strip()
+            if not isinstance(row, dict):
+                continue
+            product = row.get("product")
+            name = row.get("name") or (
+                product.get("name") if isinstance(product, dict) else None)
+            name = name.strip() if isinstance(name, str) else ""
             if not name:
                 continue
             item = {
