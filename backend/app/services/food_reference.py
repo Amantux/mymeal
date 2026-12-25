@@ -1354,6 +1354,37 @@ def food_identity(food_text: str, settings=None,
         return None
 
 
+def is_a_name_of(food_text: str, food_key: str, settings=None) -> bool:
+    """Whether `food_text`, exactly as written, is a name for the food at
+    `food_key`: every word of it is a word of the name foodcore gives that
+    food, or it is the household word for it.
+
+    Narrower than ``food_identity`` on purpose. That function may fall back to
+    a line's canonical name, which is right for "which food is this" and no
+    use for "is this text ONLY the food": the fallback is exactly where the
+    words that were not the food get dropped. Nothing is canonicalised here.
+
+    False whenever it cannot be shown — no dataset, no index, an unknown key.
+    Never raises.
+    """
+    try:
+        ds = _dataset(settings)
+        index = _name_index(ds) if ds is not None else None
+        position = index.position.get(food_key) if index is not None else None
+        if position is None:
+            return False
+        from foodcore.rules.household_v1 import household_source_id
+
+        text = " ".join((food_text or "").split())
+        household = household_source_id(text)
+        return ((household is not None
+                 and household == index.source_ids[position])
+                or position in index.covering(text))
+    except Exception as exc:  # noqa: BLE001 - a lookup must never break a caller
+        log.debug("foodcore name check failed (%s)", type(exc).__name__)
+        return False
+
+
 def grams_per_for_key(unit: str, food_key: str, settings=None) -> float | None:
     """Grams for ONE volume `unit` of the food at `food_key`, or None.
 

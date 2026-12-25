@@ -13,8 +13,9 @@ Two questions are answered per ingredient, and they are kept apart on purpose:
 **Is it on hand?** By FOOD IDENTITY first: when foodcore names the ingredient's
 food and a stock lot carries the same key from the same dataset snapshot, they
 are the same food whatever either is called ("Tesco Finest Clear Honey" is
-honey). Otherwise by NAME, as canonical foods rather than substrings — exactly
-the rule this module has always had. Each ingredient reports which it was
+honey). Otherwise by NAME, as canonical foods rather than substrings — the rule
+this module has always had, except that an aside no longer needs its comma
+("salt to taste" is salt). Each ingredient reports which it was
 (``matchedOn``), because a key match and a name match are not the same strength
 of evidence and a screen that shows one should be able to say so.
 
@@ -33,7 +34,9 @@ at all: a line that states no amount ("salt, to taste", "olive oil, for
 frying") asks only that the food be there, so having it — any lot that is not
 empty, measured or not — satisfies it. That is ``enough`` with ``basis: "no_amount_required"``,
 never dressed up as ``"compared"``. It applies only when NO amount was stated:
-a line whose amount exists but cannot be compared is still ``unknown``.
+a line whose amount exists but cannot be compared is still ``unknown``. And
+either ``enough`` needs every word of the line accounted for (see "is there
+enough?" below): what cannot be read is not assumed to be harmless.
 
 What makes two amounts comparable is deliberately narrow:
 
@@ -55,6 +58,8 @@ unless its unit is literally the recipe's.
 from __future__ import annotations
 
 import math
+import re
+import unicodedata
 from datetime import date
 
 from . import food_reference, food_resolve, units
@@ -63,6 +68,17 @@ from .components import (component_unit_is_multiple, iter_leaf_ingredients,
 
 #: Edibl's base unit -> the name ``units.dimension`` uses for that dimension.
 _BASE_DIMENSION = {"g": "weight", "ml": "volume", "count": "count"}
+
+#: How far a bracketed conversion may sit from the amount it converts and
+#: still be that amount again: "1 cup (250 ml)", "1 lb (450 g)", "1 oz (30
+#: g)" are all rounded, by up to about a tenth.
+_SAME_MEASURE = 0.15
+
+#: Grams per millilitre of the lightest and heaviest things a recipe measures
+#: by the cup — popped corn and loose herbs at one end, salt at the other —
+#: with room to spare. Not a conversion: only what a weight and a volume
+#: written side by side must lie between to be one amount of ANY food.
+_LIGHTEST_FOOD, _HEAVIEST_FOOD = 0.02, 3.0
 
 #: Amounts within this RELATIVE distance are the same amount.
 #:
@@ -175,9 +191,18 @@ def _ingredient_keys(ing) -> set[str]:
 
 
 def _name_matches(ing, names: dict[str, list[int]]) -> list[int]:
-    """Positions of the on-hand items that are the same food as `ing` BY NAME."""
-    return sorted({pos for key in _ingredient_keys(ing)
-                   for pos in names.get(key, ())})
+    """Positions of the on-hand items that are the same food as `ing` BY NAME.
+
+    A name is canonicalised by dropping what follows a comma, so "salt, to
+    taste" has always been salt and "Salt to taste" never was. The same aside
+    without its comma is the same line, so it is tried with the aside gone.
+    """
+    keys = _ingredient_keys(ing)
+    display = (getattr(ing, "display", "") or "").lower()
+    bare = _ASIDE_RE.sub(" ", display)
+    if bare != display:
+        keys.add(food_resolve.match_key(bare))
+    return sorted({pos for key in keys for pos in names.get(key, ())})
 
 
 def _food_text(ing) -> str:
@@ -198,99 +223,338 @@ def _food_text(ing) -> str:
 
 # --- is there enough? ---------------------------------------------------------
 
-def _need(ing, mult: float) -> tuple[bool, float | None, str | None]:
-    """``(stated, amount, unit)`` the line asks for.
+# ``enough`` is only ever reached by POSITIVE PROOF, and the proof is read off
+# the line AS WRITTEN. Canonicalising a name throws text away — everything
+# after a comma, everything in brackets — and an amount lives in exactly that
+# text as readily as anywhere else: "flour, a pound", "eggs (three)", "200 g
+# butter, plus 50 g for greasing". Recognising the phrasings that state an
+# amount was tried twice and missed the next one each time, so the test is the
+# other way round. Every word of the line has to be accounted for:
+#
+#   * the ONE amount at the front, which must be the amount the row stores;
+#   * the food — a name the lexicon lists, the very name of a lot it matched,
+#     or a name foodcore gives the food;
+#   * words from the closed lists below, none of which can change how much is
+#     asked for.
+#
+# Anything else — a digit, a number in words, a measure, "plus", a word nobody
+# here has heard of — and the line's amount is ``unknown``. A word missing
+# from these lists costs a line its verdict; it can never invent one.
 
-    ``stated`` is whether the recipe states an amount AT ALL, and it is kept
-    apart from ``amount`` because the two ways of having no usable number mean
-    opposite things. "Salt, to taste" states none: it asks for the food, not
-    for a quantity of it. A line whose amount is there but unusable — a number
-    that is not finite, or one in the text that never made it into the
-    structured row ("a 400g tin of tomatoes", "juice of 1 lemon") — asked for
-    a quantity nobody here can check, and that is ``unknown``. So any numeral
-    in the line counts as stated. That is half the test, and only half: "two
-    dozen eggs" and "a pound of butter" contain no numeral. The caller applies
-    the other half — the text must BE the food (``_text_is_the_food``).
+#: Characters that do nothing but separate words.
+_SEPARATORS = frozenset(",;:.()[]'’\"-–—/!")
 
-    ``amount`` is None whenever there is no usable number. ``unit`` is None for
-    a bare count ("2 eggs"), a canonical unit where ``units`` knows the word,
-    and otherwise the word as written, lower-cased: it can still be compared
-    with a lot in the very same unit.
+#: How the food is cut, worked, kept or sized. None of these says how much.
+#: ("Heaped", "packed", "scant" and "generous" are deliberately absent: they
+#: change what a cup holds. So is "whole": see below.)
+_PREPARATION = frozenset({
+    "chopped", "diced", "sliced", "minced", "crushed", "grated", "shredded",
+    "peeled", "trimmed", "halved", "quartered", "cubed", "torn", "beaten",
+    "sifted", "mashed", "zested", "juiced", "pitted", "cored", "seeded",
+    "deseeded", "rinsed", "drained", "washed", "divided", "squeezed",
+    "picked", "sieved", "shelled",
+    "finely", "roughly", "coarsely", "thinly", "thickly", "lightly",
+    "freshly", "well", "very",
+    "fresh", "ripe", "raw", "cooked", "dried", "ground", "melted", "softened",
+    "chilled", "cold", "cooled", "warm", "lukewarm", "hot", "boiling",
+    "toasted", "plain", "salted", "unsalted",
+    "large", "medium", "small",
+})
+
+#: Words in front of an amount that leave it the amount it was. ("Scant",
+#: "heaping" and "generous" do not, here as behind the number.)
+_HEDGES = frozenset({"about", "around", "approximately", "approx", "roughly"})
+
+#: Where an aside stood, once it is gone: "peeled and <cut into chunks>" has
+#: to remember that the "and" joined two things said about the potatoes.
+_ASIDE = "~"
+
+#: Beside a stated amount "whole" is a grade: "1 cup whole milk", "200 g whole
+#: almonds", "2 whole eggs". With no amount it IS one — "whole chicken" asks
+#: for a chicken, and a few grams of chicken are not that.
+_GRADE_BESIDE_AN_AMOUNT = frozenset({"whole"})
+
+#: Grades a line that asks for NO amount may name while the pantry holds the
+#: plain thing: having salt is having something to season with, whichever salt
+#: the recipe would have liked. Never used to compare amounts — a teaspoon of
+#: kosher salt is half the salt a teaspoon of table salt is.
+_GRADE_RE = re.compile(
+    r"\b(?:extra virgin|kosher|sea|table|coarse|flaky|cracked)\b")
+
+#: What a line says ABOUT the food rather than of it: why it is there, that it
+#: may be left out, how it is cut. Matched against the words of the line with
+#: its punctuation gone, so "salt to taste" reads as "salt, to taste" does.
+_ASIDE_RE = re.compile(
+    r"\b(?:(?:or )?to taste|as needed|optional|(?:at )?room temperature"
+    r"|to (?:serve|garnish|drizzle|fry|grease|dust|finish|season|decorate)"
+    r"|for (?:the )?(?:serving|garnish|garnishing|frying|greasing|dusting"
+    r"|drizzling|sprinkling|brushing|finishing|seasoning|decorating|cooking"
+    r"|pan|tin)"
+    r"|(?:cut|sliced|chopped|torn|broken) into (?:(?:small|large|medium|thin"
+    r"|thick|rough|fine|bite|size|sized) )*(?:pieces|chunks|strips|cubes"
+    r"|wedges|slices|rounds|florets|batons|halves|quarters|rings))\b")
+
+#: A food the lexicon does not list can still be vouched for — by a lot of
+#: exactly that name, or by foodcore. Not when its name holds one of these:
+#: neither a lot called "Two dozen eggs" nor foodcore's "Butter, stick" makes
+#: "two dozen eggs" or "butter stick" a line that states no amount. Belt and
+#: braces only — the proof is the accounting above, not this list.
+_AMOUNT_WORDS = frozenset({
+    "a", "an", "the", "some", "any", "one", "two", "three", "four", "five",
+    "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen",
+    "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+    "twenty", "thirty", "forty", "fifty", "hundred", "thousand", "dozen",
+    "half", "halves", "quarter", "quarters", "third", "thirds", "couple",
+    "few", "several", "pair", "pairs", "whole", "single", "double", "triple",
+    "plus", "more", "extra", "another", "and", "or", "per", "each", "of",
+    "x", "times",
+})
+
+_BRACKET_RE = re.compile(r"\(([^()]*)\)")
+#: "1.000 g" is one gram in London and a kilogram in Lisbon, and nothing on the
+#: line says which. A number written that way is not an amount to rely on.
+_ONE_OR_A_THOUSAND_RE = re.compile(r"(?<![\d.,])[1-9]\d{0,2}[.,]\d{3}(?![\d.,])")
+_POSSESSIVE_RE = re.compile(r"['’]s\b")
+
+
+def _words(text: str) -> tuple[str, ...] | None:
+    """The words of `text`, lower-cased and unaccented — or None when it holds
+    anything that is neither a letter nor the punctuation between words: a
+    digit, a fraction, a percent, plus or multiplication sign."""
+    low = unicodedata.normalize("NFKD", _POSSESSIVE_RE.sub("", text.lower()))
+    words, word = [], []
+    for ch in low + " ":
+        if unicodedata.combining(ch):
+            continue
+        if ch.isalpha():
+            word.append(ch)
+        elif ch.isspace() or ch in _SEPARATORS:
+            if word:
+                words.append("".join(word))
+                word = []
+        else:
+            return None
+    return tuple(words)
+
+
+def _says_it_again(text: str, qty: float, unit: str) -> bool:
+    """Whether `text` — a bracket, or what follows "or" — is the line's own
+    amount in another measure and nothing else: "(2 sticks)" beside 1 cup,
+    "(400 g)" beside 2 cans, "or 450 g" beside 1 lb.
+
+    A measure and not one word more. And where the two CAN be compared they
+    must be the same amount, or the line says two things and nobody knows
+    which it means:
+
+    * two weights, or two volumes — equal, give or take the rounding a
+      conversion is printed with ("1 cup (250 ml)");
+    * a weight and a volume — a density some food could have. "2 cups flour
+      (250 g)" is flour; "1 g rice (2 cups)" is not anything.
+
+    A count of sticks, cans or cloves cannot be compared with anything, and is
+    taken as the conversion it is always written as.
+    """
+    parsed = units.parse_line(text)
+    if (parsed["qty"] is None or not parsed["unit"] or parsed["rest"]
+            or parsed["range_hi"] is not None or parsed["alt"]):
+        return False
+    dim, amount = units.base_amount(parsed["qty"], parsed["unit"])
+    own_dim, own = units.base_amount(qty, unit)
+    if dim is None or own_dim is None:
+        return True
+    if dim == own_dim:
+        return math.isclose(amount, own, rel_tol=_SAME_MEASURE)
+    grams, millilitres = (amount, own) if dim == "weight" else (own, amount)
+    return bool(millilitres) and (
+        _LIGHTEST_FOOD <= grams / millilitres <= _HEAVIEST_FOOD)
+
+
+def _unexplained(text: str, qty: float | None = None,
+                 unit: str | None = None) -> tuple[str, ...] | None:
+    """The words of a line still to be accounted for once its asides are gone
+    — or None when it holds something that is not a word.
+
+    `qty` and `unit` are the amount already read off the front of the line,
+    when there was one. One thing in what follows may be a second amount and
+    still say nothing new: a bracket that says the first again
+    (``_says_it_again``), on a line whose own amount has a unit. "1 cup butter
+    (2 sticks)" says the cup again, and "2 (400 g) cans tomatoes" says how big
+    a can is. Behind a BARE number a bracket is not that — "1 (dozen) eggs" is
+    twelve — so it is left in, where its digits make the line unreadable.
+    """
+    measured = qty is not None and bool(unit)
+    if measured:
+        text = _BRACKET_RE.sub(
+            lambda m: (" " if _says_it_again(m.group(1), qty, unit)
+                       else m.group(0)), text)
+    words = _words(text)
+    if words is None:
+        return None
+    words = tuple(_ASIDE_RE.sub(f" {_ASIDE} ", " ".join(words)).split())
+    # "2 cups of milk": the "of" that hangs a food on its measure. Only there
+    # — "a pinch of salt" and "juice of a lemon" keep theirs.
+    return words[1:] if measured and words[:1] == ("of",) else words
+
+
+def _beside_the_line(ing) -> list[str]:
+    """What a row stores next to its text that is part of what the line says."""
+    texts = (getattr(ing, "note", None), getattr(ing, "qualifier", None))
+    return [text.strip() for text in texts if text and text.strip()]
+
+
+def _need(ing, mult: float) -> tuple[bool, float | None, str | None,
+                                     tuple[str, ...] | None]:
+    """``(stated, amount, unit, words)`` — what the line asks for.
+
+    ``stated`` is whether it states an amount AT ALL, kept apart from
+    ``amount`` because the two ways of having no usable number mean opposite
+    things. "Salt, to taste" states none: it asks for the food, not for a
+    quantity of it. A line whose amount is there but unusable asked for a
+    quantity nobody here can check, and that is ``unknown``. An amount is
+    stated when the row stores a number, or a unit ("kg" beside no number is
+    still a question about kilograms), or the text opens with one.
+
+    ``amount`` is the stored number, scaled — and None unless it is usable AND
+    is the amount the text itself opens with, when the text opens with one.
+    The row and the text are stored side by side and nothing keeps them in
+    step: "500 g flour" beside a stored 10 g, "2 dozen eggs" beside 1 dozen,
+    "2 lb potatoes" beside a 2 with no unit, a number edited on one side only.
+    Whichever is right, they are not one amount, so there is none to compare.
+    A range's low end is the stored number and is what is compared; a range
+    that runs downwards is not an amount. A row whose text opens with no
+    amount (display "flour", 200, g) is taken at its word.
+
+    ``unit`` is None for a bare count, a canonical unit where ``units`` knows
+    the word, and otherwise the word as written, lower-cased: it can still be
+    compared with a lot in the very same unit.
+
+    ``words`` is every word of the text not yet accounted for — the amount at
+    the front and the asides are gone — or None when the text holds something
+    unreadable, or there is no text. Whether they name the food is the
+    caller's question (``_named_food``), and until they do nothing is
+    ``enough``.
     """
     raw = getattr(ing, "quantity", None)
-    stated = bool(raw) or any(
-        ch.isnumeric() for ch in (getattr(ing, "display", "") or ""))
-    stored = qty = _amount(raw)
-    # Checked again after scaling: a component multiplier can take a finite
-    # amount to infinity, and nothing downstream may see that as a number.
-    qty = _amount(qty * mult) if qty and isinstance(mult, (int, float)) else None
+    stored = _amount(raw)
     row = getattr(ing, "unit", None)
     name = ((getattr(row, "name", "") or getattr(row, "abbreviation", "") or "")
             if row is not None else "")
     unit = units.canonical_unit(name) or name.strip().lower() or None
     if unit == "count":
-        # A unit row that says "count" is a bare count, and must face the same
-        # question a bare count does (`_text_is_the_food`) rather than slip past
-        # it by spelling Edibl's own unit.
+        # A unit row that says "count" is a bare count.
         unit = None
-    if unit is None and qty and _text_disputes_a_bare_count(ing, stored):
-        qty = None
-    return stated, (qty if qty and qty > 0 else None), unit
-
-
-def _text_disputes_a_bare_count(ing, quantity) -> bool:
-    """Whether the line as written says its number is NOT `quantity` of the
-    food — so the structured row, which has no unit, cannot be read as a count.
-
-    The row and the text are stored side by side and nothing keeps them in
-    step: the API accepts a quantity with no unit beside any text, and the
-    editor's food box takes whatever is typed into it. So "2 lb potatoes"
-    arrives as quantity 2 with no unit, and read as a count it is satisfied by
-    two potatoes. Three ways the text can say otherwise:
-
-    * it carries a unit the row does not ("2 lb potatoes", "2 kg flour");
-    * its number is a different number (an amount edited on one side only);
-    * its number is a percentage ("2% milk" names a milk, not two of them).
-    """
-    display = (getattr(ing, "display", "") or "").strip()
-    if not display:
-        return False
-    parsed = units.parse_line(display)
-    if parsed["unit"] or (parsed["rest"] or "").lstrip().startswith("%"):
-        return True
+    text = (getattr(ing, "display", "") or "").strip()
+    parsed = units.parse_line(text)
     written = _amount(parsed["qty"])
-    return written is not None and not math.isclose(
-        written, quantity, rel_tol=_SAME_NUMBER)
+    written_unit, rest = parsed["unit"], parsed["rest"]
+    if written is not None and not written_unit and unit \
+            and units.canonical_unit(unit) is None:
+        # The row's own unit is a word `units` does not know — a household's
+        # "punnet", "dozen", "tub" — so the parser left it in the text. Right
+        # behind the number it is the unit, and it is this row's.
+        own = re.match(rf"{re.escape(unit)}(?:e?s)?\b\s*", rest, re.IGNORECASE)
+        if own:
+            written_unit, rest = unit, rest[own.end():]
+    if _ONE_OR_A_THOUSAND_RE.search(text):
+        words = None
+    elif written is None:
+        words = _unexplained(text)
+    else:
+        words = _unexplained(rest, written, written_unit)
+        # What the parser stepped over to reach the number is part of the line
+        # too: "about", and a bracket — "(plus 500 g for dusting) 1 g flour".
+        front = _unexplained(parsed["prefix"])
+        words = None if words is None or front is None else words + tuple(
+            word for word in front if word not in _HEDGES)
+    # The editor writes a row's note and its variety into the line; a row from
+    # elsewhere may carry one the line does not, and "three" is as much an
+    # amount there as anywhere.
+    for beside in _beside_the_line(ing):
+        if words is not None and not re.search(
+                rf"(?<!\w){re.escape(beside)}(?!\w)", text, re.IGNORECASE):
+            more = _unexplained(beside)
+            words = None if more is None else words + more
+    stated = bool(raw) or unit is not None or written is not None
+    qty = stored or None
+    if written is not None:
+        high = parsed["range_hi"]
+        if qty is None or written_unit != unit \
+                or (high is not None and high < written) \
+                or not math.isclose(written, qty, rel_tol=_SAME_NUMBER) \
+                or (parsed["alt"] and not (written_unit and _says_it_again(
+                    parsed["alt"], written, written_unit))):
+            # ("1 lb beef, or 450 g" is one amount said twice. "1 lb beef, or
+            # 900 g" is not, and "1 egg, or 500 g" cannot be shown to be.)
+            qty = None
+    # Checked again after scaling: a component multiplier can take a finite
+    # amount to infinity, and nothing downstream may see that as a number.
+    qty = _amount(qty * mult) if qty and isinstance(mult, (int, float)) else None
+    return stated, (qty if qty and qty > 0 else None), unit, words
 
 
-def _text_is_the_food(ing, text: str) -> bool:
-    """Whether `text` — the line minus its parsed amount — names the food and
-    nothing else: nothing dropped on the way to its canonical name but
-    preparation and grade, and that name one the lexicon knows — or, for a
-    food it has never heard of, the name on the ingredient's own food row.
+def _food_words(words: tuple[str, ...], stated: bool) -> tuple[str, ...]:
+    """`words` without the ones that only say how the food is prepared."""
+    harmless = _PREPARATION | {_ASIDE} | (
+        _GRADE_BESIDE_AN_AMOUNT if stated else frozenset())
+    kept = []
+    for at, word in enumerate(words):
+        if word in harmless:
+            continue
+        # "drained and rinsed", "peeled and finely chopped": an "and" that
+        # joins two of them. "Salt and pepper" is two foods and stays.
+        if word == "and" and 0 < at < len(words) - 1 \
+                and words[at - 1] in harmless and words[at + 1] in harmless:
+            continue
+        kept.append(word)
+    return tuple(kept)
 
-    Two questions rest on it, and both fail the same way when it is false:
 
-    * Does a bare number count the FOOD? "2 eggs" does. "2 dozen eggs",
-      "3 rashers bacon", "1 loaf bread" and "1 14oz can tomatoes" do not — the
-      number counts dozens, rashers, loaves and cans, and two of those are not
-      two of whatever Edibl counted.
-    * Does a line with no number state NO AMOUNT? "Salt, to taste" does.
-      "Two dozen eggs", "a pound of butter", "half a lemon" and "cup of sugar"
-      do not: the amount is in words this parser does not read, and the words
-      it leaves behind are exactly the ones canonicalising drops.
+def _named_food(words: tuple[str, ...] | None,
+                stated: bool) -> tuple[bool, str] | None:
+    """The food a line's remaining words name, or None when some word is left
+    unexplained — which is what makes a line's amount ``unknown``.
 
-    False is "not comparable", which reports ``unknown``.
+    ``(True, name)``: the lexicon lists it, as a food or as another name for
+    one, so every lot the line matched is a lot of it. ``(False, name)``: the
+    lexicon does not, and the name still has to be vouched for by a lot called
+    exactly that or by foodcore (``rank_recipes``) — "kosher salt" against a
+    lot named "Kosher salt", a food this lexicon has never heard of against
+    its own lot.
+
+    A line that states no amount may also name a GRADE of a listed food
+    (``_GRADE_RE``): "flaky sea salt, to taste" is satisfied by salt.
     """
-    if food_resolve.dropped_qualifier(text):
-        return False
-    key = food_resolve.match_key(text)
-    if not key:
-        return False
-    if food_resolve.is_known(key):
-        return True
-    name = getattr(getattr(ing, "food", None), "name", "") or ""
-    return food_resolve.match_key(name) == key
+    if words is None:
+        return None
+    # As written first: "plain flour", "ground beef" and "dried oregano" are
+    # foods in their own right, not flour, beef and oregano prepared.
+    written = " ".join(word for word in words if word != _ASIDE)
+    if written and food_resolve.is_known(written):
+        return True, written
+    core = _food_words(words, stated)
+    if not core:
+        # No food named at all — which is every row with no line. Whatever was
+        # typed into such a row's food box was canonicalised when it was
+        # saved, "(three)" and all, so there is nothing left to read and
+        # nothing proved.
+        return None
+    name = " ".join(core)
+    if food_resolve.is_known(name):
+        return True, name
+    if not stated:
+        plain = " ".join(_GRADE_RE.sub(" ", name).split())
+        if plain and food_resolve.is_known(plain):
+            return True, plain
+    if any(word in _AMOUNT_WORDS or units.canonical_unit(word) for word in core):
+        return None
+    return False, name
+
+
+def _lot_name(item: dict) -> str:
+    """A lot's own name in the form ``_named_food`` reports one, or ""."""
+    name = item.get("name")
+    words = _words(name) if isinstance(name, str) else None
+    return food_resolve.fold(" ".join(_food_words(words, True))) if words else ""
 
 
 def _holds_some(item: dict) -> bool | None:
@@ -334,8 +598,8 @@ def _scale_is_a_guess(recipe) -> bool:
     return False
 
 
-def _lot_in_need_unit(item: dict, need_unit: str | None, grams_of,
-                      counts_food: bool) -> float | None:
+def _lot_in_need_unit(item: dict, need_unit: str | None,
+                      grams_of) -> float | None:
     """One lot's amount expressed in the recipe's unit, or None when the two
     cannot be compared. None is never zero: the caller reports ``unknown``.
     """
@@ -357,10 +621,10 @@ def _lot_in_need_unit(item: dict, need_unit: str | None, grams_of,
     if value is None or lot_dim is None:
         return None
     if need_unit is None:
-        # A bare count against a count — but only when the number counts the
-        # FOOD. "3 rashers bacon" counts rashers; three of those are not three
-        # of whatever Edibl counted.
-        return value if lot_dim == "count" and counts_food else None
+        # A bare count against a count. That the number counts the FOOD — and
+        # not rashers, dozens or cans of it — is settled before a line gets
+        # here: a line with a word left unexplained is never assessed.
+        return value if lot_dim == "count" else None
     need_dim, per_unit = units.base_amount(1.0, need_unit)
     if need_dim is None:
         return None   # a clove, a can, a "large": comparable unit-for-unit only
@@ -380,7 +644,7 @@ def _lot_in_need_unit(item: dict, need_unit: str | None, grams_of,
 
 
 def _assess(need_qty: float | None, need_unit: str | None, lots: list[tuple],
-            claimed: dict[int, float], grams_of, counts_food: bool,
+            claimed: dict[int, float], grams_of,
             unsure: frozenset[int] = frozenset()):
     """``(state, short_by, missing_fraction)`` for one ingredient line.
 
@@ -394,13 +658,14 @@ def _assess(need_qty: float | None, need_unit: str | None, lots: list[tuple],
     ask for the same lot in cups and in grams.
     """
     if need_qty is None:
-        # An amount was stated and is not a usable number. (A line that states
-        # NO amount never reaches here: see ``rank_recipes``.)
+        # An amount was stated and is not one that can be used: no number,
+        # not a usable one, or not the one the line's own text opens with. (A
+        # line that states NO amount never reaches here: see ``rank_recipes``.)
         return "unknown", None, 0.0
     available, uncomparable = [], False
     for pos, item in lots:
         whole = (None if pos in unsure else
-                 _lot_in_need_unit(item, need_unit, grams_of, counts_food))
+                 _lot_in_need_unit(item, need_unit, grams_of))
         if whole is None:
             uncomparable = True
         elif whole > 0:
@@ -465,6 +730,19 @@ def rank_recipes(recipes: list, on_hand: list[dict],
         return key_states[pair]
     matched: dict[str, tuple[str, str] | None] = {}
     weighed: dict[str, tuple[str, str] | None] = {}
+    lot_names: dict[int, str] = {}
+
+    def vouched_for(name: str, identity, by_identity, fresh) -> frozenset[int]:
+        # The lots that make `name` — words the lexicon does not list — the
+        # name of a food all the same: a lot called exactly that, or a lot
+        # keyed to a food foodcore itself calls that.
+        for pos in fresh:
+            if pos not in lot_names:
+                lot_names[pos] = _lot_name(on_hand[pos])
+        folded = food_resolve.fold(name)
+        keyed = bool(identity) and food_reference.is_a_name_of(name, identity[0])
+        return frozenset(pos for pos in fresh if lot_names[pos] == folded
+                         or (keyed and pos in by_identity))
 
     def identity_to_match(text: str):
         # foodcore is only asked which food a line is when the answer can
@@ -503,10 +781,11 @@ def rank_recipes(recipes: list, on_hand: list[dict],
         shortfall = 0.0
         for ing, mult in leaves:
             text = _food_text(ing)
-            by_identity = identities.get(identity_to_match(text), [])
+            identity = identity_to_match(text)
+            by_identity = identities.get(identity, [])
             by_name = _name_matches(ing, names)
             positions = sorted(set(by_identity) | set(by_name))
-            stated, need_qty, need_unit = _need(ing, mult)
+            stated, need_qty, need_unit, words = _need(ing, mult)
             if guessed and getattr(ing, "recipe_id", recipe.id) != recipe.id:
                 need_qty = None
             basis = None
@@ -535,23 +814,40 @@ def rank_recipes(recipes: list, on_hand: list[dict],
                 # different state from the line — or when the name is silent
                 # and the key it carries is not: a lot called "Rice" and keyed
                 # to cooked rice is not 200 g of the rice the recipe means.
-                states = food_reference.declared_states(text)
+                # A note is part of the line ("100 g mushrooms", noted "dried")
+                # and no part of what the key was looked up from: a state only
+                # the note declares is asked of every lot, keyed or not.
+                named_states = food_reference.declared_states(text)
+                states = named_states | food_reference.declared_states(
+                    " ".join(_beside_the_line(ing)))
                 unsure = frozenset(
-                    p for p in fresh if p not in by_identity
+                    p for p in fresh
+                    if (p not in by_identity or states != named_states)
                     and (food_reference.declared_states(
                             on_hand[p].get("name") or "") != states
                          or states_of_its_key(on_hand[p]) - states))
-                is_food = _text_is_the_food(ing, text)
-                if not fresh:
-                    # Everything that matched is past its date. It is there,
-                    # and whether it is usable is not this module's to say.
+                # Which of those lots the line's own words are proved to
+                # name. All of them when the lexicon lists the name; otherwise
+                # only the ones that vouch for it; none when a word is left
+                # unexplained — and then nothing below can say `enough`.
+                named = _named_food(words, stated)
+                if named is None:
+                    proven = frozenset()
+                elif named[0]:
+                    proven = frozenset(fresh)
+                else:
+                    proven = vouched_for(named[1], identity, by_identity, fresh)
+                if not proven:
+                    # Everything that matched is past its date — it is there,
+                    # and whether it is usable is not this module's to say —
+                    # or the line says something nobody here can read.
                     state, short_by, fraction = "unknown", None, 0.0
-                elif not stated and is_food:
+                elif not stated:
                     # No amount asked for, so there is nothing to compare and
                     # nothing to spend from the ledger: having the food — any
                     # lot that is not empty, a presence-only one included — is
                     # the requirement.
-                    held = {_holds_some(on_hand[p]) for p in fresh}
+                    held = {_holds_some(on_hand[p]) for p in proven}
                     if True in held:
                         state, short_by, fraction = "enough", None, 0.0
                         basis = "no_amount_required"
@@ -560,12 +856,12 @@ def rank_recipes(recipes: list, on_hand: list[dict],
                     else:
                         state, short_by, fraction = "short", None, 1.0
                 else:
-                    # An amount that is stated in words the parser did not
-                    # read arrives here with no number, and is `unknown`.
+                    # A lot the words do not name is there, uncounted: what
+                    # the others add up to is then a floor, not a total.
                     state, short_by, fraction = _assess(
                         need_qty, need_unit,
                         [(p, on_hand[p]) for p in fresh], claimed, grams_of,
-                        counts_food=is_food, unsure=unsure)
+                        unsure=unsure | (frozenset(fresh) - proven))
                     if state != "unknown":
                         basis = "compared"
             else:

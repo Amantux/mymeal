@@ -799,6 +799,66 @@ def test_a_food_the_lexicon_has_never_heard_of_counts_by_its_own_food_row():
         "shortBy": None}
 
 
+def test_a_food_only_foodcore_knows_is_vouched_for_by_its_foodcore_name():
+    """"Quinoa" is not in myMeal's lexicon and the jar is not called quinoa.
+    The line resolves to the jar's key, and the line's words are words of the
+    name foodcore gives that food — so they name it, and nothing else."""
+    got = line("200 g quinoa, rinsed", [grams("Andean grain", 500, key=QUINOA)])
+
+    assert (got["matchedOn"], got["quantity"], got["basis"]) == (
+        "identity", "enough", "compared")
+
+
+def test_a_state_only_the_note_declares_is_asked_of_a_keyed_lot_too():
+    """The key was looked up from "quinoa"; the row's note says "cooked". 500 g
+    of the dry grain is not known to be 200 g of that."""
+    stock = [grams("Andean grain", 500, key=QUINOA)]
+
+    def noted(note):
+        recipe = _Recipe("R", []).add("200 g quinoa", note=note)
+        return inventory.rank_recipes([recipe], stock)[0]["ingredients"][0]
+
+    assert (noted("rinsed")["matchedOn"], noted("rinsed")["quantity"]) == (
+        "identity", "enough")
+    assert (noted("cooked")["matchedOn"], noted("cooked")["quantity"]) == (
+        "identity", "unknown")
+
+
+def test_a_key_match_does_not_explain_the_other_words_on_the_line():
+    """The line is eggs by its canonical name, so it matches the keyed box.
+    "For every guest" is not a word of any name of an egg."""
+    assert food_reference.food_identity("eggs (for every guest)") == (
+        EGG, VERSION)
+
+    got = line("2 eggs (for every guest)", [count("Hen's finest", 12, key=EGG)])
+
+    assert (got["matchedOn"], got["quantity"], got["basis"]) == (
+        "identity", "unknown", None)
+
+
+@pytest.mark.parametrize("text, key, named", [
+    ("quinoa", QUINOA, True),
+    ("Quinoa uncooked", QUINOA, True),
+    ("quinoa flakes", QUINOA, False),         # one word that is not its name
+    ("quinoa", EGG, False),                   # a name of some other food
+    ("butter", BUTTER_SALTED, True),          # the household word for it
+    ("butter", BUTTER_UNSALTED, True),        # and a word of this one's name
+    ("flour", FLOUR, True),
+    ("plain flour", FLOUR, True),             # household only: not in its name
+    ("", QUINOA, False),
+    ("quinoa", "usda:nope", False),
+])
+def test_what_is_a_name_of_a_food(text, key, named):
+    assert food_reference.is_a_name_of(text, key) is named
+
+
+def test_a_name_check_with_no_dataset_is_no(monkeypatch):
+    monkeypatch.setattr(food_reference, "dataset_path", lambda settings=None: "")
+    food_reference.reset_cache()
+
+    assert food_reference.is_a_name_of("quinoa", QUINOA) is False
+
+
 # --- the same name, a different state ------------------------------------
 
 @pytest.mark.parametrize("ingredient, on_shelf", [
@@ -1140,12 +1200,10 @@ def test_a_number_edited_on_one_side_only_is_not_compared():
 
 
 @pytest.mark.parametrize("written, stored, need", [
-    ("2 eggs", 2.0, 2), ("1/3 lemon", 0.33, 1), ("2-3 lemons", 2.0, 2),
-    ("", 2.0, 2)])
+    ("2 eggs", 2.0, 2), ("1/3 lemon", 0.33, 1), ("2-3 lemons", 2.0, 2)])
 def test_a_bare_count_the_text_agrees_with_is_still_compared(
         written, stored, need):
-    """Rounding is not disagreement, a range's low end is the amount, and a
-    row with no text has nothing to disagree with."""
+    """Rounding is not disagreement, and a range's low end is the amount."""
     food = "lemon" if "lemon" in written else "eggs"
     recipe = _Recipe("R", []).add(written, quantity=stored)
     recipe.ingredients[0].food = type("Food", (), {"name": food})()
@@ -1162,7 +1220,9 @@ def test_a_bare_count_the_text_agrees_with_is_still_compared(
 def test_a_lot_measured_at_zero_is_not_having_the_food():
     """An empty jar on the shelf is a record of something that ran out."""
     for empty in (grams("Salt", 0), lot("Salt", 0, "tub"),
-                  lot("Salt", 0, "g", kind="exact")):
+                  lot("Salt", 0, "g", kind="exact"),
+                  # ...whichever of its two numbers says so
+                  lot("Salt", None, "tub", base=(0, "g"))):
         got = line("salt, to taste", [empty])
         assert (got["onHand"], got["quantity"], got["basis"], got["shortBy"]) == (
             True, "short", None, None), empty
