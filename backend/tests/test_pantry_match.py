@@ -1266,6 +1266,133 @@ def test_an_unverified_amount_ranks_above_a_proven_shortfall():
         ("Makeable", True), ("Unverified", False), ("Hair short", False)]
 
 
+# One test per term of the order, each arranged so the NEXT term (and the
+# name) would have decided the other way.
+
+_BAKING = [grams("Flour", 1000), grams("Sugar", 500), grams("Butter", 250),
+           count("Eggs", 6), ml("Milk", 1000), grams("Salt", 500),
+           grams("Baking powder", 100), grams("Cocoa", 100),
+           grams("Vanilla", 50), lot("Oats", None, "g")]
+_TEN_ENOUGH = ["300 g flour", "200 g sugar", "100 g butter", "3 eggs",
+               "200 ml milk", "5 g salt", "10 g baking powder", "30 g cocoa",
+               "5 g vanilla"]
+
+
+def test_ten_of_twelve_outranks_none_of_one():
+    """"Toast" is one line from done and has nothing for it on hand; the cake
+    is two lines from done with ten of twelve weighed out. Counting what is
+    missing first put Toast on top."""
+    recipes = [_Recipe("A toast", ["2 slices sourdough"]),
+               _Recipe("Cake", _TEN_ENOUGH + ["100 g oats", "100 g walnuts",
+                                              "50 g raisins"])]
+
+    ranked = inventory.rank_recipes(recipes, _BAKING)
+
+    assert [(r["name"], r["haveCount"], r["totalCount"], r["shortCount"])
+            for r in ranked] == [("Cake", 10, 12, 2), ("A toast", 0, 1, 1)]
+
+
+def test_term_1_what_can_be_made_comes_first():
+    recipes = [_Recipe("A all there, one short", ["300 g flour", "9 eggs"]),
+               _Recipe("B all there, one unchecked", ["300 g flour",
+                                                      "100 g oats"]),
+               _Recipe("Z makeable", ["300 g flour", "3 eggs"])]
+
+    ranked = inventory.rank_recipes(recipes, _BAKING)
+
+    assert [(r["name"], r["canMake"], r["coverage"]) for r in ranked] == [
+        ("Z makeable", True, 1.0), ("B all there, one unchecked", False, 1.0),
+        ("A all there, one short", False, 1.0)]
+
+
+def test_term_2_then_the_most_of_the_recipe_on_hand():
+    """More on hand wins though it has MORE lines short (2 against 1)."""
+    recipes = [_Recipe("A one of two", ["300 g flour", "1 lobster"]),
+               _Recipe("Z three of four", ["300 g flour", "9 eggs",
+                                           "200 g sugar", "1 lobster"])]
+
+    ranked = inventory.rank_recipes(recipes, _BAKING)
+
+    assert [(r["name"], r["coverage"], r["shortCount"]) for r in ranked] == [
+        ("Z three of four", 0.75, 2), ("A one of two", 0.5, 1)]
+
+
+def test_term_3_then_the_fewest_lines_short():
+    """Equally on hand. Fewer short wins though it has more unchecked (2
+    against 0) and, below, though its one shortfall is the larger."""
+    unchecked = [_Recipe("A one short", ["9 eggs", "300 g flour"]),
+                 _Recipe("Z none short, two unchecked", ["100 g oats",
+                                                         "1 pinch salt"])]
+    ranked = inventory.rank_recipes(unchecked, _BAKING)
+    assert [(r["name"], r["shortCount"], r["unknownCount"]) for r in ranked] == [
+        ("Z none short, two unchecked", 0, 2), ("A one short", 1, 0)]
+
+    sized = [_Recipe("A two short by a hair", ["251 g butter", "7 eggs"]),
+             _Recipe("Z one short by most", ["60 eggs", "300 g flour"])]
+    ranked = inventory.rank_recipes(sized, _BAKING)
+    assert [(r["name"], r["shortCount"]) for r in ranked] == [
+        ("Z one short by most", 1), ("A two short by a hair", 2)]
+
+
+def test_term_4_then_the_fewest_unchecked_amounts():
+    """Equally on hand, one line short each. The one with nothing unchecked
+    wins though its shortfall is the larger."""
+    recipes = [_Recipe("A short by a hair, one unchecked",
+                       ["7 eggs", "100 g oats"]),
+               _Recipe("Z short by most, all checked",
+                       ["60 eggs", "300 g flour"])]
+
+    ranked = inventory.rank_recipes(recipes, _BAKING)
+
+    assert [(r["name"], r["shortCount"], r["unknownCount"]) for r in ranked] == [
+        ("Z short by most, all checked", 1, 0),
+        ("A short by a hair, one unchecked", 1, 1)]
+
+
+def test_term_5_then_the_smallest_shortfall():
+    """Everything else equal: one egg short beats fifty-four short."""
+    recipes = [_Recipe("A short by most", ["60 eggs", "300 g flour"]),
+               _Recipe("Z short by a hair", ["7 eggs", "300 g flour"])]
+
+    ranked = inventory.rank_recipes(recipes, _BAKING)
+
+    assert _names(ranked) == ["Z short by a hair", "A short by most"]
+
+
+def test_term_6_then_name_then_id():
+    recipes = [_Recipe("beta", ["7 eggs"], rid="1"),
+               _Recipe("Alpha", ["7 eggs"], rid="3"),
+               _Recipe("alpha", ["7 eggs"], rid="2")]
+
+    ranked = inventory.rank_recipes(recipes, _BAKING)
+
+    assert [r["recipeId"] for r in ranked] == ["2", "3", "1"]
+
+
+def test_against_an_old_edibl_no_recipe_moves_above_one_with_more_on_hand():
+    """main sorted on coverage. Against an Edibl that sends neither new field
+    that is still the order, for any recipes and any stock — only ties within
+    one coverage are now settled (main left those in arrival order)."""
+    foods = ["flour", "sugar", "butter", "eggs", "milk", "salt", "honey",
+             "oats", "rice", "lobster", "saffron"]
+    amounts = ["", "2 ", "100 g ", "1 cup ", "1 pinch "]
+    rng = random.Random(11)
+    for _ in range(60):
+        stock = _old_edibl(*[(f.capitalize(), rng.choice([None, 0, 1, 500]),
+                              rng.choice(["g", "count", "bag"]))
+                             for f in rng.sample(foods, rng.randint(0, 8))])
+        recipes = [_Recipe(f"R{i}", [rng.choice(amounts) + f for f in
+                                     rng.sample(foods, rng.randint(1, 6))])
+                   for i in range(rng.randint(1, 9))]
+
+        ranked = inventory.rank_recipes(recipes, stock)
+
+        rest = [r["coverage"] for r in ranked if not r["canMake"]]
+        assert rest == sorted(rest, reverse=True)
+        assert [r["canMake"] for r in ranked] == sorted(
+            (r["canMake"] for r in ranked), reverse=True)
+
+
 def test_ranking_is_deterministic_whatever_order_the_inputs_arrive_in():
     stock = [grams("Flour", 1000), count("Eggs", 6), lot("Salt", None, "g")]
     recipes = [_Recipe("Bake", ["250 g flour"], rid="2"),
@@ -1334,10 +1461,9 @@ def test_against_an_old_edibl_a_recipe_asking_for_no_amounts_is_makeable():
             ranked["Weighed salad"]["unknownCount"]) == (False, 1)
 
 
-def test_against_an_old_edibl_the_order_is_fewest_missing_then_most_on_hand():
-    """Not the old order, and said so: that was coverage first. Every amount
-    is `unknown` here, so what is left of the new order is how many
-    ingredients are missing, then how much of the recipe is on hand."""
+def test_against_an_old_edibl_the_order_is_the_one_it_always_was():
+    """Coverage first, as on main. Every amount is `unknown` against an old
+    Edibl, so nothing here can be made outright and nothing else decides."""
     stock = _old_edibl(("Flour", 1, "kg"), ("Eggs", 6, "count"),
                        ("Milk", 1, "l"), ("Butter", 250, "g"))
     recipes = [_Recipe("None of it", ["1 pinch saffron"]),
@@ -1350,8 +1476,8 @@ def test_against_an_old_edibl_the_order_is_fewest_missing_then_most_on_hand():
     ranked = inventory.rank_recipes(recipes, stock)
 
     assert [(r["name"], r["missingCount"], r["coverage"]) for r in ranked] == [
-        ("All of it", 0, 1.0), ("Half of it", 1, 0.5), ("None of it", 1, 0.0),
-        ("Most of it", 2, 0.667)]
+        ("All of it", 0, 1.0), ("Most of it", 2, 0.667), ("Half of it", 1, 0.5),
+        ("None of it", 1, 0.0)]
 
 
 def test_against_an_old_edibl_no_amount_is_ever_called_enough_by_conversion():

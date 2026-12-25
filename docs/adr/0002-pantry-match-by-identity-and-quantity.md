@@ -154,16 +154,20 @@ units and dimensions. Within one recipe a per-lot ledger stops two lines (200 g
 of flour for the dough, 100 g for dusting) each being told there is enough of
 the same 250 g bag. Recipes do not compete with each other.
 
-**Ranking.** The fewest lines that are short or not on hand; then the smallest
-total shortfall (as a fraction of each line's need); then the most ingredients
-on hand (`coverage`); then the fewest `unknown`; then name, then id. A `canMake`
-recipe has none of the first two and none of the last, so it is always first,
-and a recipe that only might be makeable never outranks it. Coverage sits before
-the unknown count because only an on-hand ingredient can be `unknown` — the
-other order ranks having nothing for a recipe above having nine tenths of it.
-A recipe whose amounts are all `unknown` ranks above one that is proven a gram
-short: the first might be makeable, the second is known not to be. Deterministic
-for any input order.
+**Ranking.** What can be made outright (`canMake`); then the most of the
+recipe on hand (`coverage`, descending — the order this list has always had);
+then the fewest lines `short`; then the fewest `unknown`; then the smallest
+total shortfall (each short line's missing fraction, 1 for a line not on
+hand); then name, then id. Coverage leads among recipes that cannot be made
+for two reasons. Counting what is missing first favours short recipes: "Toast"
+with nothing on hand is one line from done and outranked a cake with ten of
+its twelve lines weighed out. And it keeps a recipe that cannot be made where
+it sat before amounts were compared, so against an Edibl that sends neither
+new field the order is the old one (ties within one coverage, which used to
+fall in arrival order, are now settled by the later terms). Among recipes
+equally on hand, an amount nobody could check ranks above one proven a gram
+short: the first might be makeable, the second is known not to be.
+Deterministic for any input order.
 
 **Existing fields keep their meaning.** `haveCount`, `totalCount`,
 `missingCount`, `coverage` and `missing` still count presence. `canMake`,
@@ -174,7 +178,7 @@ for any input order.
 | Situation | Result |
 |---|---|
 | Edibl unreachable / 401 / 500 / not JSON | Unchanged: `ediblAvailable: false`, no ranking. |
-| Old Edibl (no `foodIdentity`, no `baseQuantity`) | Name matching and presence fields exactly as before. A stated amount is `unknown` unless the lot is in the recipe's very own unit (a line that states none is still satisfied by having the food), so the order is fewest missing, then most on hand (it was coverage first). foodcore is not consulted at all. |
+| Old Edibl (no `foodIdentity`, no `baseQuantity`) | Name matching and presence fields exactly as before. A stated amount is `unknown` unless the lot is in the recipe's very own unit (a line that states none is still satisfied by having the food), and nothing can be made outright on amounts alone, so the order is coverage first, as it was. foodcore is not consulted at all. |
 | Old myMeal, new Edibl | Reads the four fields it always read; the new ones are ignored. |
 | No foodcore dataset, or a food it refuses | No identity → name match; mass↔volume → `unknown`. |
 | Lot keyed against another snapshot | Not an identity → name match. |

@@ -650,8 +650,8 @@ def suggest():
 
     Ranks the group's recipes by whether the on-hand inventory (from the
     companion Edibl app) can make them: recipes that can be made outright, then
-    the fewest and smallest shortfalls. Optional ``limit`` caps the result
-    count.
+    the most ingredients on hand, then the fewest and smallest shortfalls.
+    Optional ``limit`` caps the result count.
 
     Each suggestion keeps its presence fields (``haveCount``, ``totalCount``,
     ``missingCount``, ``coverage``, ``missing``) and adds ``canMake``,

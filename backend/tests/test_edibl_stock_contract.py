@@ -290,6 +290,42 @@ def test_old_edibl_end_to_end_is_name_and_presence_as_before(auth_client, edibl)
     assert not any(s["canMake"] for s in by_name.values())
 
 
+def _mcp_tool(monkeypatch, client):
+    """The MCP tool, with its HTTP call answered by the real endpoint."""
+    import mcp_server
+    monkeypatch.setattr(mcp_server, "_post", lambda path, body: client.post(
+        "/api/v1" + path, json=body).get_json())
+    tool = mcp_server.what_can_i_cook
+    return getattr(tool, "fn", tool)()      # FastMCP wraps each tool
+
+
+def test_the_five_an_agent_is_handed_are_the_five_most_nearly_makeable(
+        auth_client, edibl, monkeypatch):
+    """MCP and Home Assistant both ask for `limit: 5` and voice reads out the
+    first, so the order decides what a household ever hears about. A recipe
+    with nothing on hand must not take a place from one that is nearly made
+    just because it has fewer lines to be missing."""
+    _recipe(auth_client, "Honey Milk", ["2 tbsp honey", "2 cups milk"])
+    _recipe(auth_client, "Custard", ["2 cups milk", "4 eggs", "100 g butter",
+                                     "1 vanilla pod"])
+    _recipe(auth_client, "Flatbread", ["500 g flour", "100 g butter",
+                                       "1 pinch saffron"])
+    _recipe(auth_client, "Pancakes", ["2 eggs", "1 cup milk", "1 lobster",
+                                      "1 truffle"])
+    _recipe(auth_client, "Big Batch", ["3 cups honey", "1 lobster",
+                                       "1 truffle", "1 pinch saffron"])
+    _recipe(auth_client, "Toast", ["2 slices sourdough"])
+    _recipe(auth_client, "Bisque", ["1 lobster"])
+    edibl(NEW_EDIBL)
+
+    out = _mcp_tool(monkeypatch, auth_client)
+
+    assert [(s["name"], s["canMake"], s["haveOnHand"]) for s in out] == [
+        ("Honey Milk", True, "2/2"), ("Custard", False, "3/4"),
+        ("Flatbread", False, "2/3"), ("Pancakes", False, "2/4"),
+        ("Big Batch", False, "1/4")]
+
+
 def test_an_old_consumer_of_suggest_still_finds_every_field_it_read(
         auth_client, edibl):
     """The MCP tool and the HA service index these by name; a rename is a

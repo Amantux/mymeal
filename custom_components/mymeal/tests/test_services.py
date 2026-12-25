@@ -263,6 +263,26 @@ def test_speech_does_not_call_a_short_or_unchecked_recipe_makeable():
                     "I couldn't check the amount of 1.")
 
 
+def test_speech_reads_out_the_first_of_the_five_it_was_handed():
+    """The integration asks for `limit: 5` and speaks the first, in the order
+    myMeal ranked them: what can be made, then the most on hand."""
+    five = [{"name": "Honey Milk", "haveCount": 2, "totalCount": 2,
+             "canMake": True},
+            {"name": "Custard", "haveCount": 3, "totalCount": 4},
+            {"name": "Flatbread", "haveCount": 2, "totalCount": 3},
+            {"name": "Pancakes", "haveCount": 2, "totalCount": 4},
+            {"name": "Big Batch", "haveCount": 1, "totalCount": 4}]
+
+    said = services.speak_suggestions({"status": "ok", "suggestions": five})
+    assert said == ("You can make Honey Milk with what you have. "
+                    "I found 5 options in total.")
+
+    nearly = services.speak_suggestions({"status": "ok",
+                                         "suggestions": five[1:]})
+    assert nearly == ("You could make Custard — you have 3 of 4 ingredients. "
+                      "I found 4 options in total.")
+
+
 def test_speech_does_not_count_a_missing_ingredient_twice():
     """`shortCount` includes the ones not on hand, which '2 of 3' already said."""
     said = _spoken(haveCount=2, canMake=False, shortCount=1, missingCount=1,

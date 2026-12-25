@@ -29,8 +29,8 @@ ingredient is ``enough``; one ``unknown`` withholds it.
 
 Each line also says WHY (``basis``), because one ``enough`` is not a comparison
 at all: a line that states no amount ("salt, to taste", "olive oil, for
-frying") asks only that the food be there, so having it — any lot, measured or
-not — satisfies it. That is ``enough`` with ``basis: "no_amount_required"``,
+frying") asks only that the food be there, so having it — any lot that is not
+empty, measured or not — satisfies it. That is ``enough`` with ``basis: "no_amount_required"``,
 never dressed up as ``"compared"``. It applies only when NO amount was stated:
 a line whose amount exists but cannot be compared is still ``unknown``.
 
@@ -420,12 +420,12 @@ def rank_recipes(recipes: list, on_hand: list[dict]) -> list[dict]:
     and one ``ingredients`` entry per line saying how it matched, whether
     there is enough, and on what basis.
 
-    Order: the fewest ingredients short or not on hand; then the smallest
-    shortfall; then the most ingredients on hand; then the fewest unverified
-    amounts. A recipe that can be made outright has none of the first two and
-    none of the last, so it is always first, and one that only MIGHT be
-    makeable never outranks it. Name and id break every remaining tie, so the
-    same inputs always rank the same.
+    Order: what can be made outright; then the most of the recipe on hand
+    (``coverage``, the order this list always had); then the fewest lines
+    short; then the fewest unverified amounts; then the smallest total
+    shortfall. One that only MIGHT be makeable never outranks one that is.
+    Name and id break every remaining tie, so the same inputs always rank the
+    same.
     """
     names = _name_index(on_hand)
     identities = _identity_index(on_hand)
@@ -557,14 +557,22 @@ def rank_recipes(recipes: list, on_hand: list[dict]) -> list[dict]:
             "ingredients": lines,
             "_shortfall": shortfall,
         })
-    # `canMake` needs no term of its own: it IS shortCount == 0 and
-    # unknownCount == 0, which sorts ahead of everything else below. Coverage
-    # sits before the unknown count because only an ingredient that is on hand
-    # can be `unknown` — without it, having NOTHING for a recipe would outrank
-    # having nine of its ten ingredients in amounts nobody could compare.
+    # What can be made outright, first. Then how much of the recipe is on
+    # hand — the order this list has always had, so a recipe that cannot be
+    # made sits where it did before amounts were compared, and one missing a
+    # single line of one ("Toast", 0 of 1) does not outrank one with ten of
+    # twelve. Only between recipes equally on hand do amounts decide: fewest
+    # lines short, then fewest unchecked, then the smallest total shortfall
+    # (each short line's missing fraction; 1 for a line not on hand). Name and
+    # id make it total, so the same inputs always give the same order.
+    #
+    # `canMake` is spelled out though the three terms after it already imply
+    # it (it IS full coverage with nothing short and nothing unknown): the
+    # first promise this ranking makes should not rest on a derivation.
     scored.sort(key=lambda s: (
-        s["shortCount"], round(s["_shortfall"], 6), -s["coverage"],
-        s["unknownCount"], (s["name"] or "").lower(), str(s["recipeId"])))
+        not s["canMake"], -s["coverage"], s["shortCount"], s["unknownCount"],
+        round(s["_shortfall"], 6), (s["name"] or "").lower(),
+        str(s["recipeId"])))
     for s in scored:
         del s["_shortfall"]
     return scored
