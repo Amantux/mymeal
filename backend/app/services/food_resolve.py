@@ -820,6 +820,22 @@ def classification(raw: str) -> str:
     return entry[0] if entry else ""
 
 
+def dropped_qualifier(raw: str) -> str:
+    """The words ``match_key`` drops to reach the canonical food — "" when it
+    drops nothing but preparation and grade.
+
+    "runny honey" and "vegan butter" both canonicalise to their head noun, and
+    for the questions ``match_key`` exists to answer that is right. It is not
+    right for a caller that is about to claim the two are THE SAME FOOD on
+    stronger evidence than a name, or that a bare number counts the food: the
+    dropped word is "vegan" as readily as it is "runny", and "dozen" as readily
+    as "red". Such a caller asks here and declines when the answer is not "".
+    """
+    text = normalize_text(raw)
+    words = [w for w in text.split() if w not in PREPARATION_WORDS]
+    return normalize(" ".join(words))[1] if words else ""
+
+
 def counted_portion_word(raw: str) -> str:
     """The word a bare count in front of ``raw`` is really counting, when that
     word is NOT the food — otherwise "".
@@ -836,11 +852,7 @@ def counted_portion_word(raw: str) -> str:
     that ``normalize`` already performs; re-deriving it elsewhere is how two
     answers to one question start disagreeing.
     """
-    text = normalize_text(raw)
-    words = [w for w in text.split() if w not in PREPARATION_WORDS]
-    if not words:
-        return ""
-    _, qualifier, _ = normalize(" ".join(words))
+    qualifier = dropped_qualifier(raw)
     last = qualifier.split()[-1] if qualifier else ""
     return last if last and singularize(last) != last else ""
 
