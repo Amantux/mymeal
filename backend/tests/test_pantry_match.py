@@ -43,6 +43,7 @@ BUTTER_UNSALTED = "usda:173430"
 EGG = "usda:171287"
 RICE_COOKED = "usda:168878"
 MUSHROOM_DRIED = "usda:168436"
+QUINOA = "usda:qn7"                # a provider id with letters in it
 
 
 def _food(key, name):
@@ -69,6 +70,7 @@ def dataset(tmp_path, monkeypatch):
         _food(EGG, "Egg, whole, raw, fresh"),
         _food(RICE_COOKED, "Rice, white, long-grain, regular, enriched, cooked"),
         _food(MUSHROOM_DRIED, "Mushrooms, shiitake, dried"),
+        _food(QUINOA, "Quinoa, uncooked"),
     ]
     portions = [
         _portion(HONEY, "cup", 339.0),
@@ -292,14 +294,34 @@ def test_the_index_holds_every_food_foodcore_built():
 
     assert set(index.keys) == {HONEY, MILK, FLOUR, BUTTER_SALTED,
                                BUTTER_UNSALTED, EGG, RICE_COOKED,
-                               MUSHROOM_DRIED}
+                               MUSHROOM_DRIED, QUINOA}
     assert {index.keys[p] for p in index.covering("butter")} == {
         BUTTER_SALTED, BUTTER_UNSALTED}
     assert {index.keys[p] for p in index.covering("salted butter")} == {
         BUTTER_SALTED}
     assert index.covering("peanut butter") == set()
     assert index.covering("") == set()
-    assert {"usda:169640", "169640"} <= index.identifiers
+    assert {"usda:169640", "169640", "usda:qn7", "qn7"} <= index.identifiers
+
+
+def test_a_dataset_it_cannot_read_gets_no_index_rather_than_a_wrong_one(
+        tmp_path):
+    """The index reads the dataset file's `food` table, whose layout foodcore
+    versions. Another version, the bundled dataset (no file) or a file that
+    will not open all mean "no shortcut" — the slower path, the same answers."""
+    ds = food_reference._dataset()
+    assert ds.schema_version == food_reference._INDEXED_SCHEMA   # as pinned
+
+    class Handle:
+        def __init__(self, path, schema_version):
+            self.path, self.schema_version = path, schema_version
+
+    assert food_reference._name_index(
+        Handle(ds.path, ds.schema_version)) is not None
+    for unreadable in (Handle(ds.path, ds.schema_version + 1),
+                       Handle(None, ds.schema_version),
+                       Handle(str(tmp_path / "gone.sqlite"), ds.schema_version)):
+        assert food_reference._name_index(unreadable) is None
 
 
 _SPELLINGS = [f"{adj}{food}{tail}"
@@ -311,7 +333,14 @@ _SPELLINGS = [f"{adj}{food}{tail}"
     "HONEY", "Honey", "usda:169640", "USDA:169640", " 169640 ", "169640, warmed",
     "cooked rice", "rice", "dried mushrooms", "mushrooms", "shiitake",
     "butter without salt", "salted butter", "egg whole", "raw egg",
-    "honey " * 70, " ".join(f"w{i}" for i in range(70)), "!!!", "%"]
+    "honey " * 70, " ".join(f"w{i}" for i in range(70)), "!!!", "%",
+    # Two conditions of the shortcut that only these reach. A provider id is
+    # matched case-sensitively, so "QN7" is not the food "qn7" names — and its
+    # canonical name is, which must not be looked up in its place. And a line
+    # of more than 64 distinct words is refused outright, whatever its
+    # canonical name would resolve to.
+    "qn7", "QN7", "Qn7", "quinoa",
+    "honey, " + " ".join(f"w{i}" for i in range(70))]
 
 
 def test_the_index_never_changes_an_answer(monkeypatch):
@@ -319,7 +348,7 @@ def test_the_index_never_changes_an_answer(monkeypatch):
     with the index and with none, each text names the same food; narrowed to
     a food, it is that food exactly when the full answer is."""
     keys = [HONEY, MILK, FLOUR, BUTTER_SALTED, BUTTER_UNSALTED, EGG,
-            RICE_COOKED, MUSHROOM_DRIED]
+            RICE_COOKED, MUSHROOM_DRIED, QUINOA]
     assert food_reference._name_index(food_reference._dataset()) is not None
 
     indexed = {text: food_reference.food_identity(text) for text in _SPELLINGS}
@@ -336,6 +365,8 @@ def test_the_index_never_changes_an_answer(monkeypatch):
 
     assert indexed == plain
     assert sum(found is not None for found in indexed.values()) >= 60
+    assert (indexed["qn7"], indexed["QN7"]) == ((QUINOA, VERSION), None)
+    assert indexed["honey"] is not None and indexed[_SPELLINGS[-1]] is None
 
 
 def test_the_spellings_of_one_food_share_one_lookup():
