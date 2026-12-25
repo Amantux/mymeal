@@ -25,6 +25,7 @@ below is a row this file wrote, not a number borrowed from USDA.
 """
 import json
 import random
+from datetime import date
 from types import SimpleNamespace
 
 import foodcore
@@ -40,6 +41,8 @@ FLOUR = "usda:168894"
 BUTTER_SALTED = "usda:173410"      # what foodcore's vocabulary says "butter" means
 BUTTER_UNSALTED = "usda:173430"
 EGG = "usda:171287"
+RICE_COOKED = "usda:168878"
+MUSHROOM_DRIED = "usda:168436"
 
 
 def _food(key, name):
@@ -64,6 +67,8 @@ def dataset(tmp_path, monkeypatch):
         _food(BUTTER_SALTED, "Butter, salted"),
         _food(BUTTER_UNSALTED, "Butter, without salt"),
         _food(EGG, "Egg, whole, raw, fresh"),
+        _food(RICE_COOKED, "Rice, white, long-grain, regular, enriched, cooked"),
+        _food(MUSHROOM_DRIED, "Mushrooms, shiitake, dried"),
     ]
     portions = [
         _portion(HONEY, "cup", 339.0),
@@ -645,6 +650,78 @@ def test_a_name_match_across_a_state_is_on_hand_but_its_amount_is_not_judged(
         True, "name", "unknown")
 
 
+@pytest.mark.parametrize("ingredient, on_shelf", [
+    ("50 g sundried tomatoes", grams("Tomatoes", 60)),
+    ("200 g rice", grams("Precooked rice", 250)),
+    ("200 g rice", grams("Pre-cooked rice", 250)),
+    ("200 g rice", grams("Microwave rice", 250)),
+    ("300 g chicken", grams("Leftover chicken", 400)),
+    ("300 g chicken", grams("Roast chicken", 400)),
+    ("2 potatoes", count("Baked potatoes", 3)),
+    ("20 g ginger", grams("Pickled ginger", 50)),
+    ("20 g ginger", grams("Crystallised ginger", 50)),
+    ("200 ml milk", ml("Dry milk", 400)),
+])
+def test_the_spellings_a_pantry_is_labelled_with_are_states_too(
+        ingredient, on_shelf):
+    got = line(ingredient, [on_shelf])
+
+    assert (got["onHand"], got["matchedOn"], got["quantity"]) == (
+        True, "name", "unknown")
+
+
+def test_the_label_spellings_do_not_change_what_the_seam_will_weigh():
+    """They are read when two NAMES are compared and nowhere else. In the
+    list that decides which foods `grams_per` weighs they would take "1 cup
+    dry lentils" and "dry oats" from an answer to a refusal."""
+    assert food_reference.declared_states("dry milk") == {"dry"}
+    assert not food_reference._LABEL_STATE_WORDS & food_reference._STATE_WORDS
+    assert food_reference._declared_states("dry roast baked pickled") == set()
+
+
+# --- the name is silent and the key is not --------------------------------
+
+@pytest.mark.parametrize("ingredient, on_shelf", [
+    ("200 g rice", grams("Rice", 300, key=RICE_COOKED)),
+    ("150 g mushrooms", grams("Mushrooms", 150, key=MUSHROOM_DRIED)),
+])
+def test_a_name_matched_lot_keyed_to_another_state_is_not_compared(
+        ingredient, on_shelf):
+    """The lot is called "Rice" and somebody keyed it to cooked rice. The key
+    is not the recipe's food, so this is a name match — and the key still says
+    which rice the 300 g is."""
+    got = line(ingredient, [on_shelf])
+
+    assert (got["onHand"], got["matchedOn"], got["quantity"]) == (
+        True, "name", "unknown")
+
+
+def test_a_key_that_declares_the_state_the_line_asked_for_is_compared():
+    cooked = line("200 g cooked rice", [grams("Cooked rice", 300, key=RICE_COOKED)])
+    assert cooked["quantity"] == "enough"
+
+    # ...and a line that names a state its lot's key is silent about is
+    # judged on the names alone, as before: both say "cooked".
+    silent = line("200 g cooked rice", [grams("Cooked rice", 300, key=EGG)])
+    assert (silent["matchedOn"], silent["quantity"]) == ("name", "enough")
+
+
+def test_a_differing_key_that_declares_no_state_is_still_a_name_match():
+    """Not a veto: a lot called "Butter" and keyed to unsalted butter is
+    butter for a line the vocabulary resolves to salted."""
+    got = line("100 g butter", [grams("Butter", 250, key=BUTTER_UNSALTED)])
+
+    assert (got["matchedOn"], got["quantity"]) == ("name", "enough")
+
+
+def test_a_key_from_another_snapshot_says_nothing_about_the_state():
+    """It may name a different food in the file it came from."""
+    got = line("200 g rice", [grams("Rice", 300, key=RICE_COOKED,
+                                    version="some other file")])
+
+    assert (got["matchedOn"], got["quantity"]) == ("name", "enough")
+
+
 def test_the_same_state_on_both_sides_is_compared():
     got = line("100 g dried mushrooms", [grams("Dried mushrooms", 150)])
 
@@ -764,6 +841,77 @@ def test_recipes_written_in_number_words_are_not_makeable_from_scraps():
 
     assert [(r["name"], r["canMake"], r["unknownCount"]) for r in ranked] == [
         ("Brioche", False, 2), ("Batter", False, 3)]
+
+
+# --- past its date ---------------------------------------------------------
+
+TODAY = date(2026, 6, 15)
+
+
+def _dated(item, expires_at):
+    return {**item, "expiresAt": expires_at}
+
+
+def _line_on(ingredient, stock, today=TODAY):
+    (got,) = inventory.rank_recipes([_Recipe("R", [ingredient])], stock, today)
+    return got, got["ingredients"][0]
+
+
+def test_a_lot_past_its_date_is_on_hand_and_proves_nothing():
+    recipe, got = _line_on("1 cup milk", [_dated(ml("Milk", 1000), "2026-06-14")])
+
+    assert (got["onHand"], got["matchedOn"], got["quantity"], got["basis"],
+            got["shortBy"]) == (True, "name", "unknown", None, None)
+    # Presence is what it always was: the carton is on the shelf.
+    assert (recipe["haveCount"], recipe["missing"], recipe["canMake"]) == (
+        1, [], False)
+
+
+@pytest.mark.parametrize("expires_at", [
+    "2026-06-15", "2026-06-15T23:59:00", "2026-06-16", "2030-01-01", None, "",
+    "soon", 20260614, {"date": "2020-01-01"}])
+def test_a_lot_on_or_before_its_date_or_with_none_counts(expires_at):
+    """The day on the label is still a day to use it; a date that cannot be
+    read is no date."""
+    _, got = _line_on("1 cup milk", [_dated(ml("Milk", 1000), expires_at)])
+
+    assert (got["quantity"], got["basis"]) == ("enough", "compared")
+
+
+def test_expired_lots_are_left_out_of_the_sum():
+    stock = [_dated(ml("Milk", 1000), "2026-06-01"), ml("Milk", 100)]
+
+    _, short = _line_on("200 ml milk", stock)
+    assert (short["quantity"], short["shortBy"]) == (
+        "short", {"quantity": 100.0, "unit": "ml"})
+
+    _, enough = _line_on("100 ml milk", stock)
+    assert enough["quantity"] == "enough"
+
+
+def test_an_expired_lot_is_not_having_it_for_a_line_with_no_amount():
+    _, only = _line_on("salt, to taste", [_dated(grams("Salt", 500), "2020-01-01")])
+    assert (only["onHand"], only["quantity"], only["basis"]) == (
+        True, "unknown", None)
+
+    _, both = _line_on("salt, to taste", [
+        _dated(grams("Salt", 500), "2020-01-01"), grams("Salt", 0)])
+    assert both["quantity"] == "short"          # the one in date is empty
+
+
+def test_the_match_is_labelled_by_the_lots_that_were_counted():
+    stock = [_dated(grams("Honey", 500), "2020-01-01"),
+             grams("Clear Blossom", 500, key=HONEY)]
+
+    _, got = _line_on("2 tbsp honey", stock)
+
+    assert (got["matchedOn"], got["quantity"]) == ("identity", "enough")
+
+
+def test_today_is_today_unless_it_is_given():
+    long_gone = [_dated(ml("Milk", 1000), "2001-01-01")]
+
+    assert line("1 cup milk", long_gone)["quantity"] == "unknown"
 
 
 # --- a number with no unit row, and a line that says otherwise ------------

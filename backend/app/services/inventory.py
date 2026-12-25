@@ -423,7 +423,8 @@ def _assess(need_qty: float | None, need_unit: str | None, lots: list[tuple],
     return "short", max(round(missing, 3), 0.001), missing / need_qty
 
 
-def rank_recipes(recipes: list, on_hand: list[dict]) -> list[dict]:
+def rank_recipes(recipes: list, on_hand: list[dict],
+                 today: date | None = None) -> list[dict]:
     """Rank recipes by whether — and how nearly — the inventory can make them.
 
     Each result keeps the presence fields it has always had (``haveCount``,
@@ -443,6 +444,24 @@ def rank_recipes(recipes: list, on_hand: list[dict]) -> list[dict]:
     names = _name_index(on_hand)
     identities = _identity_index(on_hand)
     stocked_keys = frozenset(key for key, _ in identities)
+    # A lot past its date is still on the shelf — it counts as on hand, as it
+    # always has — but it is not a supply anyone should be told to cook from.
+    today = today or date.today()
+    expired = frozenset(
+        pos for pos, item in enumerate(on_hand)
+        if (days_left(item.get("expiresAt"), today) or 0) < 0)
+    key_states: dict[tuple[str, str], frozenset[str]] = {}
+
+    def states_of_its_key(item: dict) -> frozenset[str]:
+        identity = item.get("foodIdentity")
+        if not isinstance(identity, dict):
+            return frozenset()
+        pair = (identity.get("foodKey"), identity.get("datasetVersion"))
+        if not all(isinstance(part, str) for part in pair):
+            return frozenset()
+        if pair not in key_states:
+            key_states[pair] = food_reference.identity_states(*pair)
+        return key_states[pair]
     matched: dict[str, tuple[str, str] | None] = {}
     weighed: dict[str, tuple[str, str] | None] = {}
 
@@ -498,28 +517,40 @@ def rank_recipes(recipes: list, on_hand: list[dict]) -> list[dict]:
 
             if positions:
                 have += 1
+                # Only lots still in date are counted; when none is, the
+                # verdict below is about the expired ones and says `unknown`.
+                fresh = [p for p in positions if p not in expired]
+                counted = fresh or positions
                 # The weakest link: `identity` only when EVERY lot counted was
                 # matched by key. One lot matched by name makes the line a name
                 # match, because the verdict below may rest on that lot.
-                matched_on = ("identity" if set(positions) <= set(by_identity)
+                matched_on = ("identity" if set(counted) <= set(by_identity)
                               else "name")
                 # A name match is a match of CANONICAL names, which drop
                 # "dried", "cooked", "canned". That is right for "do I have
                 # it" and wrong for "do I have enough": 150 g of mushrooms is
-                # not 100 g of dried mushrooms. A lot known only by a name
-                # that declares a different state is on hand, amount unjudged.
+                # not 100 g of dried mushrooms. A lot matched only by name is
+                # on hand with its amount unjudged when its name declares a
+                # different state from the line — or when the name is silent
+                # and the key it carries is not: a lot called "Rice" and keyed
+                # to cooked rice is not 200 g of the rice the recipe means.
                 states = food_reference.declared_states(text)
                 unsure = frozenset(
-                    p for p in positions if p not in by_identity
-                    and food_reference.declared_states(
-                        on_hand[p].get("name") or "") != states)
+                    p for p in fresh if p not in by_identity
+                    and (food_reference.declared_states(
+                            on_hand[p].get("name") or "") != states
+                         or states_of_its_key(on_hand[p]) - states))
                 is_food = _text_is_the_food(ing, text)
-                if not stated and is_food:
+                if not fresh:
+                    # Everything that matched is past its date. It is there,
+                    # and whether it is usable is not this module's to say.
+                    state, short_by, fraction = "unknown", None, 0.0
+                elif not stated and is_food:
                     # No amount asked for, so there is nothing to compare and
                     # nothing to spend from the ledger: having the food — any
                     # lot that is not empty, a presence-only one included — is
                     # the requirement.
-                    held = {_holds_some(on_hand[p]) for p in positions}
+                    held = {_holds_some(on_hand[p]) for p in fresh}
                     if True in held:
                         state, short_by, fraction = "enough", None, 0.0
                         basis = "no_amount_required"
@@ -532,7 +563,7 @@ def rank_recipes(recipes: list, on_hand: list[dict]) -> list[dict]:
                     # read arrives here with no number, and is `unknown`.
                     state, short_by, fraction = _assess(
                         need_qty, need_unit,
-                        [(p, on_hand[p]) for p in positions], claimed, grams_of,
+                        [(p, on_hand[p]) for p in fresh], claimed, grams_of,
                         counts_food=is_food, unsure=unsure)
                     if state != "unknown":
                         basis = "compared"

@@ -129,7 +129,21 @@ Not on hand, the line is missing like any other.
 - a lot matched **by name** whose name declares a different state than the
   line (dried, cooked, canned, frozen, powdered…). The name rule drops those
   words, which is right for "do I have it" and wrong for "do I have enough":
-  150 g of mushrooms is not 100 g of dried mushrooms. On hand, amount unjudged;
+  150 g of mushrooms is not 100 g of dried mushrooms. On hand, amount unjudged.
+  The words are the weighing seam's own list plus the spellings a pantry is
+  labelled with (sundried, precooked, microwave, leftover, roast, baked,
+  pickled, crystallised, dry) — read only when two names are compared, because
+  in the seam's list they would stop `grams_per` weighing "1 cup dry lentils";
+- a lot matched **by name** whose name is silent and whose *key* is not: a lot
+  called "Rice" and keyed, in this snapshot, to "Rice, white, long-grain,
+  cooked" is not 200 g of the rice the line means. The key is not a veto (see
+  above) and is still evidence of which rice the amount is of. Only a state
+  the key declares and the line does not counts; a differing key that declares
+  none ("Butter, without salt") changes nothing;
+- a food whose every matched lot is past its `expiresAt`. Expired lots are on
+  hand — presence is what it always was — and are left out of every sum: with
+  some in date and some not, the line is judged on the ones in date. A lot is
+  expired the day after its date; a date that cannot be read is no date;
 - every ingredient reached through a component row whose unit does not count
   whole batches ("3 cups stock"). The expansion reads such a row as 1× and
   documents that as a guess — the sub-recipe's yield is not recorded;
@@ -204,7 +218,10 @@ Deterministic for any input order.
 - **−** Against an old Edibl most stated amounts are `unknown`, so only a
   recipe that states none (or whose lots are in its very own units) is
   `canMake`. That is the honest answer, and it clears when Edibl is updated.
-- **Not done:** "use it up" still matches by name only; expired and non-food
-  lots still count as on hand, as they did. Lot claiming within a recipe is
+- **Not done:** "use it up" still matches by name only. Non-food lots still
+  match by name and their amounts are compared: "Dishwasher salt" is salt to
+  the name rule, as it always was for presence — a known limitation, and one
+  an identity on the lot does not fix, because a name match does not need one.
+  An expired lot still counts as on hand in the presence fields. Lot claiming within a recipe is
   first-lot-first, which can report `unknown` or `short` where a cleverer
   allocation would prove enough — pessimistic, never optimistic.

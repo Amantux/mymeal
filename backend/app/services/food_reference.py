@@ -1086,16 +1086,58 @@ def dataset_version(provider: str = "", settings=None) -> str:
         return ""
 
 
+#: State spellings a pantry is labelled with and the weighing seam's list
+#: does not carry. ``declared_states`` reads both lists; ``_STATE_WORDS`` is
+#: deliberately left alone, because that list also decides which foods
+#: ``grams_per`` will weigh, and widening it there is a different change with
+#: a cost of its own — measured, these nine words take "1 cup dry lentils"
+#: (192 g), "dry oats", "dry breadcrumbs", "leftover rice" and "1 tbsp dry
+#: mustard" from an answer to a refusal. Here a word only ever makes two names
+#: LESS alike, and the cost of a false positive is an amount reported
+#: ``unknown``.
+_LABEL_STATE_WORDS = frozenset({
+    "sundried", "precooked", "microwave", "leftover", "roast", "baked",
+    "pickled", "crystallised", "crystallized", "dry",
+})
+
+
 def declared_states(text: str) -> frozenset[str]:
     """The mass-changing states a food text declares: dried, cooked, canned...
 
-    ``_declared_states`` for a caller outside this module, and blind to
-    hyphens: "sun-dried tomatoes" declares *dried* here. Two texts that declare
-    different states name foods whose amounts are not interchangeable, however
-    alike their canonical names — the reason ``_reference_food`` refuses to let
-    a canonical name stand in for a line that lost a state word.
+    For a caller outside this module that is comparing two NAMES rather than
+    choosing a food to weigh: blind to hyphens ("sun-dried tomatoes" declares
+    *dried*) and reading the label spellings above as well as
+    ``_STATE_WORDS``. Two texts that declare different states name foods whose
+    amounts are not interchangeable, however alike their canonical names — the
+    reason ``_reference_food`` refuses to let a canonical name stand in for a
+    line that lost a state word.
     """
-    return _declared_states((text or "").replace("-", " "))
+    words = frozenset(
+        re.split(r"[^a-z0-9]+", (text or "").lower()))
+    return frozenset(words & (_STATE_WORDS | _LABEL_STATE_WORDS))
+
+
+def identity_states(food_key: str, version: str, settings=None) -> frozenset[str]:
+    """The states declared by the NAME of the food at `food_key`, when
+    `version` is the snapshot in use. Empty for no dataset, a key from another
+    snapshot (which may name another food), or a key that names nothing.
+
+    For a lot that carries an identity the caller could not use as one: the
+    lot is called "Rice" and keyed to "Rice, white, long-grain, cooked". The
+    name says rice; the key says which rice. Never raises.
+    """
+    try:
+        ds = _dataset(settings)
+        if ds is None or not food_key or not version:
+            return frozenset()
+        provider = food_key.split(":", 1)[0] if ":" in food_key else ""
+        if dataset_version(provider, settings) != version:
+            return frozenset()
+        row = ds.food(food_key)
+        return declared_states(row.name) if row is not None else frozenset()
+    except Exception as exc:  # noqa: BLE001 - a lookup must never break a caller
+        log.debug("foodcore state lookup failed (%s)", type(exc).__name__)
+        return frozenset()
 
 
 @lru_cache(maxsize=512)

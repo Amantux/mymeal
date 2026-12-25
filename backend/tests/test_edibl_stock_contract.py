@@ -353,6 +353,30 @@ def test_the_five_an_agent_is_handed_are_the_five_most_nearly_makeable(
         ("Big Batch", False, "1/4")]
 
 
+@pytest.mark.parametrize("written, name, key, base", [
+    ("200 g rice", "Rice", "usda:168878", (300, "g")),          # ...cooked
+    ("150 g mushrooms", "Mushrooms", "usda:168436", (150, "g")),  # shiitake, dried
+    ("1 cup milk", "Milk", "usda:171275", (300, "ml")),         # canned, condensed
+])
+def test_a_plainly_named_lot_keyed_to_another_state_is_not_enough(
+        auth_client, edibl, written, name, key, base):
+    """The three review found, against the shipped dataset: the lot's name
+    says rice, its key says cooked rice, and 300 g of that made "200 g rice"."""
+    _recipe(auth_client, "Dish", [written])
+    edibl({"items": [{
+        "product": {"name": name, "foodIdentity": {
+            "foodKey": key, "datasetVersion": SHIPPED}},
+        "quantity": base[0], "unit": base[1],
+        "baseQuantity": {"value": base[0], "unit": base[1]}}]})
+
+    _, by_name = _suggest(auth_client)
+    (got,) = by_name["Dish"]["ingredients"]
+
+    assert (got["onHand"], got["matchedOn"], got["quantity"]) == (
+        True, "name", "unknown")
+    assert by_name["Dish"]["canMake"] is False
+
+
 def test_an_old_consumer_of_suggest_still_finds_every_field_it_read(
         auth_client, edibl):
     """The MCP tool and the HA service index these by name; a rename is a
