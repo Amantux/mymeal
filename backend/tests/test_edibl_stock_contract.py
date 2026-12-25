@@ -433,6 +433,52 @@ def test_a_reachable_edibl_sending_nonsense_is_not_a_500_either(
     assert (line["onHand"], line["quantity"]) == (True, "unknown")
 
 
+# ------------------------------- the name index, on the shipped dataset
+
+def test_the_name_index_agrees_with_the_shipped_dataset_line_for_line(
+        monkeypatch):
+    """The index answers "could foodcore put any food forward for this text"
+    without asking foodcore. Held against foodcore itself on the real 7,793
+    foods: with the index and with none, every one of these lines names the
+    same food. A foodcore that changes its matching rule, or its file layout,
+    fails here instead of quietly changing what a household can cook."""
+    import random
+
+    from app.services import food_reference
+
+    food_reference.reset_cache()
+    index = food_reference._name_index(food_reference._dataset())
+    assert index is not None and len(index.keys) == 7793
+
+    rng = random.Random(3)
+    foods = ["flour", "sugar", "butter", "milk", "eggs", "honey", "rice",
+             "onion", "garlic", "tomatoes", "olive oil", "salt", "potatoes",
+             "lemon juice", "cream", "oats", "maple syrup", "cooked rice",
+             "dried onions", "condensed milk", "peanut butter", "vegan butter",
+             "ketchup", "cornflour", "icing sugar", "double cream", "saffron",
+             "all-purpose flour", "arrowroot flour", "baking powder"]
+    adjs = ["", "fresh ", "organic ", "finely chopped ", "sifted ", "melted ",
+            "ripe ", "Large ", "unsalted ", "whole ", "raw ", "canned "]
+    tails = ["", ", divided", ", plus extra", " (see note)", ", to taste"]
+    texts = {rng.choice(adjs) + rng.choice(foods) + rng.choice(tails)
+             for _ in range(220)} | set(foods) | {
+        "169640", "usda:169640", "USDA:169640", "Honey", "HONEY", "%", "",
+        "honey " * 70}
+
+    indexed = {text: food_reference.food_identity(text) for text in texts}
+
+    def no_index(ds):
+        return None
+
+    no_index.cache_clear = lambda: None
+    monkeypatch.setattr(food_reference, "_name_index", no_index)
+    food_reference.reset_cache()
+    plain = {text: food_reference.food_identity(text) for text in texts}
+
+    assert indexed == plain
+    assert sum(found is not None for found in indexed.values()) >= 60
+
+
 def test_another_households_recipes_are_never_ranked(app, auth_client, edibl):
     _recipe(auth_client, "Mine", ["2 tbsp honey"])
     other = app.test_client()

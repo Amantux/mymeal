@@ -272,6 +272,114 @@ def test_among_agrees_with_the_shipped_dataset_too(monkeypatch):
     assert resolved >= 10
 
 
+# --- what it costs: the food, not the spelling, and not the pantry --------
+
+def _without_the_index(monkeypatch):
+    def no_index(ds):
+        return None
+
+    no_index.cache_clear = lambda: None     # `reset_cache` clears it by name
+    monkeypatch.setattr(food_reference, "_name_index", no_index)
+    food_reference.reset_cache()
+
+
+def _lookups():
+    return food_reference._lookup_reference_food_key.cache_info().misses
+
+
+def test_the_index_holds_every_food_foodcore_built():
+    index = food_reference._name_index(food_reference._dataset())
+
+    assert set(index.keys) == {HONEY, MILK, FLOUR, BUTTER_SALTED,
+                               BUTTER_UNSALTED, EGG, RICE_COOKED,
+                               MUSHROOM_DRIED}
+    assert {index.keys[p] for p in index.covering("butter")} == {
+        BUTTER_SALTED, BUTTER_UNSALTED}
+    assert {index.keys[p] for p in index.covering("salted butter")} == {
+        BUTTER_SALTED}
+    assert index.covering("peanut butter") == set()
+    assert index.covering("") == set()
+    assert {"usda:169640", "169640"} <= index.identifiers
+
+
+_SPELLINGS = [f"{adj}{food}{tail}"
+              for food in ("honey", "milk", "flour", "butter", "eggs", "saffron")
+              for adj in ("", "fresh ", "organic ", "finely chopped ", "warm ",
+                          "Large ", "unsalted ", "dried ", "cooked ")
+              for tail in ("", ", divided", ", plus extra", " (see note)",
+                           ", to taste")] + _TEXTS + [
+    "HONEY", "Honey", "usda:169640", "USDA:169640", " 169640 ", "169640, warmed",
+    "cooked rice", "rice", "dried mushrooms", "mushrooms", "shiitake",
+    "butter without salt", "salted butter", "egg whole", "raw egg",
+    "honey " * 70, " ".join(f"w{i}" for i in range(70)), "!!!", "%"]
+
+
+def test_the_index_never_changes_an_answer(monkeypatch):
+    """Every shortcut it takes is one whose outcome was already known. Asked
+    with the index and with none, each text names the same food; narrowed to
+    a food, it is that food exactly when the full answer is."""
+    keys = [HONEY, MILK, FLOUR, BUTTER_SALTED, BUTTER_UNSALTED, EGG,
+            RICE_COOKED, MUSHROOM_DRIED]
+    assert food_reference._name_index(food_reference._dataset()) is not None
+
+    indexed = {text: food_reference.food_identity(text) for text in _SPELLINGS}
+    for text, full in indexed.items():
+        for key in keys:
+            narrowed = food_reference.food_identity(text, among=frozenset({key}))
+            if full is not None and full[0] == key:
+                assert narrowed == full, (text, key)
+            else:
+                assert narrowed in (None, full), (text, key)
+
+    _without_the_index(monkeypatch)
+    plain = {text: food_reference.food_identity(text) for text in _SPELLINGS}
+
+    assert indexed == plain
+    assert sum(found is not None for found in indexed.values()) >= 60
+
+
+def test_the_spellings_of_one_food_share_one_lookup():
+    """270 ways of writing six foods. A lookup is a scan of the dataset the
+    first time, so it must follow the food and not the line."""
+    food_reference.reset_cache()
+
+    for text in _SPELLINGS[:270]:
+        food_reference.food_identity(text)
+
+    assert len(set(_SPELLINGS[:270])) == 270
+    assert _lookups() <= 24
+
+
+def test_without_the_index_each_spelling_pays_for_its_own(monkeypatch):
+    """The other half of the claim above: this is what the index removes."""
+    _without_the_index(monkeypatch)
+
+    for text in _SPELLINGS[:270]:
+        food_reference.food_identity(text)
+
+    assert _lookups() > 150
+
+
+def test_a_bigger_pantry_does_not_mean_more_lookups():
+    """Each recipe line is asked about once however many lots carry a key —
+    it was once per line per key."""
+    recipe = _Recipe("Cake", ["2 tbsp honey", "1 cup milk", "250 g flour",
+                              "100 g butter", "2 eggs", "1 pinch saffron"])
+    pantry = [grams("Clear Blossom", 500, key=HONEY), ml("Blue top", 1000, key=MILK),
+              grams("Bag", 1000, key=FLOUR)]
+    crowd = [grams(f"Thing {i}", 1, key=f"usda:x{i}") for i in range(3000)]
+
+    food_reference.reset_cache()
+    (small,) = inventory.rank_recipes([recipe], pantry)
+    few = _lookups()
+
+    food_reference.reset_cache()
+    (big,) = inventory.rank_recipes([recipe], pantry + crowd)
+
+    assert _lookups() == few
+    assert big == small
+
+
 def test_a_name_foodcore_does_not_know_has_no_identity():
     assert food_reference.food_identity("dragon fruit") is None
     assert food_reference.food_identity("") is None

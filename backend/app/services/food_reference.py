@@ -228,7 +228,8 @@ def reset_cache() -> None:
         _lookup_grams.cache_clear()
         _lookup_reference_food_key.cache_clear()
         _reference_grams_for_key.cache_clear()
-        _name_evidence.cache_clear()
+        _name_index.cache_clear()
+        _scope.cache_clear()
         _lookup_composition.cache_clear()
 
 
@@ -1140,51 +1141,138 @@ def identity_states(food_key: str, version: str, settings=None) -> frozenset[str
         return frozenset()
 
 
-@lru_cache(maxsize=512)
-def _name_evidence(ds, food_key: str) -> tuple[frozenset[str], str] | None:
-    """``(name tokens, provider id)`` of the food at `food_key`, or None."""
-    from foodcore.units import tokenise
+#: The foodcore dataset schema whose ``food`` table ``_name_index`` knows how
+#: to read. Any other version gets no index — every lookup then takes the full
+#: path, which is slower and gives the same answers.
+_INDEXED_SCHEMA = 3
 
-    row = ds.food(food_key)
-    if row is None:
+
+@dataclass(frozen=True)
+class _NameIndex:
+    """Every food name in a dataset, inverted: which foods contain a token."""
+
+    keys: tuple[str, ...]                    # position -> food key
+    source_ids: tuple[str, ...]              # position -> provider id
+    position: dict[str, int]                 # food key -> position
+    postings: dict[str, tuple[int, ...]]     # name token -> positions
+    identifiers: frozenset[str]              # every key and provider id
+
+    def covering(self, query: str) -> set[int]:
+        """Positions of the foods whose name contains EVERY token of `query` —
+        foodcore's "full-token coverage", the only way ``resolve_food`` puts a
+        food forward for a query that is not literally its key or provider id.
+        """
+        from foodcore.units import tokenise
+
+        lists = sorted((self.postings.get(token, ())
+                        for token in set(tokenise(query))), key=len)
+        if not lists or not lists[0]:
+            return set()
+        found = set(lists[0])
+        for more in lists[1:]:
+            found.intersection_update(more)
+            if not found:
+                break
+        return found
+
+
+@lru_cache(maxsize=2)
+def _name_index(ds) -> _NameIndex | None:
+    """The name index for `ds`, built once per dataset handle; None when it
+    cannot be built, which every caller reads as "no shortcut".
+
+    **Why it exists.** ``resolve_food`` prefilters with a leading-wildcard
+    LIKE — a full scan, ~8 ms on the shipped dataset — and "what can I cook"
+    asks which food a line is for every distinct line in a household's recipe
+    book. Most of those lines provably cannot resolve as written ("finely
+    chopped onion, plus extra" is in no food's name), and the scan is how
+    foodcore finds that out. Reading it off this index instead is what makes
+    the cost follow the number of FOODS a household cooks with rather than the
+    number of ways its recipes spell them.
+
+    **It decides nothing.** It answers one question — could ``resolve_food``
+    put any food forward for this text — and only ever to skip work whose
+    outcome is already known. Tokens come from foodcore's own ``tokenise``.
+
+    foodcore has no public way to list its foods, so this reads the ``food``
+    table of the dataset FILE, whose layout is a versioned contract
+    (``DATASET_SCHEMA_VERSION``): one read-only query, guarded on that version.
+    ~1.4 MB and ~0.1 s for the shipped 7,793 foods.
+    """
+    try:
+        if ds is None or ds.path is None or ds.schema_version != _INDEXED_SCHEMA:
+            return None
+        import sqlite3
+        from contextlib import closing
+
+        from foodcore.units import tokenise
+
+        with closing(sqlite3.connect(f"file:{ds.path}?mode=ro", uri=True)) as con:
+            rows = con.execute("SELECT key, name, source_id FROM food").fetchall()
+        postings: dict[str, list[int]] = {}
+        for pos, (_key, name, _source_id) in enumerate(rows):
+            for token in set(tokenise(name)):
+                postings.setdefault(token, []).append(pos)
+        keys = tuple(str(row[0]) for row in rows)
+        source_ids = tuple(str(row[2] or "") for row in rows)
+        return _NameIndex(
+            keys=keys, source_ids=source_ids,
+            position={key: pos for pos, key in enumerate(keys)},
+            postings={token: tuple(where) for token, where in postings.items()},
+            identifiers=frozenset(keys) | frozenset(filter(None, source_ids)))
+    except Exception as exc:  # noqa: BLE001 - an index is an optimisation
+        log.debug("foodcore name index unavailable (%s)", type(exc).__name__)
         return None
-    return frozenset(tokenise(row.name)), str(row.source_id or "")
 
 
-def _could_resolve_to(ds, queries: tuple[str, ...], food_keys) -> bool:
-    """False only when none of `queries` can possibly resolve to `food_keys`.
+@lru_cache(maxsize=8)
+def _scope(ds, among: frozenset[str]) -> tuple[frozenset[int], frozenset[str]]:
+    """`among` as ``(index positions, provider ids)``.
+
+    Memoised on the frozenset itself: a caller ranking a recipe book passes
+    the SAME set for every line, and a frozenset hashes once.
+    """
+    index = _name_index(ds)
+    where = [index.position[key] for key in among if key in index.position]
+    return frozenset(where), frozenset(index.source_ids[pos] for pos in where)
+
+
+def _may_resolve(index: _NameIndex, query: str) -> bool:
+    """False only when no route ``_reference_food`` has can name a food for
+    `query` AS WRITTEN: it is not a key or provider id, no food's name covers
+    its tokens, and it is not a phrase of the household vocabulary."""
+    from foodcore.rules.household_v1 import household_source_id
+
+    return bool(query) and (query in index.identifiers
+                            or household_source_id(query) is not None
+                            or bool(index.covering(query)))
+
+
+def _may_resolve_to(ds, index: _NameIndex, queries: tuple[str, ...],
+                    among: frozenset[str]) -> bool:
+    """False only when none of `queries` can possibly resolve to one of the
+    keys in `among`.
 
     A NECESSARY condition, read straight off the three ways ``_reference_food``
-    can name a food, so it can skip the scan and never change an answer:
+    can name a food, so it can skip the lookup and never change an answer:
 
     * ``resolve_food`` returns a food only if the food's name contains EVERY
       token of the query (its "unique full-token coverage" rule) — or the query
       is literally the food's key or provider id;
     * the household vocabulary is an exact phrase -> provider id table.
-
-    Everything here is a dict lookup or an indexed read by key. The point is the
-    cost it avoids: ``resolve_food`` prefilters with a leading-wildcard LIKE, a
-    full scan of the dataset (~8 ms), and "what can I cook" would otherwise pay
-    it once per distinct ingredient line in the household's whole recipe book
-    as soon as ONE stock lot carried an identity.
     """
     from foodcore.rules.household_v1 import household_source_id
-    from foodcore.units import tokenise
 
-    asked = [(q, frozenset(tokenise(q)), household_source_id(q))
-             for q in queries if q]
-    for food_key in food_keys:
-        evidence = _name_evidence(ds, food_key)
-        if evidence is None:
+    positions, source_ids = _scope(ds, among)
+    for query in queries:
+        if not query:
             continue
-        tokens, source_id = evidence
-        for query, query_tokens, household_id in asked:
-            if query in (food_key, source_id):
-                return True
-            if household_id and household_id == source_id:
-                return True
-            if query_tokens and query_tokens <= tokens:
-                return True
+        if query in among or query in source_ids:
+            return True
+        if household_source_id(query) in source_ids:
+            return True
+        if not positions.isdisjoint(index.covering(query)):
+            return True
     return False
 
 
@@ -1206,10 +1294,17 @@ def food_identity(food_text: str, settings=None,
     preparation and grade ("unsalted butter, softened"). A line that lost a
     variety word must resolve as written or not at all.
 
-    `among`, when given, is the set of keys the caller can do anything with. A
-    text that provably cannot resolve to one of them is answered None without
-    the dataset scan (see ``_could_resolve_to``); any other text is resolved in
+    `among`, when given, is the frozenset of keys the caller can do anything
+    with. A text that provably cannot resolve to one of them is answered None
+    without a lookup (see ``_may_resolve_to``); any other text is resolved in
     full, so the result may still be a key outside `among`.
+
+    **What a lookup costs follows the food, not the spelling.** A line whose
+    text cannot resolve as written (``_may_resolve``) is looked up under its
+    canonical name — exactly what ``_reference_food`` would have fallen back
+    to after a scan that finds nothing — so "onion, finely chopped", "1 large
+    onion" and "onions (see note)" share one memoised answer instead of paying
+    for a scan each and filling the memo with three entries.
 
     Never raises.
     """
@@ -1228,11 +1323,27 @@ def food_identity(food_text: str, settings=None,
             # An empty canonical switches off ``_reference_food``'s second and
             # third steps and leaves the text as written to stand on its own.
             canonical = ""
-        if among is not None and not _could_resolve_to(
-                ds, (text, canonical), among):
-            return None
-        key = _lookup_reference_food_key(
-            ds, text, canonical, _declared_states(food_text))
+        states = _declared_states(food_text)
+        index = _name_index(ds)
+        if index is not None:
+            if among is not None and not _may_resolve_to(
+                    ds, index, (text, canonical),
+                    among if isinstance(among, frozenset) else frozenset(among)):
+                return None
+            if not _may_resolve(index, text):
+                # Steps 1 and 3 of ``_reference_food`` find nothing for the
+                # text as written, so all that is left is its step 2 — the
+                # canonical name — and the conditions on it are repeated here
+                # rather than discovered by a scan: there must be one, it must
+                # differ from the text, and canonicalising must not have
+                # dropped a state word. Asked as its own text, the canonical
+                # name gets precisely that step and no other.
+                if (not canonical or canonical == text.lower()
+                        or states - _declared_states(canonical)
+                        or len(set(text.split())) > 64):
+                    return None
+                text = canonical
+        key = _lookup_reference_food_key(ds, text, canonical, states)
         if key is None:
             return None
         version = dataset_version(key.split(":", 1)[0] if ":" in key else "",
