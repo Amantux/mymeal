@@ -1689,6 +1689,23 @@ def test_term_5_then_the_smallest_shortfall():
     assert _names(ranked) == ["Z short by a hair", "A short by most"]
 
 
+def test_a_line_not_on_hand_is_a_whole_line_short():
+    """What "shortfall" adds up: each short line's missing share, and 1 for a
+    line with nothing on hand. Both recipes are half on hand and two lines
+    short. One lacks a lobster and most of its eggs (1 + 0.9); the other
+    lacks a lobster and a truffle outright (1 + 1) — further from done, though
+    nothing it has is short."""
+    recipes = [_Recipe("A whole lines missing", ["300 g flour", "2 eggs",
+                                                 "1 lobster", "1 truffle"]),
+               _Recipe("Z short of eggs", ["60 eggs", "1 lobster"])]
+
+    ranked = inventory.rank_recipes(recipes, _BAKING)
+
+    assert [(r["coverage"], r["shortCount"], r["unknownCount"])
+            for r in ranked] == [(0.5, 2, 0)] * 2
+    assert _names(ranked) == ["Z short of eggs", "A whole lines missing"]
+
+
 def test_term_6_then_name_then_id():
     recipes = [_Recipe("beta", ["7 eggs"], rid="1"),
                _Recipe("Alpha", ["7 eggs"], rid="3"),
