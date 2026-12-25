@@ -1038,10 +1038,11 @@ def test_a_lot_past_its_date_is_on_hand_and_proves_nothing():
 
 @pytest.mark.parametrize("expires_at", [
     "2026-06-15", "2026-06-15T23:59:00", "2026-06-16", "2030-01-01", None, "",
-    "soon", 20260614, {"date": "2020-01-01"}])
+    "soon", "14/06/2026", 12345, {"date": "2020-01-01"}])
 def test_a_lot_on_or_before_its_date_or_with_none_counts(expires_at):
     """The day on the label is still a day to use it; a date that cannot be
-    read is no date."""
+    read is no date. (Not `20260614`: from Python 3.11 that IS an ISO date,
+    and a lot dated yesterday.)"""
     _, got = _line_on("1 cup milk", [_dated(ml("Milk", 1000), expires_at)])
 
     assert (got["quantity"], got["basis"]) == ("enough", "compared")
