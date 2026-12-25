@@ -154,6 +154,18 @@ def test_a_malformed_identity_is_dropped_not_trusted(edibl, identity):
     assert item["name"] == "Honey"
 
 
+def test_an_identity_is_compared_as_written_minus_its_padding(edibl):
+    """A key is matched by equality, so stray whitespace would silently turn
+    an identity match into a name match."""
+    row = {"product": {"name": "Honey", "foodIdentity": {
+        "foodKey": f"  {HONEY}\n", "datasetVersion": f" {SHIPPED} "}},
+        "quantity": 1, "unit": "g"}
+
+    (item,) = _stock(edibl, {"items": [row]})
+
+    assert item["foodIdentity"] == {"foodKey": HONEY, "datasetVersion": SHIPPED}
+
+
 def test_an_identity_with_no_snapshot_is_kept_and_says_so(edibl):
     """Edibl stores "" for an identity that predates versioning. The client
     reports what was sent; whether it is usable is the matcher's rule (it is
@@ -297,6 +309,21 @@ def _mcp_tool(monkeypatch, client):
         "/api/v1" + path, json=body).get_json())
     tool = mcp_server.what_can_i_cook
     return getattr(tool, "fn", tool)()      # FastMCP wraps each tool
+
+
+def test_all_of_it_on_hand_and_not_enough_of_one_is_not_makeable_over_mcp(
+        auth_client, edibl, monkeypatch):
+    """Every line on hand, one of them short: 2/2 is presence, and the tool
+    must hand on the matcher's verdict rather than read one out of the count."""
+    _recipe(auth_client, "Honey Milk", ["3 cups honey", "1 cup milk"])
+    edibl(NEW_EDIBL)
+
+    (out,) = _mcp_tool(monkeypatch, auth_client)
+
+    assert (out["haveOnHand"], out["canMake"], out["missing"]) == (
+        "2/2", False, [])
+    assert out["notEnough"] == ["3 cups honey (short by 1.525 cup)"]
+    assert out["amountNotChecked"] == []
 
 
 def test_the_five_an_agent_is_handed_are_the_five_most_nearly_makeable(

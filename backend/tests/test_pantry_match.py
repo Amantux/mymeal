@@ -1081,6 +1081,19 @@ def test_one_supply_is_not_spent_twice_by_two_lines_of_a_recipe():
     assert got["canMake"] is False
 
 
+def test_a_line_that_is_short_still_takes_what_there_was():
+    """100 g of butter, a line wanting 200 g and a line wanting 50 g. The
+    first is short and has used all there is; nothing is left for the second
+    to be "enough" out of."""
+    recipe = _Recipe("Pastry", ["200 g butter", "50 g butter"])
+
+    got = inventory.rank_recipes([recipe], [grams("Butter", 100)])[0]
+
+    assert [(i["quantity"], i["shortBy"]) for i in got["ingredients"]] == [
+        ("short", {"quantity": 100.0, "unit": "g"}),
+        ("short", {"quantity": 50.0, "unit": "g"})]
+
+
 def test_two_lines_in_different_units_draw_on_the_same_lot():
     """The ledger is a fraction of the lot, so cups and grams share it."""
     recipe = _Recipe("Cake", ["1 cup honey", "200 g honey"])     # 339 g + 200 g
@@ -1443,6 +1456,20 @@ def test_against_an_old_edibl_matching_is_by_name_and_presence_as_before():
     }
     assert {i["matchedOn"] for r in ranked.values()
             for i in r["ingredients"]} <= {"name", None}
+
+
+def test_a_one_or_two_letter_stock_name_is_not_matched_by_name_as_before():
+    """main never indexed a name under three letters, and `haveCount` against
+    an old Edibl is promised to be main's. An identity is not a name: the same
+    lot, keyed, is matched whatever it is called."""
+    recipe = _Recipe("Drink", ["1 cup oj", "1 cup rum", "2 tbsp honey"])
+
+    by_name = inventory.rank_recipes(
+        [recipe], _old_edibl(("OJ", 1, "l"), ("Rum", 1, "l")))[0]
+    assert by_name["missing"] == ["1 cup oj", "2 tbsp honey"]
+
+    keyed = inventory.rank_recipes([recipe], [grams("CB", 500, key=HONEY)])[0]
+    assert keyed["missing"] == ["1 cup oj", "1 cup rum"]
 
 
 def test_against_an_old_edibl_a_recipe_asking_for_no_amounts_is_makeable():

@@ -263,6 +263,14 @@ def test_speech_does_not_call_a_short_or_unchecked_recipe_makeable():
                     "I couldn't check the amount of 1.")
 
 
+def test_speech_does_not_call_it_makeable_when_all_is_on_hand_but_one_is_short():
+    """3 of 3 and nothing unchecked: the count alone would say yes."""
+    said = _spoken(canMake=False, shortCount=1, missingCount=0, unknownCount=0)
+
+    assert said == ("You could make Pancakes — you have 3 of 3 ingredients. "
+                    "There isn't enough of 1 of them.")
+
+
 def test_speech_reads_out_the_first_of_the_five_it_was_handed():
     """The integration asks for `limit: 5` and speaks the first, in the order
     myMeal ranked them: what can be made, then the most on hand."""
