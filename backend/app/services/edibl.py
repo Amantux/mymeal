@@ -19,10 +19,72 @@ absent AI provider. It never takes myMeal down.
 from __future__ import annotations
 
 import logging
+import math
 
 import httpx
 
 logger = logging.getLogger(__name__)
+
+#: The base units Edibl's ``baseQuantity`` may be expressed in. Anything else is
+#: not the contract and is dropped rather than interpreted.
+_BASE_UNITS = frozenset({"g", "ml", "count"})
+#: A foodcore key is "<provider>:<source id>". Capped because it arrives from
+#: another service and ends up as a dict key (Edibl caps its own at the same
+#: width, the column's).
+_KEY_MAX = 128
+
+
+def _number(value) -> float | None:
+    """A finite, non-boolean number as a float, or None.
+
+    Everything read from another service is checked before it is compared with
+    anything: ``json`` happily parses ``NaN`` and ``Infinity``, ``True`` is an
+    ``int`` in Python, and a string "5" is not an amount. None means "no usable
+    number", which downstream is *unknown* — never zero and never enough.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:   # json parses an integer of any length
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _food_identity(row: dict) -> dict | None:
+    """``product.foodIdentity`` as ``{foodKey, datasetVersion}``, or None.
+
+    None for an Edibl too old to send one, for a product with no identity, and
+    for anything malformed — all three mean "match this lot by name".
+    """
+    product = row.get("product")
+    raw = product.get("foodIdentity") if isinstance(product, dict) else None
+    if not isinstance(raw, dict):
+        return None
+    key, version = raw.get("foodKey"), raw.get("datasetVersion")
+    if not isinstance(key, str) or not key.strip() or len(key) > _KEY_MAX:
+        return None
+    return {"foodKey": key.strip(),
+            "datasetVersion": version.strip() if isinstance(version, str) else ""}
+
+
+def _base_quantity(row: dict) -> dict | None:
+    """``baseQuantity`` as ``{value, unit}`` with unit g / ml / count, or None.
+
+    None for an Edibl too old to send one, for a lot Edibl itself cannot put a
+    number on ("some flour", "2 cans"), and for anything malformed. A negative
+    amount is not a supply and is dropped with the rest.
+    """
+    raw = row.get("baseQuantity")
+    if not isinstance(raw, dict):
+        return None
+    value, unit = _number(raw.get("value")), raw.get("unit")
+    if value is None or value < 0:
+        return None
+    # A str first: a list or an object here is unhashable, and `in` would raise.
+    if not isinstance(unit, str) or unit not in _BASE_UNITS:
+        return None
+    return {"value": value, "unit": unit}
 
 
 class EdiblClient:
@@ -201,7 +263,17 @@ class EdiblClient:
 
     def get_stock(self) -> dict:
         """Read Edibl's current stock, normalised to myMeal's pantry shape:
-        {name, quantity, unit}. Returns {configured, reachable, items}."""
+        {name, quantity, unit, expiresAt} plus, when Edibl sends them,
+        ``foodIdentity`` and ``baseQuantity``. Returns {configured, reachable,
+        items}.
+
+        The two extra keys are the pantry-match contract (Edibl's
+        docs/integration.md §1a). They are ADDED ONLY WHEN PRESENT AND VALID:
+        an older Edibl sends neither, and the item it produces here is then
+        exactly the four-key item this method has always returned — so every
+        consumer written against that shape, and the matcher's name/presence
+        fallback, see no difference at all.
+        """
         res = self._get("/api/v1/stock")
         if not res.get("ok"):
             # Reachable-but-errored (401/500) and unreachable both mean "no
@@ -216,12 +288,18 @@ class EdiblClient:
             name = (row.get("name") or (row.get("product") or {}).get("name") or "").strip()
             if not name:
                 continue
-            items.append({
+            item = {
                 "name": name,
                 "quantity": row.get("quantity"),
                 "unit": row.get("unit"),
                 "expiresAt": row.get("expiryDate") or row.get("expiresAt"),
-            })
+            }
+            identity, base = _food_identity(row), _base_quantity(row)
+            if identity:
+                item["foodIdentity"] = identity
+            if base:
+                item["baseQuantity"] = base
+            items.append(item)
         return {"ok": True, "configured": True, "reachable": True, "items": items}
 
     # -- management (only reached when the user has connected Edibl) --------

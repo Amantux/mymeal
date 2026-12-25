@@ -648,9 +648,18 @@ def photo_to_recipe_endpoint():
 def suggest():
     """Inventory-aware 'what can I cook now?' — deterministic, no provider needed.
 
-    Ranks the group's recipes by how well the on-hand inventory (from the
-    companion Edibl app) covers their ingredients. Optional ``limit`` caps the
-    result count.
+    Ranks the group's recipes by whether the on-hand inventory (from the
+    companion Edibl app) can make them: recipes that can be made outright, then
+    the fewest and smallest shortfalls. Optional ``limit`` caps the result
+    count.
+
+    Each suggestion keeps its presence fields (``haveCount``, ``totalCount``,
+    ``missingCount``, ``coverage``, ``missing``) and adds ``canMake``,
+    ``shortCount``, ``unknownCount`` and a per-line ``ingredients`` list —
+    ``{ingredient, onHand, matchedOn: identity|name|null, quantity:
+    enough|short|unknown, shortBy: {quantity, unit}|null}``. ``unknown`` means
+    the amounts could not be compared; it is never ``enough``. See
+    ``services.inventory``.
 
     Inventory is owned by Edibl, not myMeal. With no Edibl configured this
     reports the feature as unavailable rather than ranking against nothing.

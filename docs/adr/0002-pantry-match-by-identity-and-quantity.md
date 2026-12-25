@@ -1,0 +1,161 @@
+# ADR-0002: "What can I cook" matches by food identity and compares real amounts
+
+**Status:** accepted · **Implemented:** `services/inventory.py`,
+`services/edibl.py::get_stock`, three functions in `services/food_reference.py`.
+Edibl's half is its `docs/integration.md` §1a.
+
+## Context
+
+myMeal ranks recipes against the stock a companion Edibl holds. Until now it did
+so by **name** and by **presence**: an ingredient was "covered" when some lot's
+name canonicalised to the same food, and a recipe's score was the share of
+ingredients covered. Two things followed:
+
+- A lot called "Tesco Finest Clear Blossom" was not honey, although Edibl had
+  recorded — as a deliberate, per-product human decision (its ADR-0006) — that
+  it is exactly foodcore's `usda:169640`. Edibl served that on the product and
+  not on the stock row, and myMeal dropped everything but four fields anyway.
+- 10 g of flour covered a recipe needing 500 g. Quantity was never compared.
+
+Both apps pin the same foodcore and ship the same dataset. This is the one place
+the shared food identity should decide something, and it was not consulted.
+
+## The contract (Edibl `GET /api/v1/stock` → `items[]`)
+
+Additive only. A field is never renamed or removed.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `product.name` | string | Product name. The fallback match when either side has no food identity. |
+| `product.foodIdentity` | `{foodKey: string, datasetVersion: string}` \| `null` | The FoodCore identity persisted on the product, exactly as stored. `null` = none. `datasetVersion` is the snapshot the key was chosen in. |
+| `quantity` | number \| `null` | Raw amount in `unit`. `null` for a presence / unknown lot. |
+| `unit` | string | Raw unit, as stored. |
+| `baseQuantity` | `{value: number, unit: "g" \| "ml" \| "count"}` \| `null` | `quantity` + `unit` normalised to the dimension's base unit. `null` for a presence / unknown lot and for a unit with no base (pack, can, serving, a level, anything unregistered). Never food-aware. |
+| `quantityKind` | string | `exact` / `estimated` / `approximate` / `presence` / `unknown`. |
+| `expiryDate` | ISO datetime \| `null` | Effective expiry. |
+
+`product.foodIdentity` and `baseQuantity` are the two new fields.
+
+## Decisions
+
+**Identity first, name as fallback.** An ingredient and a lot are the same food
+when foodcore names the ingredient's food and the lot carries the *same key from
+the same snapshot*. A key is a provider id a rebuilt dataset may re-point, so the
+pair `(key, version)` is what is compared; a different or absent version is not
+evidence and the lot is matched by name instead. Every ingredient reports which
+it was (`matchedOn: identity | name`), weakest link wins: one name-matched lot in
+the supply makes the line a name match.
+
+**The ingredient's identity is the one it is weighed with — where it has
+one.** `food_reference.food_identity` goes through what `grams_per` already
+resolves with (foodcore's resolver, then its household vocabulary). No second
+resolver. It is deliberately *stricter* in one respect: myMeal's canonical name
+may stand in for the written one only when canonicalising dropped nothing but
+preparation and grade ("unsalted butter, softened"). A line that lost a
+**variety** word — "vegan butter", "goat milk", "runny honey" — must resolve as
+written or it has no identity. Those are weighed as their head noun, which is
+near enough for a weight; it is not enough to say a jar keyed as butter *is*
+vegan butter, and the rule that drops "vegan" is the rule that drops "runny".
+The cost is real and accepted: "2 tbsp runny honey" does not find a keyed jar
+called "Clear Blossom", and is reported missing rather than guessed.
+
+**A differing key is not a veto.** A lot named "Butter" and keyed as unsalted
+butter still matches a recipe's "butter" — by name, labelled as such — although
+foodcore's vocabulary says bare "butter" is salted. The recipe-side key is a
+convention about a word, USDA files near-identical foods under separate ids, and
+telling someone with butter that they have none is the worse error. Identity
+only ever *adds* matches; the name rule's material boundary ("rice" is not "rice
+vinegar") is untouched.
+
+**Three states; `unknown` is never `enough`.** Per ingredient: `enough`,
+`short` (with `shortBy` in the recipe's unit), or `unknown`. A recipe is
+`canMake` only when every line is `enough`. `unknown` is chosen over a guess for:
+
+- a recipe line that states no amount ("salt, to taste");
+- a lot with no number (an Edibl presence / unknown lot);
+- any lot whose amount is not a finite, non-negative number;
+- a unit with no base against anything but the very same unit (a can is not a
+  tin, a count, or 400 g);
+- a count against a weight or volume — foodcore labels every per-item weight an
+  estimate;
+- a bare count where the number does not count the food itself: "3 rashers
+  bacon", "2 dozen eggs", "1 loaf bread", "1 14oz can tomatoes". The text must
+  *be* the food — nothing dropped but preparation and grade, and a name the
+  lexicon knows or the ingredient's own food row carries;
+- a lot matched **by name** whose name declares a different state than the
+  line (dried, cooked, canned, frozen, powdered…). The name rule drops those
+  words, which is right for "do I have it" and wrong for "do I have enough":
+  150 g of mushrooms is not 100 g of dried mushrooms. On hand, amount unjudged;
+- every ingredient reached through a component row whose unit does not count
+  whole batches ("3 cups stock"). The expansion reads such a row as 1× and
+  documents that as a guess — the sub-recipe's yield is not recorded;
+- an amount that stops being a finite number once scaled by a component;
+- mass against volume when foodcore cannot name the ingredient's food, or names
+  it and publishes no weight for the measure, or there is no dataset. **The
+  hand-written density table and learned conversions are not consulted** — they
+  are good enough for a weight readout and are not evidence here;
+- a shortfall that includes any lot that could not be compared (the countable
+  total is a floor, not a fact);
+- every cross-unit comparison against an Edibl too old to send `baseQuantity`.
+
+**myMeal never converts an Edibl amount between units.** It reads Edibl's own
+`baseQuantity`, or compares unit-for-unit by exact string. So there is no second
+copy of Edibl's unit table here, and `canonical_unit` — which reads "c" as cup —
+is never applied to a pantry unit. Mass↔volume is crossed only through
+`food_reference.grams_per_for_key`, using the *ingredient's* identity and one
+factor per lot (foodcore's two directions do not always invert — Edibl ADR-0006).
+
+**Several lots are one supply, spent once.** Lots of the same food add up across
+units and dimensions. Within one recipe a per-lot ledger stops two lines (200 g
+of flour for the dough, 100 g for dusting) each being told there is enough of
+the same 250 g bag. Recipes do not compete with each other.
+
+**Ranking.** The fewest lines that are short or not on hand; then the smallest
+total shortfall (as a fraction of each line's need); then the most ingredients
+on hand (`coverage`); then the fewest `unknown`; then name, then id. A `canMake`
+recipe has none of the first two and none of the last, so it is always first,
+and a recipe that only might be makeable never outranks it. Coverage sits before
+the unknown count because only an on-hand ingredient can be `unknown` — the
+other order ranks having nothing for a recipe above having nine tenths of it.
+A recipe whose amounts are all `unknown` ranks above one that is proven a gram
+short: the first might be makeable, the second is known not to be. Deterministic
+for any input order.
+
+**Existing fields keep their meaning.** `haveCount`, `totalCount`,
+`missingCount`, `coverage` and `missing` still count presence. `canMake`,
+`shortCount`, `unknownCount` and `ingredients[]` are added beside them.
+
+## How it degrades
+
+| Situation | Result |
+|---|---|
+| Edibl unreachable / 401 / 500 / not JSON | Unchanged: `ediblAvailable: false`, no ranking. |
+| Old Edibl (no `foodIdentity`, no `baseQuantity`) | Name matching and presence fields exactly as before. Amounts are `unknown` unless the lot is in the recipe's very own unit, so the order is fewest missing, then most on hand (it was coverage first). foodcore is not consulted at all. |
+| Old myMeal, new Edibl | Reads the four fields it always read; the new ones are ignored. |
+| No foodcore dataset, or a food it refuses | No identity → name match; mass↔volume → `unknown`. |
+| Lot keyed against another snapshot | Not an identity → name match. |
+| Malformed `foodIdentity` / `baseQuantity` (wrong type, NaN, a 400-digit integer) | Dropped by the client; the row is otherwise used. Never a 500. |
+
+## Consequences
+
+- **+** A keyed product matches whatever it is called, and "do I have enough"
+  is answered where it honestly can be.
+- **−** Resolving an ingredient's identity is a dataset scan the first time a
+  food is seen (≈6–10 ms). To *match*, it is paid only for a line that could
+  resolve to a key some lot carries — `food_identity(among=…)` reads that off
+  foodcore's own rule (a food is only resolved from a query whose every token
+  its name contains, or by the household vocabulary) without scanning. To
+  *weigh*, only when a mass↔volume pair has actually turned up. Measured: 159
+  recipes / 1,590 distinct lines against one keyed lot, cold, 0.8 s with 4
+  scans (it was 14 s with 1,590).
+- **−** Identity is narrower than a cook would like (see above), and the name
+  rule still treats a variety as the same food: "vegan butter" against a lot
+  *named* "Butter" is a name match whose amount is compared, as it always was
+  a presence match. Preparation words the lexicon calls grade ("ground",
+  "fresh") are not states, so fresh ginger against ground ginger compares too.
+- **−** Against an old Edibl most amounts are `unknown`, so nothing is
+  `canMake`. That is the honest answer, and it clears when Edibl is updated.
+- **Not done:** "use it up" still matches by name only; expired and non-food
+  lots still count as on hand, as they did. Lot claiming within a recipe is
+  first-lot-first, which can report `unknown` or `short` where a cleverer
+  allocation would prove enough — pessimistic, never optimistic.

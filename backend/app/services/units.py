@@ -356,6 +356,11 @@ def _base_amount(qty: float | None, unit: str | None):
     return None, None
 
 
+#: Public name for the above. Pantry matching compares a recipe amount with a
+#: stock amount, and must use THESE factors rather than keep a second table.
+base_amount = _base_amount
+
+
 def _render_measure(qty: float | None, unit: str | None) -> str:
     if qty is None:
         return ""

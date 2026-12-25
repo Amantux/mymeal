@@ -2,7 +2,7 @@
 
 The pure half of the food resolver — lexicon only, **no database**, safe to call
 from hot read paths (``units._density_for``, ``conversions.food_term``,
-``inventory._ingredient_covered``). The DB-backed half lives alongside it and
+``inventory._name_matches``). The DB-backed half lives alongside it and
 ranks against a household's own ``Food`` rows.
 
 See ``docs/adr/0001-canonical-foods-and-qualifiers.md``. The short version:

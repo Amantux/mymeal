@@ -1,0 +1,1076 @@
+"""What can I cook with what I have — by food identity and real amounts.
+
+Before this, "on hand" meant an Edibl lot had a similar NAME, and a recipe was
+"covered" by counting ingredients that were PRESENT: 10 g of flour covered a
+recipe needing 500 g, and a jar labelled "Tesco Finest Clear Blossom" covered
+nothing because it is not called honey.
+
+The rules these tests hold down, each of which is a wrong answer in someone's
+kitchen if it slips:
+
+1. **Identity first, name as fallback, never a guess.** A foodcore key from the
+   same dataset snapshot on both sides makes two differently-named things the
+   same food. A key from another snapshot, or no key, is not evidence — the
+   line falls back to the name rule it always had, and says so (`matchedOn`).
+2. **Three states, never optimistic.** `unknown` is what is reported whenever
+   two amounts cannot be compared. It is never `enough`, and a recipe with one
+   is not `canMake`.
+3. **Several lots of one food are one supply** — and one supply is not spent
+   twice by two lines of the same recipe.
+4. **Both version mismatches work.** An Edibl too old to send `foodIdentity` /
+   `baseQuantity` gives exactly the name/presence answer myMeal gave before.
+
+The datasets are built with foodcore's public `build_dataset`, so every weight
+below is a row this file wrote, not a number borrowed from USDA.
+"""
+import json
+import random
+from types import SimpleNamespace
+
+import foodcore
+import pytest
+
+from app.services import food_reference, inventory, units
+
+VERSION = "April 2025"
+
+HONEY = "usda:169640"
+MILK = "usda:171265"
+FLOUR = "usda:168894"
+BUTTER_SALTED = "usda:173410"      # what foodcore's vocabulary says "butter" means
+BUTTER_UNSALTED = "usda:173430"
+EGG = "usda:171287"
+
+
+def _food(key, name):
+    return {"key": key, "name": name, "provider": "usda",
+            "source_id": key.split(":")[-1]}
+
+
+def _portion(key, measure, grams):
+    return {"food_key": key, "measure": measure, "grams": grams,
+            "method": "measured", "confidence": 0.9,
+            "source_id": f"{key}#{measure}"}
+
+
+@pytest.fixture(autouse=True)
+def dataset(tmp_path, monkeypatch):
+    """A small reference dataset every test in this file runs against."""
+    path = tmp_path / "ref.sqlite"
+    foods = [
+        _food(HONEY, "Honey"),
+        _food(MILK, "Milk, whole, 3.25% milkfat, with added vitamin D"),
+        _food(FLOUR, "Wheat flour, white, all-purpose, enriched, bleached"),
+        _food(BUTTER_SALTED, "Butter, salted"),
+        _food(BUTTER_UNSALTED, "Butter, without salt"),
+        _food(EGG, "Egg, whole, raw, fresh"),
+    ]
+    portions = [
+        _portion(HONEY, "cup", 339.0),
+        _portion(MILK, "cup", 244.0),
+        _portion(FLOUR, "cup", 125.0),
+        _portion(BUTTER_SALTED, "cup", 227.0),
+        # Not the real figure, on purpose: it differs from salted butter's so a
+        # test can tell WHICH butter a cup was weighed as.
+        _portion(BUTTER_UNSALTED, "cup", 300.0),
+    ]
+    foodcore.build_dataset(
+        path,
+        sources=[foodcore.SourceRecord("usda", VERSION, "2025-04-01", "CC0-1.0",
+                                       len(foods))],
+        foods=foods, portions=portions, nutrients=[],
+    )
+    monkeypatch.setattr(food_reference, "dataset_path",
+                        lambda settings=None: str(path))
+    food_reference.reset_cache()
+    yield path
+    food_reference.reset_cache()
+
+
+# ------------------------------------------------------------------ fakes
+
+class _Unit:
+    def __init__(self, name):
+        self.name, self.abbreviation = name, ""
+
+
+class _Ing:
+    """Just enough of a RecipeIngredient for the matcher: the line as written
+    and the structured amount parsed out of it, exactly as the API stores it."""
+
+    def __init__(self, display):
+        parsed = units.parse_line(display)
+        self.display = display
+        self.quantity = parsed["qty"] or 0.0
+        self.unit = _Unit(parsed["unit"]) if parsed["unit"] else None
+        self.food = None
+
+
+class _Recipe:
+    def __init__(self, name, lines, rid=None):
+        self.id, self.name, self.slug = rid or name.lower(), name, name.lower()
+        self.ingredients = []
+        for line in lines:
+            self.add(line)
+
+    def add(self, line, **attrs):
+        """Append an ingredient row; `attrs` overrides what parsing found."""
+        ing = _Ing(line)
+        ing.recipe_id = self.id
+        for name, value in attrs.items():
+            setattr(ing, name, value)
+        self.ingredients.append(ing)
+        return self
+
+
+def _component(parent, sub, quantity, unit):
+    """Link `sub` into `parent` as a component row: "<quantity> <unit> <sub>"."""
+    return parent.add(f"{quantity} {unit} {sub.name}", quantity=quantity,
+                      unit=_Unit(unit), ref_recipe_id=sub.id, ref_recipe=sub)
+
+
+def lot(name, quantity=None, unit="g", *, base=None, key=None, version=VERSION):
+    """One stock item in the shape `EdiblClient.get_stock()` returns.
+
+    `base` is Edibl's `baseQuantity` as `(value, unit)`. Leaving it out is what
+    an OLD Edibl sends; so is leaving out `key`.
+    """
+    item = {"name": name, "quantity": quantity, "unit": unit, "expiresAt": None}
+    if base is not None:
+        item["baseQuantity"] = {"value": base[0], "unit": base[1]}
+    if key is not None:
+        item["foodIdentity"] = {"foodKey": key, "datasetVersion": version}
+    return item
+
+
+def grams(name, amount, **kw):
+    return lot(name, amount, "g", base=(amount, "g"), **kw)
+
+
+def ml(name, amount, **kw):
+    return lot(name, amount, "ml", base=(amount, "ml"), **kw)
+
+
+def count(name, amount, **kw):
+    return lot(name, amount, "count", base=(amount, "count"), **kw)
+
+
+def line(ingredient, stock):
+    """The matcher's verdict on ONE ingredient line."""
+    result = inventory.rank_recipes([_Recipe("R", [ingredient])], stock)
+    return result[0]["ingredients"][0]
+
+
+# ============================================================ the seam
+
+def test_the_seam_names_a_food_and_the_snapshot_it_was_named_in():
+    assert food_reference.food_identity("honey") == (HONEY, VERSION)
+    assert food_reference.food_identity("honey, warmed") == (HONEY, VERSION)
+    # Preparation and grade come off on the way to the canonical name...
+    assert food_reference.food_identity("unsalted butter, softened") == (
+        BUTTER_SALTED, VERSION)
+    assert food_reference.dataset_version("usda") == VERSION
+
+
+@pytest.mark.parametrize("text, weighed_as", [
+    ("vegan butter", 227.0), ("goat milk", 244.0), ("runny honey", 339.0)])
+def test_a_line_that_lost_a_variety_word_has_a_weight_but_no_identity(
+        text, weighed_as):
+    """...and a VARIETY does not. myMeal's canonical name for all three is the
+    head noun, which is what they are weighed as — near enough. It is not
+    enough to say a jar keyed as butter IS vegan butter, and "runny" is dropped
+    by the very rule that drops "vegan". As written, foodcore knows none of
+    them, so none has an identity and each is matched by name."""
+    assert food_reference.grams_per("cup", text) == weighed_as
+
+    assert food_reference.food_identity(text) is None
+
+
+@pytest.mark.parametrize("ingredient, stock_key", [
+    ("100 g vegan butter", BUTTER_SALTED), ("1 cup goat milk", MILK)])
+def test_a_keyed_lot_is_not_matched_to_a_variety_it_was_not_keyed_as(
+        ingredient, stock_key):
+    got = line(ingredient, [grams("Blue top", 5000, key=stock_key)])
+
+    assert (got["onHand"], got["matchedOn"], got["quantity"]) == (
+        False, None, "short")
+
+
+# --- `among`: skipping the scan, never changing the answer ---------------
+
+_TEXTS = ["honey", "butter", "unsalted butter", "milk", "whole milk", "eggs",
+          "flour", "plain flour", "vegan butter", "saffron", "egg",
+          "butter, salted", "wheat flour", "usda:169640", "169640", ""]
+
+
+def test_among_never_loses_a_match_the_full_resolution_would_make():
+    keys = [HONEY, MILK, FLOUR, BUTTER_SALTED, BUTTER_UNSALTED, EGG]
+    resolved = 0
+    for text in _TEXTS:
+        full = food_reference.food_identity(text)
+        resolved += full is not None
+        for key in keys:
+            narrowed = food_reference.food_identity(text, among=frozenset({key}))
+            if full is not None and full[0] == key:
+                assert narrowed == full, (text, key)
+            else:
+                # Either skipped, or resolved in full to the same other food.
+                assert narrowed in (None, full), (text, key)
+    assert resolved >= 8      # the list is not vacuous
+
+
+def test_among_skips_the_scan_for_a_text_that_cannot_be_one_of_those_foods(
+        monkeypatch):
+    scanned = []
+    real = food_reference._lookup_reference_food_key
+
+    def spy(ds, text, canonical, states):
+        scanned.append(text)
+        return real(ds, text, canonical, states)
+
+    spy.cache_clear = real.cache_clear      # `reset_cache` clears it by name
+    monkeypatch.setattr(food_reference, "_lookup_reference_food_key", spy)
+    honey_only = frozenset({HONEY})
+
+    assert food_reference.food_identity("milk", among=honey_only) is None
+    assert food_reference.food_identity("saffron", among=honey_only) is None
+    assert scanned == []
+    assert food_reference.food_identity("honey", among=honey_only) == (
+        HONEY, VERSION)
+    assert scanned == ["honey"]
+
+
+def test_among_agrees_with_the_shipped_dataset_too(monkeypatch):
+    """The skip rests on foodcore's own rule — a food is only ever resolved
+    from a query whose every token its name contains. Asserted against the real
+    7,793-food snapshot so a foodcore that changes the rule fails here instead
+    of quietly turning identity matches back into name matches."""
+    monkeypatch.undo()
+    food_reference.reset_cache()
+
+    resolved = 0
+    for text in ["honey", "butter", "milk", "eggs", "olive oil", "sugar",
+                 "rice", "cooked rice", "salt", "water", "oats", "lemon juice",
+                 "maple syrup", "all-purpose flour", "garlic", "onions",
+                 # Named only by the household vocabulary: no token of the
+                 # query appears in "Catsup" or "Cornstarch".
+                 "ketchup", "cornflour", "icing sugar", "double cream"]:
+        full = food_reference.food_identity(text)
+        if full is None:
+            continue
+        resolved += 1
+        assert food_reference.food_identity(
+            text, among=frozenset({full[0]})) == full, text
+    assert resolved >= 10
+
+
+def test_a_name_foodcore_does_not_know_has_no_identity():
+    assert food_reference.food_identity("dragon fruit") is None
+    assert food_reference.food_identity("") is None
+
+
+def test_no_dataset_means_no_identity_and_no_conversion(monkeypatch):
+    monkeypatch.setattr(food_reference, "dataset_path", lambda settings=None: "")
+    food_reference.reset_cache()
+
+    assert food_reference.food_identity("honey") is None
+    assert food_reference.dataset_version("usda") == ""
+    assert food_reference.grams_per_for_key("cup", HONEY) is None
+
+
+def test_a_key_whose_snapshot_cannot_be_named_yields_no_identity(monkeypatch):
+    """A key that cannot say which file it belongs to cannot be compared with
+    anyone else's. foodcore itself refuses to build a snapshot with no version,
+    so the way this arises is a key whose provider has no source row in the
+    loaded file — and then there is no identity, only a name.
+
+    This is the ONE place the blank-version rule is enforced: the matcher looks
+    lots up by (key, version), so a lot whose identity has no version is only
+    reachable by an ingredient identity with none, and there is no such thing.
+    """
+    monkeypatch.setattr(food_reference, "dataset_version",
+                        lambda provider="", settings=None: "")
+
+    assert food_reference.grams_per("cup", "honey") == pytest.approx(339.0)
+    assert food_reference.food_identity("honey") is None
+    unversioned = [grams("Clear Blossom", 340, key=HONEY, version="")]
+    assert line("2 tbsp honey", unversioned)["onHand"] is False
+
+
+def test_identity_and_weight_agree_on_the_food():
+    """The food a line is MATCHED as is the food it is WEIGHED as.
+
+    `food_identity` repeats `grams_per`'s preamble rather than sharing it, so
+    this is what stops the two drifting: for every food in the dataset, the
+    weight looked up by name equals the weight looked up by the key the
+    identity returned.
+    """
+    for text in ("honey", "milk", "whole milk", "flour", "all-purpose flour",
+                 "butter", "unsalted butter, softened"):
+        identity = food_reference.food_identity(text)
+        assert identity is not None, text
+        assert food_reference.grams_per("cup", text) == pytest.approx(
+            food_reference.grams_per_for_key("cup", identity[0])), text
+
+
+def test_a_key_converts_volume_only():
+    """Mass is `units`' job and a count is an estimate foodcore labels as one."""
+    assert food_reference.grams_per_for_key("cup", HONEY) == pytest.approx(339.0)
+    assert food_reference.grams_per_for_key("g", HONEY) is None
+    assert food_reference.grams_per_for_key("clove", HONEY) is None
+    assert food_reference.grams_per_for_key("cup", "usda:not-a-key") is None
+    assert food_reference.grams_per_for_key("cup", "") is None
+
+
+def test_the_shipped_snapshot_is_the_one_edibl_keys_against(monkeypatch):
+    """The cross-app anchor. Edibl's tests pin honey to this key in this
+    snapshot; if myMeal's shipped dataset ever names it differently, identity
+    matching between the two apps silently stops and falls back to names."""
+    monkeypatch.undo()
+    food_reference.reset_cache()
+
+    assert food_reference.food_identity("honey") == (HONEY, "SR Legacy 2018-04")
+
+
+def test_the_matcher_only_scans_for_lines_that_could_be_a_stocked_food(
+        monkeypatch):
+    """One keyed jar of honey must not cost a dataset scan for every other
+    line in the recipe book — at ~8 ms each, cold, that was most of a minute
+    for a household's recipes and past the MCP sidecar's timeout."""
+    scanned = []
+    real = food_reference._lookup_reference_food_key
+
+    def spy(ds, text, canonical, states):
+        scanned.append(text)
+        return real(ds, text, canonical, states)
+
+    spy.cache_clear = real.cache_clear
+    monkeypatch.setattr(food_reference, "_lookup_reference_food_key", spy)
+    stock = [grams("Clear Blossom", 340, key=HONEY), grams("Flour", 1000)]
+    recipes = [_Recipe("Cake", ["250 g flour", "2 eggs", "100 g butter",
+                                "300 ml milk", "2 tbsp honey"]),
+               _Recipe("Tea", ["1 tsp honey", "250 ml milk"])]
+
+    ranked = inventory.rank_recipes(recipes, stock)
+
+    # (Asked twice — once to match, once to weigh a spoonful against grams —
+    # and answered from the cache the second time.)
+    assert set(scanned) == {"honey"}
+    assert [i["matchedOn"] for r in ranked for i in r["ingredients"]
+            if "honey" in i["ingredient"]] == ["identity", "identity"]
+
+
+# ====================================================== is it on hand?
+
+def test_identity_matches_a_lot_whose_name_says_nothing():
+    """THE case names cannot do. The jar is not called honey; its product was
+    given honey's foodcore key in Edibl, and that is what it is."""
+    got = line("2 tbsp honey",
+               [grams("Tesco Finest Clear Blossom", 340, key=HONEY)])
+
+    assert got["onHand"] is True
+    assert got["matchedOn"] == "identity"
+
+
+def test_without_the_identity_that_same_lot_is_not_the_ingredient():
+    """The mutation half of the test above: strip the key and nothing connects
+    the jar to the line, so it is missing rather than guessed at."""
+    got = line("2 tbsp honey", [grams("Tesco Finest Clear Blossom", 340)])
+
+    assert got["onHand"] is False
+    assert got["matchedOn"] is None
+
+
+def test_a_name_match_says_it_is_a_name_match():
+    got = line("2 tbsp honey", [grams("Honey", 340)])
+
+    assert (got["onHand"], got["matchedOn"]) == (True, "name")
+
+
+def test_same_name_but_different_identities_is_a_name_match_not_an_identity_match():
+    """The lot is called butter and keyed as UNSALTED butter; foodcore's
+    vocabulary says a recipe's bare "butter" is SALTED. The keys differ, so
+    this is not an identity match and must not be reported as one — and nothing
+    may be converted on the strength of it (next test).
+
+    It is still on hand BY NAME, exactly as it was before identities existed.
+    A differing key is deliberately not a veto: the recipe-side key is a
+    convention about what a word usually means, USDA files near-identical foods
+    under separate ids, and telling someone with butter in the fridge that they
+    have no butter because theirs is unsalted is the worse error.
+    """
+    got = line("100 g butter", [grams("Butter", 250, key=BUTTER_UNSALTED)])
+
+    assert got["onHand"] is True
+    assert got["matchedOn"] == "name"
+    assert got["quantity"] == "enough"      # g against g needs no identity
+
+
+def test_a_key_from_another_snapshot_is_not_an_identity():
+    """A foodcore key is a provider id a rebuilt dataset may re-point. The same
+    string chosen against a different file proves nothing about this one."""
+    stale = [grams("Clear Blossom", 340, key=HONEY, version="SR Legacy 1999-01")]
+
+    assert line("2 tbsp honey", stale)["onHand"] is False
+
+
+def test_a_key_with_no_snapshot_is_not_an_identity():
+    unversioned = [grams("Clear Blossom", 340, key=HONEY, version="")]
+
+    assert line("2 tbsp honey", unversioned)["onHand"] is False
+
+
+def test_an_ingredient_foodcore_cannot_name_falls_back_to_its_name():
+    """Garlic is a food myMeal's lexicon knows and this dataset does not."""
+    got = line("2 cloves garlic", [count("Garlic", 2, key="usda:000001")])
+
+    assert (got["onHand"], got["matchedOn"]) == (True, "name")
+
+
+def test_identity_and_name_lots_are_one_supply_labelled_by_the_weaker():
+    """A keyed jar and an unkeyed jar of honey are both honey. They add up; and
+    because the verdict rests partly on a name match, that is what is reported."""
+    stock = [grams("Clear Blossom", 200, key=HONEY), grams("Honey", 200)]
+
+    got = line("350 g honey", stock)
+
+    assert got["matchedOn"] == "name"
+    assert got["quantity"] == "enough"
+
+
+def test_the_name_rule_still_refuses_a_materially_different_food():
+    """Identity is an addition. It must not loosen the material boundary the
+    name rule already enforces."""
+    assert line("2 tbsp rice vinegar", [grams("Rice", 500)])["onHand"] is False
+    assert line("1 cup almond milk", [ml("Milk", 1000)])["onHand"] is False
+
+
+# ===================================================== is there enough?
+# --- mass ---------------------------------------------------------------
+
+def test_mass_enough():
+    got = line("500 g flour", [lot("Flour", 1, "kg", base=(1000, "g"))])
+
+    assert (got["quantity"], got["shortBy"]) == ("enough", None)
+
+
+def test_mass_short_says_by_how_much_in_the_recipes_unit():
+    """Ten grams of flour does not cover a recipe needing five hundred."""
+    got = line("500 g flour", [grams("Flour", 10)])
+
+    assert got["quantity"] == "short"
+    assert got["shortBy"] == {"quantity": 490.0, "unit": "g"}
+
+
+def test_mass_short_is_reported_in_the_unit_the_recipe_used():
+    got = line("1 kg flour", [grams("Flour", 250)])
+
+    assert got["shortBy"] == {"quantity": 0.75, "unit": "kg"}
+
+
+def test_mass_unknown_when_the_lot_has_no_amount():
+    """'Some flour' — an Edibl presence lot — is on hand and proves nothing
+    about 500 g of it."""
+    got = line("500 g flour", [lot("Flour", None, "g")])
+
+    assert (got["onHand"], got["quantity"], got["shortBy"]) == (True, "unknown", None)
+
+
+# --- volume -> mass, through a food -------------------------------------
+
+def test_a_cup_of_honey_against_grams_of_honey_enough():
+    """1 cup of honey is 339 g. That is a fact about honey, read by key."""
+    got = line("1 cup honey", [grams("Clear Blossom", 500, key=HONEY)])
+
+    assert (got["matchedOn"], got["quantity"]) == ("identity", "enough")
+
+
+def test_a_cup_of_honey_against_grams_of_honey_short():
+    got = line("1 cup honey", [grams("Clear Blossom", 300, key=HONEY)])
+
+    assert got["quantity"] == "short"
+    assert got["shortBy"]["unit"] == "cup"
+    assert got["shortBy"]["quantity"] == pytest.approx((339 - 300) / 339, abs=1e-3)
+
+
+def test_grams_of_honey_against_a_litre_of_honey():
+    """The other direction, off the same published portion: 339 g per cup is
+    1.4329 g/ml, so a litre is 1432.9 g."""
+    litre = [ml("Clear Blossom", 1000, key=HONEY)]
+
+    assert line("680 g honey", litre)["quantity"] == "enough"
+    short = line("2 kg honey", litre)
+    assert short["quantity"] == "short"
+    assert short["shortBy"]["unit"] == "kg"
+    assert short["shortBy"]["quantity"] == pytest.approx(
+        (2000 - 1000 * 339 / units.base_amount(1.0, "cup")[1]) / 1000, abs=1e-3)
+
+
+def test_a_cup_against_grams_is_unknown_when_foodcore_cannot_name_the_food():
+    """No food, no density. Not the density table, not a learned conversion."""
+    got = line("1 cup olive oil", [grams("Olive oil", 5000)])
+
+    assert (got["onHand"], got["quantity"]) == (True, "unknown")
+
+
+def test_a_cup_against_grams_is_unknown_when_foodcore_publishes_no_weight():
+    """Egg is in the dataset and publishes no volume portion. Knowing which
+    food it is does not make its density known."""
+    got = line("1 cup egg", [grams("Egg", 5000, key=EGG)])
+
+    assert (got["matchedOn"], got["quantity"]) == ("identity", "unknown")
+
+
+def test_a_cup_against_grams_is_unknown_with_no_dataset(monkeypatch):
+    monkeypatch.setattr(food_reference, "dataset_path", lambda settings=None: "")
+    food_reference.reset_cache()
+
+    assert line("1 cup honey", [grams("Honey", 5000)])["quantity"] == "unknown"
+
+
+def test_the_density_table_is_never_what_makes_an_amount_enough(monkeypatch):
+    """`units` has a hand-written density for honey. It is good enough for a
+    weight readout and it is NOT evidence here: with foodcore refusing, the
+    answer is unknown even though the table could have produced a number."""
+    monkeypatch.setattr(food_reference, "dataset_path", lambda settings=None: "")
+    food_reference.reset_cache()
+    assert units.to_grams("1 cup honey") is not None     # the table does answer
+
+    assert line("1 cup honey", [grams("Honey", 5000)])["quantity"] == "unknown"
+
+
+def test_a_name_matched_lot_is_weighed_as_the_recipes_food_never_its_own():
+    """The lot is unsalted butter and the line is matched by NAME (see above).
+    A cup of the RECIPE's butter is 227 g, so 250 g is enough. This dataset
+    says a cup of the LOT's butter is 300 g: converting with the lot's key
+    would report 250 g as short. Removing the lot's key changes nothing."""
+    keyed = line("1 cup butter", [grams("Butter", 250, key=BUTTER_UNSALTED)])
+    bare = line("1 cup butter", [grams("Butter", 250)])
+
+    assert keyed["quantity"] == bare["quantity"] == "enough"
+    assert keyed["matchedOn"] == bare["matchedOn"] == "name"
+
+
+# --- count --------------------------------------------------------------
+
+def test_count_enough_and_short():
+    assert line("3 eggs", [count("Eggs", 6)])["quantity"] == "enough"
+
+    short = line("8 eggs", [count("Eggs", 6)])
+    assert (short["quantity"], short["shortBy"]) == (
+        "short", {"quantity": 2.0, "unit": ""})
+
+
+def test_a_count_against_a_weight_is_unknown():
+    """foodcore labels every per-item weight an estimate. Three eggs against
+    500 g of egg is not a comparison anyone here can make honestly."""
+    got = line("3 eggs", [grams("Eggs", 500, key=EGG)])
+
+    assert (got["onHand"], got["quantity"]) == (True, "unknown")
+
+
+@pytest.mark.parametrize("ingredient, on_shelf", [
+    ("3 rashers bacon", count("Bacon", 5)),
+    # Singular and invariant words count something else just the same.
+    ("2 dozen eggs", count("Eggs", 2)),
+    ("1 dozen eggs", count("Eggs", 6)),
+    ("1 14oz can tomatoes", count("Tomatoes", 1)),
+    ("1 loaf bread", count("Bread", 2)),
+    ("1 bag spinach", count("Spinach", 1)),
+    ("1 head garlic", count("Garlic", 1)),
+])
+def test_a_count_of_something_else_is_unknown(ingredient, on_shelf):
+    """"3 rashers bacon" counts rashers and "2 dozen eggs" counts dozens.
+    Edibl's number counts whatever was put on the shelf. Two eggs are not two
+    dozen eggs, and a recipe needing them is not makeable."""
+    recipe = _Recipe("R", [ingredient])
+
+    (got,) = inventory.rank_recipes([recipe], [on_shelf])
+
+    assert got["canMake"] is False
+    assert [(i["onHand"], i["quantity"]) for i in got["ingredients"]] == [
+        (True, "unknown")]
+
+
+def test_a_unit_row_that_says_count_is_still_asked_what_it_counts():
+    """Spelling Edibl's own unit on the recipe row is not a way round it."""
+    recipe = _Recipe("R", []).add("3 rashers bacon", unit=_Unit("count"))
+
+    (got,) = inventory.rank_recipes([recipe], [count("Bacon", 5)])
+    assert got["ingredients"][0]["quantity"] == "unknown"
+
+    eggs = _Recipe("R", []).add("3 eggs", unit=_Unit("count"))
+    (got,) = inventory.rank_recipes([eggs], [count("Eggs", 5)])
+    assert got["ingredients"][0]["quantity"] == "enough"
+
+
+def test_a_food_the_lexicon_has_never_heard_of_counts_by_its_own_food_row():
+    """"2 dragon fruit" is not in the lexicon, so nothing can say whether a
+    word in it is a portion. The ingredient's own food row can: the text is
+    exactly that food, so the number counts it."""
+    food = SimpleNamespace(name="dragon fruit", aliases="")
+    known = _Recipe("R", []).add("2 dragon fruit", food=food)
+    (got,) = inventory.rank_recipes([known], [count("Dragon fruit", 3)])
+    assert got["ingredients"][0]["quantity"] == "enough"
+
+    # ...and "2 punnets dragon fruit" is not exactly that food.
+    punnets = _Recipe("R", []).add("2 punnets dragon fruit", food=food)
+    (got,) = inventory.rank_recipes([punnets], [count("Dragon fruit", 3)])
+    assert got["ingredients"][0] == {
+        "ingredient": "2 punnets dragon fruit", "onHand": True,
+        "matchedOn": "name", "quantity": "unknown", "shortBy": None}
+
+
+# --- the same name, a different state ------------------------------------
+
+@pytest.mark.parametrize("ingredient, on_shelf", [
+    ("100 g dried mushrooms", grams("Mushrooms", 150)),
+    ("2 cups rice", grams("Cooked rice", 400)),
+    ("50 g fresh basil", grams("Dried basil", 60)),
+    ("3 tomatoes", count("Canned tomatoes", 3)),
+    ("3 tomatoes", count("Sun-dried tomatoes", 10)),
+])
+def test_a_name_match_across_a_state_is_on_hand_but_its_amount_is_not_judged(
+        ingredient, on_shelf):
+    """The name rule drops "dried", "cooked" and "canned" — right for "do I
+    have it", which is what it has always answered and still does. 150 g of
+    mushrooms is not 100 g of dried mushrooms."""
+    got = line(ingredient, [on_shelf])
+
+    assert (got["onHand"], got["matchedOn"], got["quantity"]) == (
+        True, "name", "unknown")
+
+
+def test_the_same_state_on_both_sides_is_compared():
+    got = line("100 g dried mushrooms", [grams("Dried mushrooms", 150)])
+
+    assert got["quantity"] == "enough"
+
+
+def test_a_lot_matched_by_identity_is_not_second_guessed_by_its_name():
+    """The key says what it is; the label on the jar is just a label."""
+    got = line("1 cup honey", [grams("Dried-flower honey jar", 400, key=HONEY)])
+
+    assert (got["matchedOn"], got["quantity"]) == ("identity", "enough")
+
+
+def test_a_named_unit_compares_only_with_the_very_same_unit():
+    assert line("1 can chickpeas", [lot("Chickpeas", 2, "can")])["quantity"] == "enough"
+    assert line("3 can chickpeas", [lot("Chickpeas", 2, "can")])["shortBy"] == {
+        "quantity": 1.0, "unit": "can"}
+    # A can is not a tin, not a count, and not 400 g.
+    for other in (lot("Chickpeas", 2, "tin"), count("Chickpeas", 2),
+                  grams("Chickpeas", 800)):
+        assert line("1 can chickpeas", [other])["quantity"] == "unknown"
+
+
+def test_a_pantry_unit_is_never_read_through_the_recipe_unit_aliases():
+    """`canonical_unit` reads "c" as cup — right for a recipe line, and in a
+    pantry "c" is at least as likely to be a can. A lot's unit is compared as
+    written; without Edibl's own base amount, "3 c" is not three cups."""
+    assert units.canonical_unit("c") == "cup"
+
+    assert line("2 cups flour", [lot("Flour", 3, "c")])["quantity"] == "unknown"
+
+
+# --- no amount on the recipe side ---------------------------------------
+
+def test_a_line_with_no_amount_is_unknown_not_enough():
+    got = line("salt, to taste", [grams("Salt", 500)])
+
+    assert (got["onHand"], got["quantity"], got["shortBy"]) == (True, "unknown", None)
+
+
+def test_a_food_not_on_hand_is_short_by_the_whole_amount():
+    got = line("500 g flour", [])
+
+    assert (got["onHand"], got["matchedOn"]) == (False, None)
+    assert got["quantity"] == "short"
+    assert got["shortBy"] == {"quantity": 500.0, "unit": "g"}
+
+
+def test_a_food_not_on_hand_with_no_amount_is_short_with_nothing_to_state():
+    got = line("salt, to taste", [])
+
+    assert (got["quantity"], got["shortBy"]) == ("short", None)
+
+
+# --- components ----------------------------------------------------------
+
+def test_a_component_in_whole_batches_scales_what_its_ingredients_need():
+    stock = _Recipe("Stock", ["100 g butter"])
+    soup = _component(_Recipe("Soup", []), stock, 2, "batch")
+
+    (got,) = inventory.rank_recipes([soup], [grams("Butter", 150)])
+
+    assert got["ingredients"][0]["shortBy"] == {"quantity": 50.0, "unit": "g"}
+
+
+def test_a_component_whose_scale_is_a_guess_proves_nothing():
+    """"3 cups stock" — the stock recipe's yield is not recorded, so the
+    expansion reads the row as one batch and says that is a guess. One batch
+    needs 100 g of butter; three cups might need far more."""
+    stock = _Recipe("Stock", ["100 g butter"])
+    soup = _component(_Recipe("Soup", ["50 g butter"]), stock, 3, "cups")
+
+    (got,) = inventory.rank_recipes([soup], [grams("Butter", 500)])
+
+    # The soup's own line is unaffected; the one from the stock is unjudged.
+    assert [(i["ingredient"], i["quantity"]) for i in got["ingredients"]] == [
+        ("50 g butter", "enough"), ("100 g butter", "unknown")]
+    assert got["canMake"] is False
+
+
+def test_an_amount_scaled_past_what_a_float_holds_is_unknown_not_infinite():
+    huge = _Recipe("Huge", []).add("1 g butter", quantity=1e308)
+    feast = _component(_Recipe("Feast", []), huge, 10, "batch")
+
+    (got,) = inventory.rank_recipes([feast], [grams("Butter", 500)])
+
+    assert got["ingredients"][0] == {
+        "ingredient": "1 g butter", "onHand": True, "matchedOn": "name",
+        "quantity": "unknown", "shortBy": None}
+
+
+# ================================================ several lots, one supply
+
+def test_two_cartons_of_milk_add_up():
+    stock = [ml("Milk", 1000), lot("Milk", 2, "cup", base=(473.176473, "ml"))]
+
+    assert line("6 cups milk", stock)["quantity"] == "enough"      # 1419.5 ml
+    short = line("7 cups milk", stock)                             # 1656.1 ml
+    assert short["quantity"] == "short"
+    assert short["shortBy"]["quantity"] == pytest.approx(
+        7 - 1473.176473 / units.base_amount(1.0, "cup")[1], abs=1e-3)
+
+
+def test_lots_in_different_dimensions_add_up_through_the_food():
+    """300 g of honey is 0.885 cup; 100 ml is 0.423 cup. Together, a cup."""
+    stock = [grams("Clear Blossom", 300, key=HONEY),
+             ml("Clear Blossom", 100, key=HONEY)]
+
+    assert line("1 cup honey", stock)["quantity"] == "enough"
+    assert line("1 cup honey", stock[:1])["quantity"] == "short"
+
+
+def test_one_uncomparable_lot_turns_a_shortfall_into_unknown():
+    """200 g that can be counted and a jar of 'some'. It may well be enough;
+    saying `short` would be as much a guess as saying `enough`."""
+    stock = [grams("Flour", 200), lot("Flour", None, "g")]
+
+    assert line("500 g flour", stock)["quantity"] == "unknown"
+
+
+def test_an_uncomparable_lot_does_not_withhold_enough_already_proven():
+    stock = [grams("Flour", 600), lot("Flour", None, "g")]
+
+    assert line("500 g flour", stock)["quantity"] == "enough"
+
+
+def test_one_supply_is_not_spent_twice_by_two_lines_of_a_recipe():
+    """200 g for the dough and 100 g for dusting, out of a 250 g bag. Judged
+    one line at a time each has enough; together they do not."""
+    recipe = _Recipe("Bread", ["200 g flour", "100 g flour"])
+
+    got = inventory.rank_recipes([recipe], [grams("Flour", 250)])[0]
+
+    assert [i["quantity"] for i in got["ingredients"]] == ["enough", "short"]
+    assert got["ingredients"][1]["shortBy"] == {"quantity": 50.0, "unit": "g"}
+    assert got["canMake"] is False
+
+
+def test_two_lines_in_different_units_draw_on_the_same_lot():
+    """The ledger is a fraction of the lot, so cups and grams share it."""
+    recipe = _Recipe("Cake", ["1 cup honey", "200 g honey"])     # 339 g + 200 g
+
+    got = inventory.rank_recipes(
+        [recipe], [grams("Clear Blossom", 500, key=HONEY)])[0]
+
+    assert [i["quantity"] for i in got["ingredients"]] == ["enough", "short"]
+    assert got["ingredients"][1]["shortBy"] == {"quantity": 39.0, "unit": "g"}
+
+
+def test_each_recipe_is_judged_against_the_whole_pantry():
+    """The ledger is per recipe: 'what can I cook' means any one of them."""
+    recipes = [_Recipe("A", ["200 g flour"]), _Recipe("B", ["200 g flour"])]
+
+    got = inventory.rank_recipes(recipes, [grams("Flour", 250)])
+
+    assert [r["canMake"] for r in got] == [True, True]
+
+
+# =========================================== the two unit tables disagree
+
+def test_the_same_unit_is_compared_without_converting_either_side():
+    """Edibl says a tablespoon is 14.78676 ml and myMeal 14.7868. Normalising
+    both sides would make 2 tbsp on hand fall short of a recipe's 2 tbsp."""
+    stock = [lot("Honey", 2, "tbsp", base=(29.5735295625, "ml"))]
+
+    assert line("2 tbsp honey", stock)["quantity"] == "enough"
+
+
+def test_table_rounding_is_not_reported_as_a_shortfall():
+    """4 cups by Edibl's table is 946.352946 ml; a quart by myMeal's is 946.353.
+    That is the two tables disagreeing in the seventh figure, not a shortage."""
+    stock = [lot("Milk", 4, "cups", base=(946.352946, "ml"))]
+
+    assert line("1 quart milk", stock)["quantity"] == "enough"
+
+
+def test_a_real_shortfall_just_past_the_tolerance_is_still_short():
+    got = line("1000 g flour", [grams("Flour", 999)])
+
+    assert got["quantity"] == "short"
+    assert got["shortBy"] == {"quantity": 1.0, "unit": "g"}
+
+
+# ============================================== malformed upstream values
+
+@pytest.mark.parametrize("item", [
+    {"name": "Flour", "quantity": "lots", "unit": "g"},
+    {"name": "Flour", "quantity": True, "unit": "g"},
+    {"name": "Flour", "quantity": float("nan"), "unit": "g"},
+    {"name": "Flour", "quantity": -5, "unit": "g"},
+    {"name": "Flour", "quantity": 900, "unit": None},
+    {"name": "Flour", "quantity": 900, "unit": "kg",
+     "baseQuantity": {"value": float("inf"), "unit": "g"}},
+    {"name": "Flour", "quantity": 900, "unit": "kg",
+     "baseQuantity": {"value": 900000, "unit": "stone"}},
+    {"name": "Flour", "quantity": 900, "unit": "kg", "baseQuantity": "900000 g"},
+    {"name": "Flour", "quantity": 900, "unit": "kg",
+     "baseQuantity": {"value": "900000", "unit": "g"}},
+    {"name": "Flour", "quantity": 10 ** 400, "unit": "g"},
+    {"name": "Flour", "quantity": 900, "unit": "kg",
+     "baseQuantity": {"value": 10 ** 400, "unit": "g"}},
+    {"name": "Flour", "quantity": 900, "unit": "kg",
+     "baseQuantity": {"value": 900000, "unit": ["g"]}},
+    {"name": "Flour", "quantity": 900, "unit": "kg", "foodIdentity": "usda:1"},
+    {"name": "Flour", "quantity": 900, "unit": "kg",
+     "foodIdentity": {"foodKey": 7, "datasetVersion": None}},
+])
+def test_an_amount_that_is_not_a_usable_number_is_unknown_never_enough(item):
+    got = line("500 g flour", [item])
+
+    assert (got["onHand"], got["quantity"]) == (True, "unknown")
+
+
+# ===================================================== the recipe verdict
+
+def test_can_make_needs_every_ingredient_proven_enough():
+    stock = [grams("Flour", 1000), count("Eggs", 6), ml("Milk", 1000)]
+    recipe = _Recipe("Pancakes", ["250 g flour", "2 eggs", "300 ml milk"])
+
+    got = inventory.rank_recipes([recipe], stock)[0]
+
+    assert got["canMake"] is True
+    assert (got["shortCount"], got["unknownCount"]) == (0, 0)
+
+
+def test_one_unknown_withholds_can_make():
+    """THE rule. Everything is on hand and nothing is known to be short — and
+    that is still not 'you can make this'."""
+    stock = [grams("Flour", 1000), lot("Eggs", None, "count")]
+    recipe = _Recipe("Pancakes", ["250 g flour", "2 eggs"])
+
+    got = inventory.rank_recipes([recipe], stock)[0]
+
+    assert got["coverage"] == 1.0            # presence: everything is there
+    assert got["unknownCount"] == 1
+    assert got["canMake"] is False
+
+
+def test_presence_fields_keep_their_meaning():
+    """`coverage`, `haveCount`, `missingCount` and `missing` are what existing
+    consumers read. They still count PRESENCE: flour is 'had' at 10 g."""
+    recipe = _Recipe("Bread", ["500 g flour", "10 g yeast", "salt"])
+
+    got = inventory.rank_recipes([recipe], [grams("Flour", 10), grams("Salt", 5)])[0]
+
+    assert (got["haveCount"], got["totalCount"], got["missingCount"]) == (2, 3, 1)
+    assert got["coverage"] == 0.667
+    assert got["missing"] == ["10 g yeast"]
+    # ...and the truth about the flour travels beside them.
+    assert (got["shortCount"], got["unknownCount"], got["canMake"]) == (2, 1, False)
+
+
+# ================================================================ ranking
+
+def _names(ranked):
+    return [r["name"] for r in ranked]
+
+
+def test_ranking_prefers_can_make_then_fewest_then_smallest_shortfalls():
+    stock = [grams("Flour", 300), count("Eggs", 2), ml("Milk", 1000)]
+    recipes = [
+        # two things to buy
+        _Recipe("Two short", ["300 g flour", "6 eggs", "100 g sugar"]),
+        # one thing short, by a lot (need 6 eggs, have 2)
+        _Recipe("Short by most", ["300 g flour", "6 eggs"]),
+        # one thing short, by a little (need 3 eggs, have 2)
+        _Recipe("Short by little", ["300 g flour", "3 eggs"]),
+        # nothing short, one amount unverifiable
+        _Recipe("Unverified", ["300 g flour", "salt"]),
+        # makeable outright
+        _Recipe("Makeable", ["300 g flour", "2 eggs", "250 ml milk"]),
+    ]
+
+    ranked = inventory.rank_recipes(recipes, stock + [grams("Salt", 100)])
+
+    assert _names(ranked) == ["Makeable", "Unverified", "Short by little",
+                              "Short by most", "Two short"]
+    assert [r["canMake"] for r in ranked] == [True, False, False, False, False]
+
+
+def test_a_recipe_that_might_be_makeable_never_outranks_one_that_is():
+    """Presence coverage is identical (1.0). Before, these tied."""
+    stock = [grams("Flour", 1000), lot("Eggs", None, "count")]
+    recipes = [_Recipe("Aaa maybe", ["250 g flour", "2 eggs"]),
+               _Recipe("Zzz surely", ["250 g flour"])]
+
+    assert _names(inventory.rank_recipes(recipes, stock)) == ["Zzz surely",
+                                                              "Aaa maybe"]
+
+
+def test_having_most_of_a_recipe_outranks_having_none_of_it():
+    """Each is one ingredient away. Only an ingredient that is on hand can be
+    `unknown`, so ranking on the unknown count before presence put the recipe
+    with NOTHING on hand first — and the voice assistant reads out the first."""
+    pantry = ["flour", "eggs", "milk", "butter", "sugar", "salt", "honey",
+              "oats", "rice"]
+    stock = [lot(name.capitalize(), None, "g") for name in pantry]
+    recipes = [_Recipe("Zero of one", ["1 pinch saffron"]),
+               _Recipe("One of two", ["flour", "1 pinch saffron"]),
+               _Recipe("Nine of ten", pantry + ["1 pinch saffron"])]
+
+    ranked = inventory.rank_recipes(recipes, stock)
+
+    assert [(r["name"], r["haveCount"], r["totalCount"]) for r in ranked] == [
+        ("Nine of ten", 9, 10), ("One of two", 1, 2), ("Zero of one", 0, 1)]
+
+
+def test_an_unverified_amount_ranks_above_a_proven_shortfall():
+    """A decision, written down: a recipe whose amounts could not be compared
+    MIGHT be makeable; one that is a gram short is known not to be. Neither is
+    `canMake`, and neither outranks a recipe that is."""
+    stock = [grams("Flour", 499), lot("Oats", None, "g"), grams("Sugar", 100)]
+    recipes = [_Recipe("Hair short", ["500 g flour"]),
+               _Recipe("Unverified", ["500 g oats"]),
+               _Recipe("Makeable", ["100 g sugar"])]
+
+    ranked = inventory.rank_recipes(recipes, stock)
+
+    assert [(r["name"], r["canMake"]) for r in ranked] == [
+        ("Makeable", True), ("Unverified", False), ("Hair short", False)]
+
+
+def test_ranking_is_deterministic_whatever_order_the_inputs_arrive_in():
+    stock = [grams("Flour", 1000), count("Eggs", 6), lot("Salt", None, "g")]
+    recipes = [_Recipe("Bake", ["250 g flour"], rid="2"),
+               _Recipe("Bake", ["250 g flour"], rid="1"),     # same name: id decides
+               _Recipe("apple cake", ["250 g flour"], rid="3"),
+               _Recipe("Omelette", ["3 eggs"], rid="4"),
+               _Recipe("Seasoned", ["250 g flour", "5 g salt"], rid="5"),
+               _Recipe("Seasoned", ["250 g flour", "5 g salt"], rid="6"),
+               _Recipe("Custard", ["3 eggs", "1 vanilla pod"], rid="7"),
+               _Recipe("Big omelette", ["9 eggs"], rid="8")]
+    expected = ["3", "1", "2", "4", "5", "6", "8", "7"]
+
+    rng = random.Random(7)
+    for _ in range(20):
+        shuffled_recipes, shuffled_stock = recipes[:], stock[:]
+        rng.shuffle(shuffled_recipes)
+        rng.shuffle(shuffled_stock)
+        ranked = inventory.rank_recipes(shuffled_recipes, shuffled_stock)
+        assert [r["recipeId"] for r in ranked] == expected
+
+
+# ===================================== a NEW myMeal against an OLD Edibl
+
+def _old_edibl(*rows):
+    """Stock exactly as `get_stock()` returned it before Edibl sent either new
+    field: four keys, nothing else."""
+    return [{"name": n, "quantity": q, "unit": u, "expiresAt": None}
+            for n, q, u in rows]
+
+
+def test_against_an_old_edibl_matching_is_by_name_and_presence_as_before():
+    """Byte-for-byte the presence answer the previous matcher gave for this
+    input (computed by hand from its rule: an ingredient is covered when a
+    stock name canonicalises to the same food)."""
+    stock = _old_edibl(("lettuce", 1, "count"), ("Tomatoes", 4, "count"),
+                       ("Clear Blossom", 340, "g"))
+    recipes = [_Recipe("Salad", ["fresh lettuce", "2 ripe tomatoes"]),
+               _Recipe("Steak", ["beef", "salt"]),
+               _Recipe("Toast", ["2 tbsp honey", "2 slices bread"])]
+
+    ranked = {r["name"]: r for r in inventory.rank_recipes(recipes, stock)}
+
+    assert {k: (v["haveCount"], v["totalCount"], v["missingCount"],
+                v["coverage"], v["missing"]) for k, v in ranked.items()} == {
+        "Salad": (2, 2, 0, 1.0, []),
+        "Steak": (0, 2, 2, 0.0, ["beef", "salt"]),
+        "Toast": (0, 2, 2, 0.0, ["2 tbsp honey", "2 slices bread"]),
+    }
+    assert {i["matchedOn"] for r in ranked.values()
+            for i in r["ingredients"]} <= {"name", None}
+
+
+def test_against_an_old_edibl_the_order_is_fewest_missing_then_most_on_hand():
+    """Not the old order, and said so: that was coverage first. Every amount
+    is `unknown` here, so what is left of the new order is how many
+    ingredients are missing, then how much of the recipe is on hand."""
+    stock = _old_edibl(("Flour", 1, "kg"), ("Eggs", 6, "count"),
+                       ("Milk", 1, "l"), ("Butter", 250, "g"))
+    recipes = [_Recipe("None of it", ["1 pinch saffron"]),
+               _Recipe("Half of it", ["flour", "1 pinch saffron"]),
+               _Recipe("Most of it", ["flour", "eggs", "milk", "butter",
+                                      "1 pinch saffron", "1 vanilla pod"]),
+               _Recipe("All of it", ["flour", "eggs"])]
+
+    ranked = inventory.rank_recipes(recipes, stock)
+
+    assert [(r["name"], r["missingCount"], r["coverage"]) for r in ranked] == [
+        ("All of it", 0, 1.0), ("Half of it", 1, 0.5), ("None of it", 1, 0.0),
+        ("Most of it", 2, 0.667)]
+
+
+def test_against_an_old_edibl_no_amount_is_ever_called_enough_by_conversion():
+    """An old Edibl sends no `baseQuantity`, and myMeal does not convert an
+    Edibl amount itself. So 2 kg against 500 g is unknown — honestly less than
+    a new Edibl can say, and never a guess."""
+    old = _old_edibl(("Flour", 2, "kg"), ("Eggs", 6, "count"), ("Milk", 1, "l"))
+    recipe = _Recipe("Pancakes", ["500 g flour", "2 eggs", "300 ml milk"])
+
+    got = inventory.rank_recipes([recipe], old)[0]
+
+    assert [i["quantity"] for i in got["ingredients"]] == ["unknown"] * 3
+    assert (got["coverage"], got["canMake"]) == (1.0, False)
+
+
+def test_against_an_old_edibl_the_very_same_unit_still_compares():
+    old = _old_edibl(("Flour", 200, "g"))
+
+    assert line("500 g flour", old)["shortBy"] == {"quantity": 300.0, "unit": "g"}
+    assert line("150 g flour", old)["quantity"] == "enough"
+
+
+def test_against_an_old_edibl_foodcore_is_never_asked_to_name_anything(monkeypatch):
+    """No identities to compare with and no conversion to make, so the dataset
+    scan (≈10 ms per distinct food, cold) is not paid at all."""
+    monkeypatch.setattr(food_reference, "food_identity",
+                        lambda *a, **k: pytest.fail("foodcore was consulted"))
+    old = _old_edibl(("Flour", 200, "g"), ("Honey", 340, "g"))
+
+    inventory.rank_recipes([_Recipe("R", ["500 g flour", "2 tbsp honey"])], old)
+
+
+def test_no_number_in_the_result_is_ever_not_finite():
+    """Whatever arrives, what leaves is JSON a browser can parse."""
+    stock = [grams("Flour", 0), lot("Honey", 0, "g", base=(0, "g"), key=HONEY),
+             lot("Sugar", 10 ** 400, "g"), grams("Butter", 1e308)]
+    recipe = _Recipe("R", ["500 g flour", "1 cup honey", "0 g salt",
+                           "5 g sugar"]).add("1 g butter", quantity=1e308)
+
+    got = inventory.rank_recipes([recipe, recipe], stock)
+
+    json.dumps(got, allow_nan=False)        # raises on NaN / Infinity

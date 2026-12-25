@@ -1,0 +1,337 @@
+"""myMeal's half of the pantry-match contract with Edibl — in BOTH version orders.
+
+Edibl's `GET /api/v1/stock` gained two additive fields (its
+docs/integration.md §1a): `product.foodIdentity` and `baseQuantity`. The apps
+are released independently, so this file feeds the client and the endpoint two
+real payloads:
+
+* **a NEW Edibl** — `fixtures/edibl_stock.json`, captured from Edibl's own test
+  client at the commit that added the fields, every other field included. Not a
+  hand-written imitation: if myMeal misreads what Edibl actually sends, this is
+  where it shows.
+* **an OLD Edibl** — the same rows with exactly those two fields removed, which
+  is what Edibl's `test_stock_contract.py` proves is the whole difference.
+
+Against the old one myMeal must be exactly what it was: name matching, presence
+counting, and no amount ever reported as enough by a conversion it cannot make.
+"""
+import copy
+import json
+import os
+
+import httpx
+import pytest
+
+from app.services.edibl import EdiblClient
+
+HONEY = "usda:169640"
+SHIPPED = "SR Legacy 2018-04"
+
+with open(os.path.join(os.path.dirname(__file__), "fixtures",
+                       "edibl_stock.json")) as _fh:
+    NEW_EDIBL = json.load(_fh)
+
+
+def _without_the_new_fields(payload):
+    old = copy.deepcopy(payload)
+    for row in old["items"]:
+        row.pop("baseQuantity")
+        row["product"].pop("foodIdentity")
+    return old
+
+
+OLD_EDIBL = _without_the_new_fields(NEW_EDIBL)
+
+
+@pytest.fixture()
+def edibl(monkeypatch):
+    """Serve `payload` (or a status) as Edibl, through the REAL client."""
+    def serve(payload=None, status=200, error=None):
+        def handler(request):
+            if error:
+                raise error
+            return httpx.Response(status, json=payload)
+
+        transport = httpx.MockTransport(handler)
+
+        def _get(url, params=None, headers=None, timeout=None):
+            with httpx.Client(transport=transport) as c:
+                return c.get(url, params=params, headers=headers)
+
+        monkeypatch.setattr(httpx, "get", _get)
+        monkeypatch.setattr(EdiblClient, "from_settings", classmethod(
+            lambda cls, settings=None: cls("http://edibl:8080", "t")))
+    return serve
+
+
+def _stock(edibl, payload):
+    edibl(payload)
+    return EdiblClient("http://edibl:8080", "t").get_stock()["items"]
+
+
+# ================================================================ the client
+
+def test_a_new_edibl_row_carries_identity_and_base_amount(edibl):
+    items = {(i["name"], i["quantity"]): i for i in _stock(edibl, NEW_EDIBL)}
+
+    honey = items[("Tesco Finest Clear Blossom", 500.0)]
+    assert honey["foodIdentity"] == {"foodKey": HONEY, "datasetVersion": SHIPPED}
+    assert honey["baseQuantity"] == {"value": 500.0, "unit": "g"}
+    assert items[("Whole milk", 1.0)]["baseQuantity"] == {"value": 1000.0,
+                                                          "unit": "ml"}
+    assert items[("Eggs", 6.0)]["baseQuantity"] == {"value": 6.0, "unit": "count"}
+
+
+def test_absent_means_absent_not_none_and_not_zero(edibl):
+    """No identity, 'some flour' and '2 can' each send null. The item simply
+    does not carry the key, so nothing downstream can read a default into it."""
+    items = {i["name"]: i for i in _stock(edibl, NEW_EDIBL)}
+
+    assert "foodIdentity" not in items["Eggs"]
+    assert "baseQuantity" not in items["Plain flour"]       # presence lot
+    assert items["Plain flour"]["quantity"] is None
+    assert "baseQuantity" not in items["Chickpeas"]         # 2 can
+    assert (items["Chickpeas"]["quantity"], items["Chickpeas"]["unit"]) == (2.0, "can")
+
+
+def test_an_old_edibl_yields_exactly_the_items_it_always_did(edibl):
+    """Four keys, the same four values. Every consumer written against that
+    shape — the stock endpoint, the assistant's tools, the matcher's name
+    fallback — sees no difference at all."""
+    items = _stock(edibl, OLD_EDIBL)
+
+    assert items == [
+        {"name": row["product"]["name"], "quantity": row["quantity"],
+         "unit": row["unit"], "expiresAt": row["expiryDate"]}
+        for row in OLD_EDIBL["items"]
+    ]
+    # ...and the new Edibl changes nothing about those four.
+    assert [{k: i[k] for k in ("name", "quantity", "unit", "expiresAt")}
+            for i in _stock(edibl, NEW_EDIBL)] == items
+
+
+@pytest.mark.parametrize("identity", [
+    "usda:169640", 7, [], {}, {"foodKey": ""}, {"foodKey": "   "},
+    {"foodKey": None, "datasetVersion": SHIPPED},
+    {"foodKey": 169640, "datasetVersion": SHIPPED},
+    {"foodKey": "usda:" + "9" * 200, "datasetVersion": SHIPPED},
+])
+def test_a_malformed_identity_is_dropped_not_trusted(edibl, identity):
+    row = {"product": {"name": "Honey", "foodIdentity": identity},
+           "quantity": 1, "unit": "g"}
+
+    (item,) = _stock(edibl, {"items": [row]})
+
+    assert "foodIdentity" not in item
+    assert item["name"] == "Honey"
+
+
+def test_an_identity_with_no_snapshot_is_kept_and_says_so(edibl):
+    """Edibl stores "" for an identity that predates versioning. The client
+    reports what was sent; whether it is usable is the matcher's rule (it is
+    not — see test_pantry_match)."""
+    row = {"product": {"name": "Honey", "foodIdentity": {"foodKey": HONEY}},
+           "quantity": 1, "unit": "g"}
+
+    (item,) = _stock(edibl, {"items": [row]})
+
+    assert item["foodIdentity"] == {"foodKey": HONEY, "datasetVersion": ""}
+
+
+@pytest.mark.parametrize("base", [
+    "500 g", 500, [], {}, {"value": 500}, {"unit": "g"},
+    {"value": "500", "unit": "g"}, {"value": True, "unit": "g"},
+    {"value": -1, "unit": "g"}, {"value": 500, "unit": "kg"},
+    {"value": 500, "unit": "stone"}, {"value": 500, "unit": None},
+    # Unhashable where a string belongs: a membership test would raise.
+    {"value": 500, "unit": ["g"]}, {"value": 500, "unit": {"g": 1}},
+    # json parses an integer of any length; float() of it overflows.
+    {"value": 10 ** 400, "unit": "g"},
+])
+def test_a_malformed_base_amount_is_dropped_not_trusted(edibl, base):
+    row = {"product": {"name": "Flour"}, "quantity": 1, "unit": "kg",
+           "baseQuantity": base}
+
+    (item,) = _stock(edibl, {"items": [row]})
+
+    assert "baseQuantity" not in item
+
+
+@pytest.mark.parametrize("literal", ["NaN", "Infinity", "-Infinity"])
+def test_a_non_finite_base_amount_is_dropped(monkeypatch, literal):
+    """Python's json parses these, so they can arrive. They are not amounts."""
+    body = ('{"items": [{"product": {"name": "Flour"}, "quantity": 1, '
+            '"unit": "kg", "baseQuantity": {"value": %s, "unit": "g"}}]}' % literal)
+    transport = httpx.MockTransport(lambda request: httpx.Response(
+        200, content=body, headers={"content-type": "application/json"}))
+
+    def _get(url, params=None, headers=None, timeout=None):
+        with httpx.Client(transport=transport) as c:
+            return c.get(url, params=params, headers=headers)
+
+    monkeypatch.setattr(httpx, "get", _get)
+
+    (item,) = EdiblClient("http://edibl:8080", "t").get_stock()["items"]
+
+    assert "baseQuantity" not in item
+
+
+# ============================================================== end to end
+
+def _recipe(client, name, lines):
+    return client.post("/api/v1/recipes", json={
+        "name": name, "ingredients": [{"display": line} for line in lines],
+    }).get_json()
+
+
+def _suggest(client):
+    body = client.post("/api/v1/ai/suggest", json={}).get_json()
+    return body, {s["name"]: s for s in body["suggestions"]}
+
+
+def _lines(suggestion):
+    return {i["ingredient"]: i for i in suggestion["ingredients"]}
+
+
+def test_new_edibl_end_to_end_identity_and_amounts(auth_client, edibl):
+    """The feature, whole: a recipe saved through the API, stock as Edibl
+    really serves it, the real client, the real matcher, the shipped dataset."""
+    _recipe(auth_client, "Honey Milk", ["2 tbsp honey", "2 cups milk"])
+    _recipe(auth_client, "Big Batch", ["3 cups honey", "8 eggs", "100 g butter"])
+    _recipe(auth_client, "Flatbread", ["500 g flour", "1 can chickpeas"])
+    edibl(NEW_EDIBL)
+
+    body, by_name = _suggest(auth_client)
+
+    assert body["ediblAvailable"] is True
+    assert [s["name"] for s in body["suggestions"]][0] == "Honey Milk"
+
+    honey_milk = by_name["Honey Milk"]
+    assert honey_milk["canMake"] is True
+    lines = _lines(honey_milk)
+    # The jar is called "Tesco Finest Clear Blossom". Only its key says honey.
+    assert lines["2 tbsp honey"]["matchedOn"] == "identity"
+    assert lines["2 tbsp honey"]["quantity"] == "enough"
+    # Two lots of milk — 1 l and 500 ml — are one supply.
+    assert lines["2 cups milk"] == {
+        "ingredient": "2 cups milk", "onHand": True, "matchedOn": "name",
+        "quantity": "enough", "shortBy": None}
+
+    big = _lines(by_name["Big Batch"])
+    # 3 cups of honey is 1017 g; the jar holds 500 g.
+    assert big["3 cups honey"]["quantity"] == "short"
+    assert big["3 cups honey"]["shortBy"]["unit"] == "cup"
+    assert big["3 cups honey"]["shortBy"]["quantity"] == pytest.approx(
+        3 - 500 / 339, abs=1e-3)
+    assert big["8 eggs"]["shortBy"] == {"quantity": 2.0, "unit": ""}
+    assert big["100 g butter"]["quantity"] == "enough"
+    assert by_name["Big Batch"]["canMake"] is False
+
+    flat = _lines(by_name["Flatbread"])
+    # "Some flour" and "2 can": on hand, and nothing claimed about the amount...
+    assert flat["500 g flour"]["quantity"] == "unknown"
+    # ...except a can against a can.
+    assert flat["1 can chickpeas"]["quantity"] == "enough"
+    assert by_name["Flatbread"]["canMake"] is False
+    assert by_name["Flatbread"]["coverage"] == 1.0
+
+
+def test_old_edibl_end_to_end_is_name_and_presence_as_before(auth_client, edibl):
+    _recipe(auth_client, "Honey Milk", ["2 tbsp honey", "2 cups milk"])
+    _recipe(auth_client, "Big Batch", ["3 cups honey", "8 eggs", "100 g butter"])
+    _recipe(auth_client, "Flatbread", ["500 g flour", "1 can chickpeas"])
+    edibl(OLD_EDIBL)
+
+    body, by_name = _suggest(auth_client)
+
+    assert body["ediblAvailable"] is True
+    # The presence fields are exactly what the previous matcher returned for
+    # this stock: honey is not on hand by name, everything else is.
+    assert {k: (v["haveCount"], v["totalCount"], v["missingCount"],
+                v["coverage"], v["missing"]) for k, v in by_name.items()} == {
+        "Honey Milk": (1, 2, 1, 0.5, ["2 tbsp honey"]),
+        "Big Batch": (2, 3, 1, 0.667, ["3 cups honey"]),
+        "Flatbread": (2, 2, 0, 1.0, []),
+    }
+    every = [i for s in by_name.values() for i in s["ingredients"]]
+    assert {i["matchedOn"] for i in every} == {"name", None}
+    # Nothing is called enough on the strength of a conversion: the only
+    # `enough` are lots in the recipe's very own unit.
+    assert {i["ingredient"] for i in every if i["quantity"] == "enough"} == {
+        "100 g butter", "1 can chickpeas"}
+    assert not any(s["canMake"] for s in by_name.values())
+
+
+def test_an_old_consumer_of_suggest_still_finds_every_field_it_read(
+        auth_client, edibl):
+    """The MCP tool and the HA service index these by name; a rename is a
+    KeyError in someone's automation."""
+    _recipe(auth_client, "Honey Milk", ["2 tbsp honey", "2 cups milk"])
+    edibl(NEW_EDIBL)
+
+    body, by_name = _suggest(auth_client)
+
+    assert {"suggestions", "inventorySource", "ediblAvailable"} <= set(body)
+    assert {"recipeId", "name", "slug", "haveCount", "totalCount",
+            "missingCount", "coverage", "missing"} <= set(by_name["Honey Milk"])
+
+
+@pytest.mark.parametrize("failure", [
+    {"error": httpx.ConnectError("refused")},
+    {"error": httpx.ReadTimeout("slow")},
+    {"status": 401, "payload": {"error": "unauthorized"}},
+    {"status": 500, "payload": {"error": "boom"}},
+])
+def test_an_unreachable_or_erroring_edibl_is_unavailable_not_a_500(
+        auth_client, edibl, failure):
+    _recipe(auth_client, "Honey Milk", ["2 tbsp honey"])
+    edibl(**failure)
+
+    res = auth_client.post("/api/v1/ai/suggest", json={})
+
+    assert res.status_code == 200
+    body = res.get_json()
+    assert body["ediblAvailable"] is False
+    assert body["suggestions"] == []
+    assert body["message"]
+
+
+@pytest.mark.parametrize("row", [
+    {"quantity": 1, "unit": "kg", "baseQuantity": {"value": 10 ** 400, "unit": "g"}},
+    {"quantity": 1, "unit": "kg", "baseQuantity": {"value": 500, "unit": ["g"]}},
+    {"quantity": 1, "unit": "kg", "baseQuantity": {"value": 500, "unit": {"g": 1}}},
+    {"quantity": 10 ** 400, "unit": "g"},
+])
+def test_a_reachable_edibl_sending_nonsense_is_not_a_500_either(
+        auth_client, edibl, row):
+    """A 200 with a body that is valid JSON and not a valid amount. Each of
+    these raised inside the request before it was guarded — and the first three
+    did it in `get_stock`, which `/ai/use-it-up` shares."""
+    _recipe(auth_client, "Honey Milk", ["500 g honey"])
+    edibl({"items": [{"product": {"name": "Honey"}, **row}]})
+
+    suggest = auth_client.post("/api/v1/ai/suggest", json={})
+    use_it_up = auth_client.post("/api/v1/ai/use-it-up", json={})
+
+    assert (suggest.status_code, use_it_up.status_code) == (200, 200)
+    (line,) = suggest.get_json()["suggestions"][0]["ingredients"]
+    assert (line["onHand"], line["quantity"]) == (True, "unknown")
+
+
+def test_another_households_recipes_are_never_ranked(app, auth_client, edibl):
+    _recipe(auth_client, "Mine", ["2 tbsp honey"])
+    other = app.test_client()
+    other.post("/api/v1/users/register",
+               json={"email": "b@b.com", "password": "password", "name": "B"})
+    token = other.post("/api/v1/users/login", json={
+        "username": "b@b.com", "password": "password"}).get_json()["token"]
+    other.environ_base["HTTP_AUTHORIZATION"] = token
+    _recipe(other, "Theirs", ["2 tbsp honey"])
+    edibl(NEW_EDIBL)
+
+    _, mine = _suggest(auth_client)
+    _, theirs = _suggest(other)
+
+    assert set(mine) == {"Mine"}
+    assert set(theirs) == {"Theirs"}
+
