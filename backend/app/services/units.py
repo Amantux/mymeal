@@ -258,10 +258,36 @@ _QTY_RE = re.compile(
     # Optional range ("2-3", "2 to 3"). The low end stays authoritative for the
     # structured quantity; the high end is captured so display text can keep it
     # instead of silently dropping the "-3".
-    r"(?:\s*(?:-|–|to)\s*(?P<qty_hi>" + _NUM + r"))?"
+    r"(?:\s*(?P<sep>-|–|to)\s*(?P<qty_hi>" + _NUM + r"))?"
     r"\s*(?P<rest>.*)$",
     re.IGNORECASE,
 )
+
+# A whole number, and a proper fraction on its own: the two halves of a mixed
+# number written with a hyphen between them.
+_WHOLE_RE = re.compile(r"\d+")
+_PROPER_FRACTION_RE = re.compile(
+    r"\d+/\d+|[" + "".join(_UNICODE_FRACTIONS) + r"]")
+
+
+def _is_mixed_number(m) -> bool:
+    """Whether a matched "N-a/b" is the mixed number N a/b rather than a range.
+
+    "1-1/2 cups" is how a great many recipes write one and a half: the hyphen
+    joins the whole number to its fraction. Read as a range it runs DOWNWARDS,
+    from 1 to a half, which no recipe means — and since the low end of a range
+    is the structured quantity, the line was stored, scaled, shopped for and
+    weighed as 1 cup. So: a hyphen or dash (never the word "to"), a whole
+    number of at least 1 before it, and after it a fraction smaller than 1.
+    "1-2 cups", "1/2-3/4 cup" and "1-1 1/2 cups" are still ranges.
+    """
+    low, high = m.group("qty"), m.group("qty_hi")
+    if m.group("sep") not in ("-", "–") or not _WHOLE_RE.fullmatch(low) \
+            or not _PROPER_FRACTION_RE.fullmatch(high) or int(low) < 1:
+        return False
+    fraction = _parse_number(high)
+    return fraction is not None and 0 < fraction < 1
+
 
 # One leading bullet or numbered marker, as pasted straight out of a blog or a
 # YouTube description.
@@ -507,6 +533,8 @@ def parse_line(text: str) -> dict:
     qty = _parse_number(m.group("qty"))
     unit, rest = _match_unit(body[m.start("rest"):].strip())
     hi = _parse_number(m.group("qty_hi")) if m.group("qty_hi") else None
+    if hi is not None and qty is not None and _is_mixed_number(m):
+        qty, hi = qty + hi, None
     food, alt, optional = _split_measure_parts(rest, qty, unit)
     return {"qty": qty, "unit": unit, "rest": food, "range_hi": hi,
             "prefix": approx, "alt": alt, "optional": optional}

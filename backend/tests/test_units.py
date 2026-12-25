@@ -353,6 +353,45 @@ def test_scale_line_keeps_both_ends_of_a_range(line, factor, expected):
     assert units.scale_line(line, factor) == expected
 
 
+@pytest.mark.parametrize("line,qty,unit,rest", [
+    ("1-1/2 cups flour", 1.5, "cup", "flour"),
+    ("2-1/2 lb potatoes", 2.5, "lb", "potatoes"),
+    ("1-½ cups milk", 1.5, "cup", "milk"),
+    ("1–½ cups milk", 1.5, "cup", "milk"),          # en dash
+    ("1 - 1/2 cups milk", 1.5, "cup", "milk"),
+    ("10-1/4 oz can soup", 10.25, "oz", "can soup"),
+])
+def test_a_hyphenated_mixed_number_is_one_number_not_a_range(line, qty, unit, rest):
+    """"1-1/2 cups" is one and a half. Read as a range it runs from 1 DOWN to
+    a half, and the low end of a range is the stored quantity — so the line was
+    saved, scaled, shopped for and weighed as 1 cup."""
+    got = units.parse_line(line)
+
+    assert (got["qty"], got["unit"], got["rest"], got["range_hi"]) == (
+        qty, unit, rest, None)
+
+
+@pytest.mark.parametrize("line,qty,hi", [
+    ("1-2 cups milk", 1.0, 2.0),
+    ("1/2-3/4 cup milk", 0.5, 0.75),        # a fraction first: a range
+    ("1-1 1/2 cups milk", 1.0, 1.5),        # a whole number after: a range
+    ("1½-2 cups milk", 1.5, 2.0),
+    ("1 to 1/2 cups milk", 1.0, 0.5),       # "to" is never a mixed number
+    ("1-3/2 cups milk", 1.0, 1.5),          # not a PROPER fraction
+    ("0-1/2 cup milk", 0.0, 0.5),           # "nothing and a half" is a range
+    ("1-0.5 cups milk", 1.0, 0.5),          # a decimal is not a fraction of it
+])
+def test_what_is_still_a_range(line, qty, hi):
+    got = units.parse_line(line)
+
+    assert (got["qty"], got["range_hi"]) == (qty, hi)
+
+
+def test_a_mixed_number_scales_as_one_number():
+    """It used to double to "2-1 cups flour"."""
+    assert units.scale_line("1-1/2 cups flour", 2) == "3 cups flour"
+
+
 def test_scale_line_keeps_the_approximator():
     """A scaled amount is still approximate. Dropping "About" made the new line
     read more precise than the recipe actually is."""
