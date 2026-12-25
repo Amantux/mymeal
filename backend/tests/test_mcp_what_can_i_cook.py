@@ -48,6 +48,24 @@ def test_short_and_unchecked_amounts_are_named_not_folded_into_on_hand(monkeypat
     assert out["amountNotChecked"] == ["500 g flour"]
 
 
+def test_everything_on_hand_and_not_enough_of_one_is_not_makeable(monkeypatch):
+    """The case this file opens with. 3/3 on hand and nothing missing is not
+    "you can cook this": the tool repeats the matcher's `canMake`, and never
+    works one out from the presence count."""
+    (out,) = _tool(monkeypatch, [{
+        "name": "Honey cake", "haveCount": 3, "totalCount": 3,
+        "missingCount": 0, "coverage": 1.0, "missing": [], "canMake": False,
+        "shortCount": 1, "unknownCount": 0,
+        "ingredients": [
+            _line("3 cups honey", "short", {"quantity": 2.7, "unit": "cup"}),
+            _line("2 eggs", "enough"), _line("200 g flour", "enough")]}])
+
+    assert out == {"name": "Honey cake", "canMake": False, "haveOnHand": "3/3",
+                   "missing": [],
+                   "notEnough": ["3 cups honey (short by 2.7 cup)"],
+                   "amountNotChecked": []}
+
+
 def test_a_makeable_recipe_says_so(monkeypatch):
     (out,) = _tool(monkeypatch, [{
         "name": "Toast", "haveCount": 1, "totalCount": 1, "missing": [],
