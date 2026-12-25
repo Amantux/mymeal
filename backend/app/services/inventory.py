@@ -3,9 +3,10 @@
 Inventory is owned by the companion Edibl app, not by myMeal. myMeal keeps the
 matching logic (which is about recipes, its own domain) but no longer stores a
 pantry. ``on_hand`` here is a list of items exactly as
-``EdiblClient.get_stock()`` returns them — ``{"name", "quantity", "unit"}``
-plus, from an Edibl new enough to send them, ``foodIdentity`` and
-``baseQuantity`` — so the matcher is agnostic to where the inventory came from.
+``EdiblClient.get_stock()`` returns them — ``{"name", "quantity", "unit",
+"expiresAt"}`` plus, from an Edibl that sends them, ``foodIdentity``,
+``baseQuantity`` and ``quantityKind`` — so the matcher is agnostic to where
+the inventory came from.
 
 Two questions are answered per ingredient, and they are kept apart on purpose:
 

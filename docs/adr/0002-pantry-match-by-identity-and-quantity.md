@@ -24,17 +24,20 @@ the shared food identity should decide something, and it was not consulted.
 
 Additive only. A field is never renamed or removed.
 
-| Field | Type | Meaning |
-|---|---|---|
-| `product.name` | string | Product name. The fallback match when either side has no food identity. |
-| `product.foodIdentity` | `{foodKey: string, datasetVersion: string}` \| `null` | The FoodCore identity persisted on the product, exactly as stored. `null` = none. `datasetVersion` is the snapshot the key was chosen in. |
-| `quantity` | number \| `null` | Raw amount in `unit`. `null` for a presence / unknown lot. |
-| `unit` | string | Raw unit, as stored. |
-| `baseQuantity` | `{value: number, unit: "g" \| "ml" \| "count"}` \| `null` | `quantity` + `unit` normalised to the dimension's base unit. `null` for a presence / unknown lot and for a unit with no base (pack, can, serving, a level, anything unregistered). Never food-aware. |
-| `quantityKind` | string | `exact` / `estimated` / `approximate` / `presence` / `unknown`. |
-| `expiryDate` | ISO datetime \| `null` | Effective expiry. |
+| Field | Type | Meaning | What myMeal reads it for |
+|---|---|---|---|
+| `product.name` | string | Product name. | The name match — the fallback when either side has no food identity. |
+| `product.foodIdentity` | `{foodKey: string, datasetVersion: string}` \| `null` | The FoodCore identity persisted on the product (Edibl ADR-0006), exactly as stored. `null` = none. `datasetVersion` is the snapshot the key was chosen in; a key only means something against that snapshot. | The identity match: the pair, compared with myMeal's own snapshot. On a lot matched by name instead, which state the key's food declares (cooked, dried, canned…). |
+| `quantity` | number \| `null` | Raw amount in `unit`. `null` for a presence / unknown lot. | Compared only with a recipe line in the very same unit. `0` is "none left". |
+| `unit` | string | Raw unit, as stored. | As above; never converted by myMeal. |
+| `baseQuantity` | `{value: number, unit: "g" \| "ml" \| "count"}` \| `null` | `quantity` + `unit` normalised to the dimension's base unit, so lots in different units add up and the consumer never learns Edibl's unit spellings. `null` — never 0 — when there is no honest number: a presence / unknown lot, a unit with no base (pack, can, serving, a level, anything unregistered), or an amount that is not finite and non-negative once converted. Never food-aware: a litre stays 1000 ml. | Every other comparison, and adding lots up. `value: 0` is "none left". |
+| `quantityKind` | string | `exact` / `estimated` / `approximate` / `presence` / `unknown`. | One value only: `unknown` — not known to be there, so it cannot satisfy a recipe line that asks for no amount. Every other value, and the field's absence, are treated alike (an estimated amount is a number). |
+| `expiryDate` | ISO datetime \| `null` | Effective expiry. | A lot dated before today stays on hand and is left out of every sum. |
 
-`product.foodIdentity` and `baseQuantity` are the two new fields.
+`product.foodIdentity` and `baseQuantity` are the two new fields. myMeal reads
+no other field of the row, and takes each of these only in the shape above: a
+value of another type is dropped (the row is still used), a row that is not an
+object with a string name is skipped.
 
 ## What myMeal says per ingredient (`POST /api/v1/ai/suggest` → `suggestions[].ingredients[]`)
 
@@ -126,6 +129,11 @@ Not on hand, the line is missing like any other.
   bacon", "2 dozen eggs", "1 loaf bread", "1 14oz can tomatoes". The text must
   *be* the food — nothing dropped but preparation and grade, and a name the
   lexicon knows or the ingredient's own food row carries;
+- a number with no unit beside it when the line's own text disagrees: the
+  stored quantity is 2, the unit is blank, and the display says "2 lb
+  potatoes" (a unit the row lost), or the food box says "kg flour", or the
+  text reads another number. And a number followed by `%` is not an amount at
+  all — "2% milk" does not ask for two milks;
 - a lot matched **by name** whose name declares a different state than the
   line (dried, cooked, canned, frozen, powdered…). The name rule drops those
   words, which is right for "do I have it" and wrong for "do I have enough":
@@ -183,6 +191,18 @@ equally on hand, an amount nobody could check ranks above one proven a gram
 short: the first might be makeable, the second is known not to be.
 Deterministic for any input order.
 
+**A stock response that cannot be used is refused whole.** `get_stock` never
+raises into a request. A body that is not a stock response (not an object,
+`items` not a list, nesting too deep to parse) is "unavailable", in this
+module's own words and with nothing of the body repeated. So is one of more
+than **5,000 lots** or **32 MiB**: every consumer walks the whole list, and
+this one walks it against every recipe. A household pantry is a few hundred
+lots at about 1.4 kB each, so both limits sit an order of magnitude past a
+large one. Refused rather than truncated — whatever fell off the end would be
+reported as missing — and the reason is logged and shown. The byte limit is
+checked on the body the HTTP client has already read, before parsing: it
+bounds the work done on a response, not the download.
+
 **Existing fields keep their meaning.** `haveCount`, `totalCount`,
 `missingCount`, `coverage` and `missing` still count presence. `canMake`,
 `shortCount`, `unknownCount` and `ingredients[]` are added beside them.
@@ -197,19 +217,32 @@ Deterministic for any input order.
 | No foodcore dataset, or a food it refuses | No identity → name match; mass↔volume → `unknown`. |
 | Lot keyed against another snapshot | Not an identity → name match. |
 | Malformed `foodIdentity` / `baseQuantity` (wrong type, NaN, a 400-digit integer) | Dropped by the client; the row is otherwise used. Never a 500. |
+| A row that is not an object, or has no string name | Skipped; the rest is used. |
+| A body that is not a stock response (a list, a string, `items` not a list, nesting too deep to parse) | `ediblAvailable: false`, "Edibl answered, but its stock response was not in the expected form." Never a 500. |
+| More than 5,000 lots, or more than 32 MiB | `ediblAvailable: false`, "Edibl answered, but its stock is too large to use (N lots; the limit is 5000)." Nothing is ranked against part of a pantry. |
+| An empty body (`null`, `{}`) | An empty pantry, as before. |
 
 ## Consequences
 
 - **+** A keyed product matches whatever it is called, and "do I have enough"
   is answered where it honestly can be.
 - **−** Resolving an ingredient's identity is a dataset scan the first time a
-  food is seen (≈6–10 ms). To *match*, it is paid only for a line that could
-  resolve to a key some lot carries — `food_identity(among=…)` reads that off
-  foodcore's own rule (a food is only resolved from a query whose every token
-  its name contains, or by the household vocabulary) without scanning. To
-  *weigh*, only when a mass↔volume pair has actually turned up. Measured: 159
-  recipes / 1,590 distinct lines against one keyed lot, cold, 0.8 s with 4
-  scans (it was 14 s with 1,590).
+  food is seen (≈6–10 ms), and a kitchen writes one food a hundred ways. Two
+  things keep the cost with the food rather than the line or the pantry, both
+  read off one in-memory index of foodcore's names (token → foods, built with
+  foodcore's own tokeniser; ≈0.1 s and ≈1.4 MB per dataset): a line no food's
+  name covers is looked up under its canonical name — the step the seam would
+  have fallen back to — so the memo holds one entry per food; and "could this
+  line be a key some lot carries" is a set intersection, not a loop over the
+  keys. The index decides nothing; tests compare every answer with and without
+  it. foodcore has no public way to list its foods, so the index reads the
+  dataset file's `food` table under a schema-version guard — another version
+  means no index and the slower, identical path. Weighing is still paid only
+  when a mass↔volume pair turns up. Measured warm on the shipped dataset: 500
+  recipes (4,958 distinct lines) against 500 lots, 1.5 s — the name-and-
+  presence matcher it replaces took 1.95 s before `normalize` stopped
+  re-folding its seed list on every call, and takes 0.34 s after; 100 recipes
+  against 540 lots with 531 distinct keys, 0.6 s.
 - **−** Identity is narrower than a cook would like (see above), and the name
   rule still treats a variety as the same food: "vegan butter" against a lot
   *named* "Butter" is a name match whose amount is compared, as it always was
