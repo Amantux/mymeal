@@ -54,6 +54,7 @@ unless its unit is literally the recipe's.
 from __future__ import annotations
 
 import math
+from datetime import date
 
 from . import food_reference, food_resolve, units
 from .components import (component_unit_is_multiple, iter_leaf_ingredients,
@@ -95,6 +96,18 @@ def _amount(value) -> float | None:
 
 
 # --- is it on hand? -----------------------------------------------------------
+
+def days_left(expires_at, today: date) -> int | None:
+    """Whole days from ``today`` until ``expires_at`` (ISO date/datetime); may be
+    negative (already expired). None when there is no parseable date."""
+    if not expires_at:
+        return None
+    try:
+        d = date.fromisoformat(str(expires_at)[:10])
+    except ValueError:
+        return None
+    return (d - today).days
+
 
 def _name_index(on_hand: list[dict]) -> dict[str, list[int]]:
     """Canonical food key -> positions of the on-hand items known by it.

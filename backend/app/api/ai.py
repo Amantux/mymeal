@@ -700,7 +700,7 @@ def use_it_up():
     unavailable (200 + flag) rather than erroring. Deterministic, no provider.
     """
     from ..services.edibl import EdiblClient
-    from ..services.inventory import rank_use_it_up
+    from ..services.inventory import days_left, rank_use_it_up
 
     gid = current_group().id
     data = request.get_json(silent=True) or {}
@@ -721,7 +721,7 @@ def use_it_up():
     today = date.today()
     expiring = []
     for item in inv["items"]:
-        dl = _days_left(item.get("expiresAt"), today)
+        dl = days_left(item.get("expiresAt"), today)
         if dl is not None and dl <= days:
             expiring.append({**item, "daysLeft": dl})
     expiring.sort(key=lambda x: x["daysLeft"])
@@ -742,18 +742,6 @@ def use_it_up():
         "ediblAvailable": True,
         "days": days,
     })
-
-
-def _days_left(expires_at, today):
-    """Whole days from ``today`` until ``expires_at`` (ISO date/datetime); may be
-    negative (already expired). None when there is no parseable date."""
-    if not expires_at:
-        return None
-    try:
-        d = date.fromisoformat(str(expires_at)[:10])
-    except ValueError:
-        return None
-    return (d - today).days
 
 
 @bp.post("/ai/plan")
