@@ -47,6 +47,19 @@ def test_the_longest_food_wins_so_a_variety_of_olive_oil_is_not_plain_oil():
     assert split("extra virgin olive oil") == ("olive oil", "extra virgin")
 
 
+@pytest.mark.parametrize("raw, food", [
+    ("organic kidney beans", "kidney beans"),
+    ("organic oats", "oats"),
+    ("organic prawns", "prawns"),
+    ("organic couscous", "couscous"),
+])
+def test_a_variety_splits_off_a_food_whose_name_is_a_plural(raw, food):
+    """The suffix looked for is the seed name FOLDED ("kidney bean"), because
+    the text it is looked for in has been folded too. Two dozen seeds are
+    written in the plural, and nothing else here asked about one of them."""
+    assert fr.normalize(raw) == (food, "organic", "split")
+
+
 def test_a_qualifier_in_front_of_a_two_word_food_still_splits():
     assert split("freshly ground black pepper") == ("black pepper", "freshly ground")
 

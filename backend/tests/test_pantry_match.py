@@ -1779,14 +1779,14 @@ def test_a_one_or_two_letter_stock_name_is_not_matched_by_name_as_before():
     """main never indexed a name under three letters, and `haveCount` against
     an old Edibl is promised to be main's. An identity is not a name: the same
     lot, keyed, is matched whatever it is called."""
-    recipe = _Recipe("Drink", ["1 cup oj", "1 cup rum", "2 tbsp honey"])
+    recipe = _Recipe("Drink", ["oj", "1 cup rum", "2 tbsp honey"])
 
     by_name = inventory.rank_recipes(
         [recipe], _old_edibl(("OJ", 1, "l"), ("Rum", 1, "l")))[0]
-    assert by_name["missing"] == ["1 cup oj", "2 tbsp honey"]
+    assert by_name["missing"] == ["oj", "2 tbsp honey"]
 
     keyed = inventory.rank_recipes([recipe], [grams("CB", 500, key=HONEY)])[0]
-    assert keyed["missing"] == ["1 cup oj", "1 cup rum"]
+    assert keyed["missing"] == ["oj", "1 cup rum"]
 
 
 def test_against_an_old_edibl_a_recipe_asking_for_no_amounts_is_makeable():
