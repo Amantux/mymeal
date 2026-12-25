@@ -36,6 +36,21 @@ Additive only. A field is never renamed or removed.
 
 `product.foodIdentity` and `baseQuantity` are the two new fields.
 
+## What myMeal says per ingredient (`POST /api/v1/ai/suggest` → `suggestions[].ingredients[]`)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `ingredient` | string | The recipe line as written. |
+| `onHand` | boolean | Some lot of this food is in stock, in any amount. |
+| `matchedOn` | `"identity"` \| `"name"` \| `null` | How the lot was matched; `null` when not on hand. `identity` only if every lot counted was matched by key. |
+| `quantity` | `"enough"` \| `"short"` \| `"unknown"` | Three states. `unknown` is never `enough`, and one `unknown` withholds `canMake`. |
+| `basis` | `"compared"` \| `"no_amount_required"` \| `null` | Why `quantity` is what it is. `compared`: amounts were compared (`enough` or `short`). `no_amount_required`: the line states no amount ("salt, to taste") and the food is on hand — `enough` with nothing compared; it does not count toward `unknownCount` and does not block `canMake`. `null`: nothing was compared (`unknown`, or not on hand). |
+| `shortBy` | `{quantity: number, unit: string}` \| `null` | How much is missing, in the recipe's unit. `null` unless `short` with an amount to state. |
+
+Per recipe, beside the unchanged presence fields (`haveCount`, `totalCount`,
+`missingCount`, `coverage`, `missing`): `canMake` (every line `enough`),
+`shortCount`, `unknownCount`.
+
 ## Decisions
 
 **Identity first, name as fallback.** An ingredient and a lot are the same food
@@ -67,11 +82,27 @@ telling someone with butter that they have none is the worse error. Identity
 only ever *adds* matches; the name rule's material boundary ("rice" is not "rice
 vinegar") is untouched.
 
+**A line that states no amount asks only that the food be there.** "Salt, to
+taste", "olive oil, for frying", "flour, for dusting": there is no quantity to
+fall short of, so having the food — any lot, by identity or by name, a
+presence-only lot included — satisfies the line. Most real recipes carry such
+a line, and treating it as `unknown` meant almost nothing was ever `canMake`.
+It is reported as `quantity: "enough"` with `basis: "no_amount_required"`, so
+the three states stay three and no consumer is told a comparison happened; it
+spends nothing from the lot ledger. Not on hand, it is missing like any other
+line. The rule is deliberately narrow — **no amount stated**, not "no amount
+understood": a numeral anywhere in the line ("a 400g tin of tomatoes", "juice
+of 1 lemon") is a stated amount the parser did not structure, and a stated
+amount that cannot be compared is `unknown`. Number *words* ("two eggs", "half
+a lemon") are not seen as amounts and do read as amountless.
+
 **Three states; `unknown` is never `enough`.** Per ingredient: `enough`,
 `short` (with `shortBy` in the recipe's unit), or `unknown`. A recipe is
-`canMake` only when every line is `enough`. `unknown` is chosen over a guess for:
+`canMake` only when every line is `enough`. For a line that states an amount,
+`unknown` is chosen over a guess for:
 
-- a recipe line that states no amount ("salt, to taste");
+- an amount that is stated and not usable (not finite, negative, or written in
+  the text and never structured);
 - a lot with no number (an Edibl presence / unknown lot);
 - any lot whose amount is not a finite, non-negative number;
 - a unit with no base against anything but the very same unit (a can is not a
@@ -130,7 +161,7 @@ for any input order.
 | Situation | Result |
 |---|---|
 | Edibl unreachable / 401 / 500 / not JSON | Unchanged: `ediblAvailable: false`, no ranking. |
-| Old Edibl (no `foodIdentity`, no `baseQuantity`) | Name matching and presence fields exactly as before. Amounts are `unknown` unless the lot is in the recipe's very own unit, so the order is fewest missing, then most on hand (it was coverage first). foodcore is not consulted at all. |
+| Old Edibl (no `foodIdentity`, no `baseQuantity`) | Name matching and presence fields exactly as before. A stated amount is `unknown` unless the lot is in the recipe's very own unit (a line that states none is still satisfied by having the food), so the order is fewest missing, then most on hand (it was coverage first). foodcore is not consulted at all. |
 | Old myMeal, new Edibl | Reads the four fields it always read; the new ones are ignored. |
 | No foodcore dataset, or a food it refuses | No identity → name match; mass↔volume → `unknown`. |
 | Lot keyed against another snapshot | Not an identity → name match. |
@@ -153,7 +184,8 @@ for any input order.
   *named* "Butter" is a name match whose amount is compared, as it always was
   a presence match. Preparation words the lexicon calls grade ("ground",
   "fresh") are not states, so fresh ginger against ground ginger compares too.
-- **−** Against an old Edibl most amounts are `unknown`, so nothing is
+- **−** Against an old Edibl most stated amounts are `unknown`, so only a
+  recipe that states none (or whose lots are in its very own units) is
   `canMake`. That is the honest answer, and it clears when Edibl is updated.
 - **Not done:** "use it up" still matches by name only; expired and non-food
   lots still count as on hand, as they did. Lot claiming within a recipe is

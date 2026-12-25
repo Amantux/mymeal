@@ -226,7 +226,8 @@ def what_can_i_cook() -> list[dict]:
             {
                 "name": s["name"],
                 # True only when every ingredient is on hand in a compared,
-                # sufficient amount. `haveOnHand` counts presence, so 5/5 with
+                # sufficient amount (or states no amount at all and is on
+                # hand). `haveOnHand` counts presence, so 5/5 with
                 # canMake false means "it is all there, but not enough of it,
                 # or the amounts could not be checked".
                 "canMake": bool(s.get("canMake")),

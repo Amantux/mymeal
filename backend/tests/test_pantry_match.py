@@ -618,7 +618,8 @@ def test_a_food_the_lexicon_has_never_heard_of_counts_by_its_own_food_row():
     (got,) = inventory.rank_recipes([punnets], [count("Dragon fruit", 3)])
     assert got["ingredients"][0] == {
         "ingredient": "2 punnets dragon fruit", "onHand": True,
-        "matchedOn": "name", "quantity": "unknown", "shortBy": None}
+        "matchedOn": "name", "quantity": "unknown", "basis": None,
+        "shortBy": None}
 
 
 # --- the same name, a different state ------------------------------------
@@ -675,10 +676,125 @@ def test_a_pantry_unit_is_never_read_through_the_recipe_unit_aliases():
 
 # --- no amount on the recipe side ---------------------------------------
 
-def test_a_line_with_no_amount_is_unknown_not_enough():
+_NO_AMOUNT = {"onHand": True, "quantity": "enough",
+              "basis": "no_amount_required", "shortBy": None}
+
+
+def test_a_line_with_no_amount_asks_only_that_the_food_be_there_by_name():
+    """"Salt, to taste" states no quantity, so there is none to fall short of.
+    Having salt satisfies it — and the line says that is WHY it is enough,
+    because nothing was compared."""
     got = line("salt, to taste", [grams("Salt", 500)])
 
-    assert (got["onHand"], got["quantity"], got["shortBy"]) == (True, "unknown", None)
+    assert got == {"ingredient": "salt, to taste", "matchedOn": "name",
+                   **_NO_AMOUNT}
+
+
+def test_a_line_with_no_amount_is_satisfied_by_an_identity_match_too():
+    got = line("honey, to drizzle", [grams("Clear Blossom", 340, key=HONEY)])
+
+    assert got == {"ingredient": "honey, to drizzle", "matchedOn": "identity",
+                   **_NO_AMOUNT}
+
+
+@pytest.mark.parametrize("on_shelf", [
+    lot("Salt", None, "g"),                 # "some salt": Edibl has no number
+    lot("Salt", None, "presence"),
+    lot("Salt", 1, "tub"),                  # a unit nothing converts
+    grams("Salt", 0.5),                     # hardly any — still asked for none
+])
+def test_a_line_with_no_amount_is_satisfied_by_any_lot_even_an_unmeasured_one(
+        on_shelf):
+    got = line("salt, to taste", [on_shelf])
+
+    assert (got["onHand"], got["quantity"], got["basis"]) == (
+        True, "enough", "no_amount_required")
+
+
+def test_a_line_with_no_amount_whose_food_is_not_on_hand_is_still_missing():
+    recipe = _Recipe("Chips", ["500 g potatoes", "salt, to taste"])
+
+    (got,) = inventory.rank_recipes([recipe], [grams("Potatoes", 1000)])
+
+    assert got["ingredients"][1] == {
+        "ingredient": "salt, to taste", "onHand": False, "matchedOn": None,
+        "quantity": "short", "basis": None, "shortBy": None}
+    assert (got["canMake"], got["missingCount"], got["shortCount"]) == (False, 1, 1)
+    assert got["missing"] == ["salt, to taste"]
+
+
+def test_a_recipe_is_makeable_when_its_only_unmeasured_lines_ask_for_no_amount():
+    """Most real recipes end with a line like these. None of the three could
+    ever be compared — the salt is a presence lot, the oil is in a bottle —
+    and none needs to be."""
+    stock = [grams("Flour", 1000), lot("Salt", None, "presence"),
+             lot("Olive oil", 1, "bottle")]
+    recipe = _Recipe("Flatbread", ["250 g flour", "salt, to taste",
+                                   "olive oil, for frying"])
+
+    (got,) = inventory.rank_recipes([recipe], stock)
+
+    assert (got["canMake"], got["shortCount"], got["unknownCount"]) == (True, 0, 0)
+    assert [(i["quantity"], i["basis"]) for i in got["ingredients"]] == [
+        ("enough", "compared"), ("enough", "no_amount_required"),
+        ("enough", "no_amount_required")]
+
+
+def test_the_same_recipe_with_an_amount_on_that_line_is_not_makeable():
+    """The rule that did not change. Ask for FIVE GRAMS of salt and "some
+    salt" can no longer answer: that is `unknown`, and it withholds canMake."""
+    stock = [grams("Flour", 1000), lot("Salt", None, "presence"),
+             lot("Olive oil", 1, "bottle")]
+    recipe = _Recipe("Flatbread", ["250 g flour", "5 g salt",
+                                   "olive oil, for frying"])
+
+    (got,) = inventory.rank_recipes([recipe], stock)
+
+    assert got["ingredients"][1] == {
+        "ingredient": "5 g salt", "onHand": True, "matchedOn": "name",
+        "quantity": "unknown", "basis": None, "shortBy": None}
+    assert (got["canMake"], got["unknownCount"]) == (False, 1)
+
+
+@pytest.mark.parametrize("written", [
+    "a 400g tin of tomatoes",       # an amount the parser did not structure
+    "tomatoes (about 3)",
+    "½ tin tomatoes",
+])
+def test_a_numeral_in_the_line_is_a_stated_amount_even_when_it_was_not_parsed(
+        written):
+    """Amountless means NO amount, not "none that was understood". A number
+    in the text asked for a quantity nobody here could read."""
+    recipe = _Recipe("Sauce", []).add(written, quantity=0.0, unit=None)
+
+    (got,) = inventory.rank_recipes([recipe], [count("Tomatoes", 6)])
+
+    assert [(i["onHand"], i["quantity"], i["basis"])
+            for i in got["ingredients"]] == [(True, "unknown", None)]
+    assert got["canMake"] is False
+
+
+def test_an_amount_that_is_stated_but_unusable_is_not_amountless():
+    recipe = _Recipe("Odd", []).add("flour", quantity=float("nan")) \
+                               .add("sugar", quantity=-2.0)
+
+    (got,) = inventory.rank_recipes(
+        [recipe], [grams("Flour", 1000), grams("Sugar", 1000)])
+
+    assert [(i["quantity"], i["basis"]) for i in got["ingredients"]] == [
+        ("unknown", None), ("unknown", None)]
+    assert got["canMake"] is False
+
+
+def test_a_line_with_no_amount_spends_nothing():
+    """"Flour, for dusting" takes nothing from the bag the dough needs."""
+    recipe = _Recipe("Loaf", ["flour, for dusting", "500 g flour"])
+
+    (got,) = inventory.rank_recipes([recipe], [grams("Flour", 500)])
+
+    assert [(i["quantity"], i["basis"]) for i in got["ingredients"]] == [
+        ("enough", "no_amount_required"), ("enough", "compared")]
+    assert got["canMake"] is True
 
 
 def test_a_food_not_on_hand_is_short_by_the_whole_amount():
@@ -692,7 +808,7 @@ def test_a_food_not_on_hand_is_short_by_the_whole_amount():
 def test_a_food_not_on_hand_with_no_amount_is_short_with_nothing_to_state():
     got = line("salt, to taste", [])
 
-    assert (got["quantity"], got["shortBy"]) == ("short", None)
+    assert (got["quantity"], got["basis"], got["shortBy"]) == ("short", None, None)
 
 
 # --- components ----------------------------------------------------------
@@ -729,7 +845,7 @@ def test_an_amount_scaled_past_what_a_float_holds_is_unknown_not_infinite():
 
     assert got["ingredients"][0] == {
         "ingredient": "1 g butter", "onHand": True, "matchedOn": "name",
-        "quantity": "unknown", "shortBy": None}
+        "quantity": "unknown", "basis": None, "shortBy": None}
 
 
 # ================================================ several lots, one supply
@@ -882,7 +998,7 @@ def test_one_unknown_withholds_can_make():
 def test_presence_fields_keep_their_meaning():
     """`coverage`, `haveCount`, `missingCount` and `missing` are what existing
     consumers read. They still count PRESENCE: flour is 'had' at 10 g."""
-    recipe = _Recipe("Bread", ["500 g flour", "10 g yeast", "salt"])
+    recipe = _Recipe("Bread", ["500 g flour", "10 g yeast", "1 pinch salt"])
 
     got = inventory.rank_recipes([recipe], [grams("Flour", 10), grams("Salt", 5)])[0]
 
@@ -909,7 +1025,7 @@ def test_ranking_prefers_can_make_then_fewest_then_smallest_shortfalls():
         # one thing short, by a little (need 3 eggs, have 2)
         _Recipe("Short by little", ["300 g flour", "3 eggs"]),
         # nothing short, one amount unverifiable
-        _Recipe("Unverified", ["300 g flour", "salt"]),
+        _Recipe("Unverified", ["300 g flour", "1 pinch salt"]),
         # makeable outright
         _Recipe("Makeable", ["300 g flour", "2 eggs", "250 ml milk"]),
     ]
@@ -939,8 +1055,9 @@ def test_having_most_of_a_recipe_outranks_having_none_of_it():
               "oats", "rice"]
     stock = [lot(name.capitalize(), None, "g") for name in pantry]
     recipes = [_Recipe("Zero of one", ["1 pinch saffron"]),
-               _Recipe("One of two", ["flour", "1 pinch saffron"]),
-               _Recipe("Nine of ten", pantry + ["1 pinch saffron"])]
+               _Recipe("One of two", ["100 g flour", "1 pinch saffron"]),
+               _Recipe("Nine of ten", [f"100 g {name}" for name in pantry]
+                       + ["1 pinch saffron"])]
 
     ranked = inventory.rank_recipes(recipes, stock)
 
@@ -1015,6 +1132,22 @@ def test_against_an_old_edibl_matching_is_by_name_and_presence_as_before():
             for i in r["ingredients"]} <= {"name", None}
 
 
+def test_against_an_old_edibl_a_recipe_asking_for_no_amounts_is_makeable():
+    """Nothing about "do I have lettuce" needed the new fields. With the same
+    old stock, a recipe that states an amount is not makeable — old Edibl
+    gives nothing to compare 200 g with a count of 1."""
+    stock = _old_edibl(("lettuce", 1, "count"), ("Tomatoes", 4, "count"))
+    recipes = [_Recipe("Salad", ["fresh lettuce", "ripe tomatoes"]),
+               _Recipe("Weighed salad", ["200 g lettuce", "ripe tomatoes"])]
+
+    ranked = {r["name"]: r for r in inventory.rank_recipes(recipes, stock)}
+
+    assert (ranked["Salad"]["canMake"], ranked["Salad"]["unknownCount"]) == (
+        True, 0)
+    assert (ranked["Weighed salad"]["canMake"],
+            ranked["Weighed salad"]["unknownCount"]) == (False, 1)
+
+
 def test_against_an_old_edibl_the_order_is_fewest_missing_then_most_on_hand():
     """Not the old order, and said so: that was coverage first. Every amount
     is `unknown` here, so what is left of the new order is how many
@@ -1022,10 +1155,11 @@ def test_against_an_old_edibl_the_order_is_fewest_missing_then_most_on_hand():
     stock = _old_edibl(("Flour", 1, "kg"), ("Eggs", 6, "count"),
                        ("Milk", 1, "l"), ("Butter", 250, "g"))
     recipes = [_Recipe("None of it", ["1 pinch saffron"]),
-               _Recipe("Half of it", ["flour", "1 pinch saffron"]),
-               _Recipe("Most of it", ["flour", "eggs", "milk", "butter",
-                                      "1 pinch saffron", "1 vanilla pod"]),
-               _Recipe("All of it", ["flour", "eggs"])]
+               _Recipe("Half of it", ["100 g flour", "1 pinch saffron"]),
+               _Recipe("Most of it", ["100 g flour", "2 eggs", "100 ml milk",
+                                      "1 cup butter", "1 pinch saffron",
+                                      "1 vanilla pod"]),
+               _Recipe("All of it", ["100 g flour", "1 cup butter"])]
 
     ranked = inventory.rank_recipes(recipes, stock)
 

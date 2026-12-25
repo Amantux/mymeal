@@ -657,8 +657,10 @@ def suggest():
     ``missingCount``, ``coverage``, ``missing``) and adds ``canMake``,
     ``shortCount``, ``unknownCount`` and a per-line ``ingredients`` list —
     ``{ingredient, onHand, matchedOn: identity|name|null, quantity:
-    enough|short|unknown, shortBy: {quantity, unit}|null}``. ``unknown`` means
-    the amounts could not be compared; it is never ``enough``. See
+    enough|short|unknown, basis: compared|no_amount_required|null, shortBy:
+    {quantity, unit}|null}``. ``unknown`` means the amounts could not be
+    compared; it is never ``enough``. A line that states no amount is ``enough``
+    when the food is on hand, and says so in ``basis``. See
     ``services.inventory``.
 
     Inventory is owned by Edibl, not myMeal. With no Edibl configured this

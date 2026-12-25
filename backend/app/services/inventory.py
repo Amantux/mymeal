@@ -27,6 +27,13 @@ of evidence and a screen that shows one should be able to say so.
 ``unknown`` is not a politer ``enough``. A recipe is ``canMake`` only when every
 ingredient is ``enough``; one ``unknown`` withholds it.
 
+Each line also says WHY (``basis``), because one ``enough`` is not a comparison
+at all: a line that states no amount ("salt, to taste", "olive oil, for
+frying") asks only that the food be there, so having it — any lot, measured or
+not — satisfies it. That is ``enough`` with ``basis: "no_amount_required"``,
+never dressed up as ``"compared"``. It applies only when NO amount was stated:
+a line whose amount exists but cannot be compared is still ``unknown``.
+
 What makes two amounts comparable is deliberately narrow:
 
 * the same unit, compared directly;
@@ -37,8 +44,7 @@ What makes two amounts comparable is deliberately narrow:
   only when foodcore has identified THIS INGREDIENT's food and publishes a
   weight for the measure. No density table, no learned conversion, no scorer.
 
-Everything else is ``unknown``: a line with no amount, a lot with no number
-("some flour"), a can against grams, a count against a weight (foodcore calls
+Everything else is ``unknown``: a lot with no number ("some flour"), a can against grams, a count against a weight (foodcore calls
 every per-item weight an estimate), a number that counts something other than
 the food ("2 dozen eggs"), a lot known only by a name in a different state
 ("dried mushrooms" against "Mushrooms"), an ingredient scaled by a guessed
@@ -173,16 +179,27 @@ def _food_text(ing) -> str:
 
 # --- is there enough? ---------------------------------------------------------
 
-def _need(ing, mult: float) -> tuple[float | None, str | None]:
-    """``(amount, unit)`` the line asks for.
+def _need(ing, mult: float) -> tuple[bool, float | None, str | None]:
+    """``(stated, amount, unit)`` the line asks for.
 
-    ``amount`` is None when the recipe states none ("salt, to taste") — which
-    is a line whose sufficiency cannot be judged, not a line that needs zero.
-    ``unit`` is None for a bare count ("2 eggs"), a canonical unit where
-    ``units`` knows the word, and otherwise the word as written, lower-cased:
-    it can still be compared with a lot in the very same unit.
+    ``stated`` is whether the recipe states an amount AT ALL, and it is kept
+    apart from ``amount`` because the two ways of having no usable number mean
+    opposite things. "Salt, to taste" states none: it asks for the food, not
+    for a quantity of it. A line whose amount is there but unusable — a number
+    that is not finite, or one in the text that never made it into the
+    structured row ("a 400g tin of tomatoes", "juice of 1 lemon") — asked for
+    a quantity nobody here can check, and that is ``unknown``. So any numeral
+    in the line counts as stated; only a line with none is amountless.
+
+    ``amount`` is None whenever there is no usable number. ``unit`` is None for
+    a bare count ("2 eggs"), a canonical unit where ``units`` knows the word,
+    and otherwise the word as written, lower-cased: it can still be compared
+    with a lot in the very same unit.
     """
-    qty = _amount(getattr(ing, "quantity", None))
+    raw = getattr(ing, "quantity", None)
+    stated = bool(raw) or any(
+        ch.isnumeric() for ch in (getattr(ing, "display", "") or ""))
+    qty = _amount(raw)
     # Checked again after scaling: a component multiplier can take a finite
     # amount to infinity, and nothing downstream may see that as a number.
     qty = _amount(qty * mult) if qty and isinstance(mult, (int, float)) else None
@@ -195,7 +212,7 @@ def _need(ing, mult: float) -> tuple[float | None, str | None]:
         # question a bare count does (`_counts_the_food`) rather than slip past
         # it by spelling Edibl's own unit.
         unit = None
-    return (qty if qty and qty > 0 else None), unit
+    return stated, (qty if qty and qty > 0 else None), unit
 
 
 def _counts_the_food(ing, text: str) -> bool:
@@ -296,6 +313,8 @@ def _assess(need_qty: float | None, need_unit: str | None, lots: list[tuple],
     ask for the same lot in cups and in grams.
     """
     if need_qty is None:
+        # An amount was stated and is not a usable number. (A line that states
+        # NO amount never reaches here: see ``rank_recipes``.)
         return "unknown", None, 0.0
     available, uncomparable = [], False
     for pos, item in lots:
@@ -331,8 +350,8 @@ def rank_recipes(recipes: list, on_hand: list[dict]) -> list[dict]:
     ``totalCount``, ``missingCount``, ``coverage``, ``missing``) with their
     meaning unchanged — an ingredient is "had" when a lot of that food is on
     hand in any amount — and adds ``canMake``, ``shortCount``, ``unknownCount``
-    and one ``ingredients`` entry per line saying how it matched and whether
-    there is enough.
+    and one ``ingredients`` entry per line saying how it matched, whether
+    there is enough, and on what basis.
 
     Order: the fewest ingredients short or not on hand; then the smallest
     shortfall; then the most ingredients on hand; then the fewest unverified
@@ -387,9 +406,10 @@ def rank_recipes(recipes: list, on_hand: list[dict]) -> list[dict]:
             by_identity = identities.get(identity_to_match(text), [])
             by_name = _name_matches(ing, names)
             positions = sorted(set(by_identity) | set(by_name))
-            need_qty, need_unit = _need(ing, mult)
+            stated, need_qty, need_unit = _need(ing, mult)
             if guessed and getattr(ing, "recipe_id", recipe.id) != recipe.id:
                 need_qty = None
+            basis = None
 
             def grams_of(unit, _text=text):
                 identity = identity_to_weigh(_text)
@@ -413,10 +433,19 @@ def rank_recipes(recipes: list, on_hand: list[dict]) -> list[dict]:
                     p for p in positions if p not in by_identity
                     and food_reference.declared_states(
                         on_hand[p].get("name") or "") != states)
-                state, short_by, fraction = _assess(
-                    need_qty, need_unit, [(p, on_hand[p]) for p in positions],
-                    claimed, grams_of,
-                    counts_food=_counts_the_food(ing, text), unsure=unsure)
+                if not stated:
+                    # No amount asked for, so there is nothing to compare and
+                    # nothing to spend from the ledger: having the food — any
+                    # lot, a presence-only one included — is the requirement.
+                    state, short_by, fraction = "enough", None, 0.0
+                    basis = "no_amount_required"
+                else:
+                    state, short_by, fraction = _assess(
+                        need_qty, need_unit,
+                        [(p, on_hand[p]) for p in positions], claimed, grams_of,
+                        counts_food=_counts_the_food(ing, text), unsure=unsure)
+                    if state != "unknown":
+                        basis = "compared"
             else:
                 # Not on hand at all: short by the whole amount, when there is
                 # one to state.
@@ -431,6 +460,7 @@ def rank_recipes(recipes: list, on_hand: list[dict]) -> list[dict]:
                 "onHand": bool(positions),
                 "matchedOn": matched_on,
                 "quantity": state,
+                "basis": basis,
                 "shortBy": ({"quantity": short_by, "unit": need_unit or ""}
                             if short_by is not None else None),
             })

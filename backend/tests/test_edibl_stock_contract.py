@@ -215,7 +215,7 @@ def test_new_edibl_end_to_end_identity_and_amounts(auth_client, edibl):
     # Two lots of milk — 1 l and 500 ml — are one supply.
     assert lines["2 cups milk"] == {
         "ingredient": "2 cups milk", "onHand": True, "matchedOn": "name",
-        "quantity": "enough", "shortBy": None}
+        "quantity": "enough", "basis": "compared", "shortBy": None}
 
     big = _lines(by_name["Big Batch"])
     # 3 cups of honey is 1017 g; the jar holds 500 g.
