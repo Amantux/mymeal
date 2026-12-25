@@ -73,6 +73,11 @@ _BASE_DIMENSION = {"g": "weight", "ml": "volume", "count": "count"}
 #: in a kilogram — far below anything a kitchen scale resolves.
 _SAME_AMOUNT = 1e-4
 
+#: A number in a line's text and the one stored beside it are the same number
+#: within this relative distance: "1/3" beside a stored 0.33 is, 2 beside 6 is
+#: not. Loose on purpose — it tells rounding from a different amount.
+_SAME_NUMBER = 1e-2
+
 
 def _amount(value) -> float | None:
     """A finite, non-negative, non-boolean number as a float, or None.
@@ -201,7 +206,7 @@ def _need(ing, mult: float) -> tuple[bool, float | None, str | None]:
     raw = getattr(ing, "quantity", None)
     stated = bool(raw) or any(
         ch.isnumeric() for ch in (getattr(ing, "display", "") or ""))
-    qty = _amount(raw)
+    stored = qty = _amount(raw)
     # Checked again after scaling: a component multiplier can take a finite
     # amount to infinity, and nothing downstream may see that as a number.
     qty = _amount(qty * mult) if qty and isinstance(mult, (int, float)) else None
@@ -214,7 +219,34 @@ def _need(ing, mult: float) -> tuple[bool, float | None, str | None]:
         # question a bare count does (`_text_is_the_food`) rather than slip past
         # it by spelling Edibl's own unit.
         unit = None
+    if unit is None and qty and _text_disputes_a_bare_count(ing, stored):
+        qty = None
     return stated, (qty if qty and qty > 0 else None), unit
+
+
+def _text_disputes_a_bare_count(ing, quantity) -> bool:
+    """Whether the line as written says its number is NOT `quantity` of the
+    food — so the structured row, which has no unit, cannot be read as a count.
+
+    The row and the text are stored side by side and nothing keeps them in
+    step: the API accepts a quantity with no unit beside any text, and the
+    editor's food box takes whatever is typed into it. So "2 lb potatoes"
+    arrives as quantity 2 with no unit, and read as a count it is satisfied by
+    two potatoes. Three ways the text can say otherwise:
+
+    * it carries a unit the row does not ("2 lb potatoes", "2 kg flour");
+    * its number is a different number (an amount edited on one side only);
+    * its number is a percentage ("2% milk" names a milk, not two of them).
+    """
+    display = (getattr(ing, "display", "") or "").strip()
+    if not display:
+        return False
+    parsed = units.parse_line(display)
+    if parsed["unit"] or (parsed["rest"] or "").lstrip().startswith("%"):
+        return True
+    written = _amount(parsed["qty"])
+    return written is not None and not math.isclose(
+        written, quantity, rel_tol=_SAME_NUMBER)
 
 
 def _text_is_the_food(ing, text: str) -> bool:

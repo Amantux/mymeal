@@ -766,6 +766,79 @@ def test_recipes_written_in_number_words_are_not_makeable_from_scraps():
         ("Brioche", False, 2), ("Batter", False, 3)]
 
 
+# --- a number with no unit row, and a line that says otherwise ------------
+
+@pytest.mark.parametrize("written, stored, on_shelf", [
+    ("2 lb potatoes", 2, count("Potatoes", 2)),
+    ("2 kg flour", 2, count("Flour", 2)),
+    ("3 cups milk", 3, count("Milk", 3)),
+    ("12 oz chocolate chips", 12, count("Chocolate chips", 12)),
+    ("400 grams tomatoes", 400, count("Tomatoes", 400)),
+])
+def test_a_quantity_with_no_unit_row_is_not_a_count_when_the_line_has_a_unit(
+        written, stored, on_shelf):
+    """What the API stores for `{"display": "2 lb potatoes", "quantity": 2}`:
+    a number and no unit. Read as a count, two potatoes cover two pounds."""
+    recipe = _Recipe("R", []).add(written, quantity=stored, unit=None)
+
+    (got,) = inventory.rank_recipes([recipe], [on_shelf])
+
+    assert [(i["onHand"], i["quantity"], i["basis"])
+            for i in got["ingredients"]] == [(True, "unknown", None)]
+    assert got["canMake"] is False
+
+
+def test_a_unit_typed_into_the_food_box_is_still_a_unit():
+    """The editor row: amount 2, unit left blank, food "kg flour"."""
+    recipe = _Recipe("R", []).add("2 kg flour", quantity=2, unit=None)
+    recipe.ingredients[0].food = type("Food", (), {"name": "kg flour"})()
+
+    (got,) = inventory.rank_recipes([recipe], [count("Flour", 2)])
+
+    assert got["ingredients"][0]["quantity"] == "unknown"
+
+
+@pytest.mark.parametrize("written, on_shelf", [
+    ("2% milk", count("Milk", 2)),
+    ("2 % milk", count("Milk", 2)),
+])
+def test_a_percentage_is_not_an_amount(written, on_shelf):
+    """The parser reads the 2 of "2% milk" as a quantity. It names a milk."""
+    assert units.parse_line(written)["qty"] is not None
+
+    got = line(written, [on_shelf])
+
+    assert (got["onHand"], got["quantity"], got["basis"]) == (
+        True, "unknown", None)
+
+
+def test_a_number_edited_on_one_side_only_is_not_compared():
+    """The text says two, the row says six: nobody knows which is meant."""
+    recipe = _Recipe("R", []).add("2 eggs", quantity=6.0)
+
+    (got,) = inventory.rank_recipes([recipe], [count("Eggs", 12)])
+
+    assert got["ingredients"][0]["quantity"] == "unknown"
+
+
+@pytest.mark.parametrize("written, stored, need", [
+    ("2 eggs", 2.0, 2), ("1/3 lemon", 0.33, 1), ("2-3 lemons", 2.0, 2),
+    ("", 2.0, 2)])
+def test_a_bare_count_the_text_agrees_with_is_still_compared(
+        written, stored, need):
+    """Rounding is not disagreement, a range's low end is the amount, and a
+    row with no text has nothing to disagree with."""
+    food = "lemon" if "lemon" in written else "eggs"
+    recipe = _Recipe("R", []).add(written, quantity=stored)
+    recipe.ingredients[0].food = type("Food", (), {"name": food})()
+
+    (got,) = inventory.rank_recipes(
+        [recipe], [count(food.capitalize(), need)])
+
+    assert (got["ingredients"][0]["quantity"],
+            got["ingredients"][0]["basis"]) == ("enough", "compared")
+
+
 # --- what counts as having it --------------------------------------------
 
 def test_a_lot_measured_at_zero_is_not_having_the_food():
@@ -922,6 +995,17 @@ def test_a_component_in_whole_batches_scales_what_its_ingredients_need():
     (got,) = inventory.rank_recipes([soup], [grams("Butter", 150)])
 
     assert got["ingredients"][0]["shortBy"] == {"quantity": 50.0, "unit": "g"}
+
+
+def test_a_scaled_bare_count_is_checked_against_the_text_before_scaling():
+    """Two batches of "2 eggs" need four. The text still says two — it agrees
+    with the row it was parsed from, not with the scaled amount."""
+    custard = _Recipe("Custard", ["2 eggs"])
+    trifle = _component(_Recipe("Trifle", []), custard, 2, "batch")
+
+    (got,) = inventory.rank_recipes([trifle], [count("Eggs", 3)])
+
+    assert got["ingredients"][0]["shortBy"] == {"quantity": 1.0, "unit": ""}
 
 
 def test_a_component_whose_scale_is_a_guess_proves_nothing():
