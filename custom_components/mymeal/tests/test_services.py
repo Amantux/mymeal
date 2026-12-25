@@ -240,3 +240,36 @@ async def test_list_recipe_versions_returns_the_documented_shape(
     assert [v["id"] for v in result["versions"]] == ["v1", "v2"]
     assert result["versions"][1]["kind"] == "experiment"
     assert result["versions"][1]["rating"] == 4
+
+
+# --- what can I cook: the sentence must not outrun the facts ----------------
+
+def _spoken(**top):
+    suggestion = {"name": "Pancakes", "haveCount": 3, "totalCount": 3, **top}
+    return services.speak_suggestions({"status": "ok", "suggestions": [suggestion]})
+
+
+def test_speech_says_you_can_only_when_the_amounts_were_checked():
+    assert _spoken(canMake=True) == "You can make Pancakes with what you have."
+
+
+def test_speech_does_not_call_a_short_or_unchecked_recipe_makeable():
+    """3 of 3 on hand is presence. Short of one and unable to check another is
+    not 'you can make this', and voice is where nobody sees the detail."""
+    said = _spoken(canMake=False, shortCount=1, missingCount=0, unknownCount=1)
+
+    assert said == ("You could make Pancakes — you have 3 of 3 ingredients. "
+                    "There isn't enough of 1 of them. "
+                    "I couldn't check the amount of 1.")
+
+
+def test_speech_does_not_count_a_missing_ingredient_twice():
+    """`shortCount` includes the ones not on hand, which '2 of 3' already said."""
+    said = _spoken(haveCount=2, canMake=False, shortCount=1, missingCount=1,
+                   unknownCount=0)
+
+    assert said == "You could make Pancakes — you have 2 of 3 ingredients."
+
+
+def test_speech_is_unchanged_against_a_mymeal_without_the_new_fields():
+    assert _spoken() == "You could make Pancakes — you have 3 of 3 ingredients."

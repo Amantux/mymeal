@@ -1,0 +1,66 @@
+"""The MCP `what_can_i_cook` tool must not outrun what the matcher established.
+
+The tool is a thin wrapper over `POST /ai/suggest`. It used to hand an agent
+"haveOnHand: 3/3" and a `missing` list — and 3/3 on hand, with nothing missing,
+reads as "you can cook this" even when there is a tenth of the honey the recipe
+needs or the amounts could not be compared at all.
+"""
+import mcp_server
+
+
+def _tool(monkeypatch, suggestions):
+    monkeypatch.setattr(mcp_server, "_post", lambda path, body: {
+        "suggestions": suggestions, "ediblAvailable": True})
+    tool = mcp_server.what_can_i_cook
+    return getattr(tool, "fn", tool)()      # FastMCP wraps each tool
+
+
+def _line(ingredient, quantity, short_by=None, on_hand=True):
+    return {"ingredient": ingredient, "onHand": on_hand,
+            "matchedOn": "name" if on_hand else None, "quantity": quantity,
+            "shortBy": short_by}
+
+
+BIG_BATCH = {
+    "name": "Big Batch", "haveCount": 3, "totalCount": 4, "missingCount": 1,
+    "coverage": 0.75, "missing": ["1 tsp vanilla"], "canMake": False,
+    "shortCount": 3, "unknownCount": 1,
+    "ingredients": [
+        _line("3 cups honey", "short", {"quantity": 1.525, "unit": "cup"}),
+        _line("8 eggs", "short", {"quantity": 2.0, "unit": ""}),
+        _line("500 g flour", "unknown"),
+        _line("1 tsp vanilla", "short", {"quantity": 1.0, "unit": "tsp"},
+              on_hand=False),
+    ],
+}
+
+
+def test_short_and_unchecked_amounts_are_named_not_folded_into_on_hand(monkeypatch):
+    (out,) = _tool(monkeypatch, [BIG_BATCH])
+
+    assert out["haveOnHand"] == "3/4"
+    assert out["canMake"] is False
+    # Not on hand at all stays where it always was...
+    assert out["missing"] == ["1 tsp vanilla"]
+    # ...and is not repeated as "not enough".
+    assert out["notEnough"] == ["3 cups honey (short by 1.525 cup)",
+                                "8 eggs (short by 2)"]
+    assert out["amountNotChecked"] == ["500 g flour"]
+
+
+def test_a_makeable_recipe_says_so(monkeypatch):
+    (out,) = _tool(monkeypatch, [{
+        "name": "Toast", "haveCount": 1, "totalCount": 1, "missing": [],
+        "canMake": True, "ingredients": [_line("2 slices bread", "enough")]}])
+
+    assert out == {"name": "Toast", "canMake": True, "haveOnHand": "1/1",
+                   "missing": [], "notEnough": [], "amountNotChecked": []}
+
+
+def test_a_suggestion_without_the_new_fields_is_still_read(monkeypatch):
+    """Never `canMake` by default: absent is not true."""
+    (out,) = _tool(monkeypatch, [{
+        "name": "Salad", "haveCount": 1, "totalCount": 2, "missing": ["tomato"]}])
+
+    assert out == {"name": "Salad", "canMake": False, "haveOnHand": "1/2",
+                   "missing": ["tomato"], "notEnough": [], "amountNotChecked": []}

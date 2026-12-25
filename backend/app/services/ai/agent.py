@@ -78,8 +78,11 @@ TOOLS = [
     },
     {
         "name": "what_can_i_cook",
-        "description": "Rank the user's recipes by how well their on-hand "
-        "inventory (from Edibl) covers the ingredients.",
+        "description": "Rank the user's recipes by whether their on-hand "
+        "inventory (from Edibl) can make them. canMake is true only when every "
+        "ingredient is on hand in a sufficient amount; a line whose quantity is "
+        "'short' needs more (see shortBy) and 'unknown' means the amount could "
+        "not be checked — never describe an unknown as enough.",
         "parameters": {"type": "object", "properties": {}},
     },
     {
