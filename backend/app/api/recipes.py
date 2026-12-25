@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import uuid
 import secrets
 from urllib.parse import urljoin
@@ -285,8 +286,22 @@ def _set_ingredients(recipe: Recipe, rows):
         # whole edit. Parse it the same way an ingredient line is parsed, and
         # fall back to 0 rather than failing the request — display is the source
         # of truth, so an unparseable amount costs scaling, not the ingredient.
+        note = str(row.get("note") or "")
         if isinstance(qty, str):
-            qty = units.parse_line(qty.strip())["qty"]
+            given = qty.strip()
+            amount = units.parse_line(given)
+            qty = amount["qty"]
+            # Only the number fits in the column. Anything else that was sent
+            # with it ("2 dozen", "500 g", "three") goes in the note, where a
+            # person can see it: dropped, the row reads as two eggs, or as eggs
+            # with no amount at all, and "what can I cook" would believe it.
+            # Never in `display`, which is the author's own line. Once only, so
+            # saving what was read back changes nothing.
+            if given and (qty is None or amount["unit"] or amount["rest"]
+                          or amount["alt"]) and not re.search(
+                              rf"(?<!\w){re.escape(given)}(?!\w)",
+                              f"{display}\n{note}", re.IGNORECASE):
+                note = f"{note}, {given}" if note else given
         try:
             qty = float(qty or 0)
         except (TypeError, ValueError):
@@ -298,7 +313,7 @@ def _set_ingredients(recipe: Recipe, rows):
                 # Clamped like display/unit/food above: an AI- or import-supplied
                 # value over the column width is a DataError -> 500 on Postgres
                 # that loses the whole recipe save.
-                note=str(row.get("note") or "")[:512],
+                note=note[:512],
                 qualifier=qualifier,
                 section=str(row.get("section") or "")[:255],
                 position=row.get("position", i),

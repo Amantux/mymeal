@@ -306,6 +306,118 @@ def test_old_edibl_end_to_end_is_name_and_presence_as_before(auth_client, edibl)
     assert not any(s["canMake"] for s in by_name.values())
 
 
+@pytest.mark.parametrize("row", [
+    {"display": "eggs", "quantity": "2 dozen"},
+    {"display": "eggs", "quantity": "two dozen"},
+    {"display": "eggs", "quantity": "500 g"},
+    {"display": "eggs", "note": "a dozen"},
+    {"display": "eggs", "quantity": 1, "note": "plus 11 more"},
+    {"display": "eggs", "quantity": "2 dozen", "freeText": True},
+    {"display": "", "quantity": "2 dozen", "food": "eggs"},
+    {"display": "eggs", "food": "twelve eggs"},
+    {"display": "", "food": "eggs (a dozen)"},
+    {"display": "", "quantity": 1, "food": "eggs (dozen)"},
+    {"display": "", "quantity": 1, "unit": "dozen", "food": "eggs"},
+    {"display": "a dozen eggs", "freeText": True},
+])
+def test_an_amount_sent_beside_the_line_is_not_lost_on_the_way_in(
+        auth_client, edibl, row):
+    """Six eggs on the shelf, and a row — as a client other than the editor
+    can send one — that asks for a dozen or more somewhere other than at the
+    front of its line. Saved, and asked what can be cooked."""
+    auth_client.post("/api/v1/recipes", json={
+        "name": "Omelette", "ingredients": [row]})
+    edibl(NEW_EDIBL)
+
+    _, by_name = _suggest(auth_client)
+
+    (egg,) = by_name["Omelette"]["ingredients"]
+    assert (egg["onHand"], egg["quantity"], egg["basis"]) == (
+        True, "unknown", None)
+    assert by_name["Omelette"]["canMake"] is False
+
+
+def _saved_row(client, method, url, row):
+    made = getattr(client, method)(url, json={
+        "name": "Omelette", "ingredients": [row]}).get_json()
+    return made["id"], made["ingredients"][0]
+
+
+@pytest.mark.parametrize("quantity, number, note", [
+    ("2 dozen", 2, "2 dozen"),
+    ("two dozen", 0, "two dozen"),
+    ("500 g", 500, "500 g"),
+    ("2 (or 3)", 2, "2 (or 3)"),
+    # A number, however it is written, is the number: nothing to keep.
+    ("1 1/2", 1.5, ""), ("3", 3, ""), ("2-3", 2, ""), (3, 3, ""), ("", 0, ""),
+])
+def test_a_quantity_that_is_more_than_a_number_is_kept_in_the_note(
+        auth_client, quantity, number, note):
+    """The column holds a number. The rest was dropped, and the row read as
+    two eggs, or as eggs with no amount at all. The author's own line is not
+    where it goes: that is never rewritten."""
+    _, row = _saved_row(auth_client, "post", "/api/v1/recipes",
+                        {"display": "eggs", "quantity": quantity})
+
+    assert (row["display"], row["quantity"] or 0, row["note"]) == (
+        "eggs", number, note)
+
+
+def test_saving_the_same_quantity_again_does_not_write_it_twice(auth_client):
+    sent = {"display": "eggs", "quantity": "2 Dozen", "note": "beaten"}
+    rid, first = _saved_row(auth_client, "post", "/api/v1/recipes", sent)
+    url = f"/api/v1/recipes/{rid}"
+    _, sent_again = _saved_row(auth_client, "put", url, sent)
+    _, read_back = _saved_row(auth_client, "put", url, {
+        "display": first["display"], "quantity": first["quantity"],
+        "note": first["note"]})
+    _, mixed = _saved_row(auth_client, "put", url, {
+        "display": first["display"], "quantity": "2 dozen",
+        "note": first["note"]})
+
+    assert first["note"] == "beaten, 2 Dozen"
+    assert [r["note"] for r in (sent_again, read_back, mixed)] == [
+        "beaten, 2 Dozen"] * 3
+    assert {r["display"] for r in (sent_again, read_back, mixed)} == {"eggs"}
+
+
+def test_a_quantity_the_line_already_says_is_not_repeated(auth_client):
+    _, row = _saved_row(auth_client, "post", "/api/v1/recipes",
+                        {"display": "2 dozen eggs", "quantity": "2 Dozen"})
+    # Letters inside a word of the line are not the line saying it.
+    _, inside = _saved_row(auth_client, "post", "/api/v1/recipes",
+                           {"display": "tenderstem broccoli", "quantity": "ten"})
+
+    assert (row["display"], row["note"]) == ("2 dozen eggs", "")
+    assert (inside["display"], inside["note"]) == ("tenderstem broccoli", "ten")
+
+
+def test_a_full_note_and_a_full_line_lose_nothing_to_a_quantity(auth_client):
+    line_, note = "e" * 1000, "n" * 512
+    _, row = _saved_row(auth_client, "post", "/api/v1/recipes",
+                        {"display": line_, "quantity": "2 dozen", "note": note})
+
+    assert (row["display"], row["note"]) == (line_, note)
+
+
+def test_plain_rows_from_the_same_client_are_still_compared(auth_client, edibl):
+    """The control for the test above: the same shelf, rows that state their
+    amount where it is read."""
+    auth_client.post("/api/v1/recipes", json={"name": "Omelette", "ingredients": [
+        {"display": "eggs", "quantity": "1 1/2"},
+        {"display": "eggs", "quantity": 2, "note": "beaten"},
+        {"display": "2 eggs, beaten"},
+    ]})
+    edibl(NEW_EDIBL)
+
+    _, by_name = _suggest(auth_client)
+
+    assert [(i["quantity"], i["basis"])
+            for i in by_name["Omelette"]["ingredients"]] == [
+        ("enough", "compared")] * 3
+    assert by_name["Omelette"]["canMake"] is True
+
+
 def _mcp_tool(monkeypatch, client):
     """The MCP tool, with its HTTP call answered by the real endpoint."""
     import mcp_server
