@@ -173,6 +173,9 @@ SECOND_AMOUNT = [
     # ...unless the two can be compared and are not the same amount
     ("200 g butter (250 g)", [("Butter", 200, "g")], UNKNOWN),
     ("1 lb beef (900 g)", [("Beef", 454, "g")], UNKNOWN),
+    # ...or the bracket is itself a range, or two amounts
+    ("1 lb beef (450-900 g)", [("Beef", 454, "g")], UNKNOWN),
+    ("1 lb beef (450 g or 2 lb)", [("Beef", 454, "g")], UNKNOWN),
     ("1 cup milk (2 cups)", [("Milk", 1, "cup")], UNKNOWN),
     ("1 cup (500 ml) milk", [("Milk", 1, "cup")], UNKNOWN),
     ("1 lb beef, or 900 g", [("Beef", 454, "g")], UNKNOWN),
