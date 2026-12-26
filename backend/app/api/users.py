@@ -11,6 +11,7 @@ from ..auth import (
     current_user,
     current_group,
     hash_password,
+    is_builtin_account,
     is_known_backdoor_login,
     verify_password,
     create_token,
@@ -224,6 +225,8 @@ def set_role(user_id):
 def change_password():
     data = request.get_json(force=True) or {}
     user = current_user()
+    if is_builtin_account(user):
+        return jsonify({"error": "This account has no password to change."}), 403
     if not verify_password(data.get("current", ""), user.password_hash):
         return jsonify({"error": "current password incorrect"}), 400
     new_password = data.get("new", "")
