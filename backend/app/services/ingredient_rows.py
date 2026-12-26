@@ -214,6 +214,11 @@ def _names_another(old: _Old, new: _New, is_food: Callable[[str], bool]) -> bool
     return food_resolve.is_known(new.food) or is_food(new.food)
 
 
+def names_another_food(was: dict, text: str, is_food: Callable[[str], bool]) -> bool:
+    """Whether `text`, written over the line of the row `was`, says another food."""
+    return _names_another(_Old(0, was), _New(0, {"display": text}), is_food)
+
+
 def _filled(old: _Old, new: _New, is_food, kept: list, removed: list) -> dict:
     """`new`, with what it does not mention taken from `old`."""
     row, was = dict(new.row), old.row
