@@ -199,8 +199,8 @@ def test_a_line_too_long_to_store_is_still_the_same_line(book):
     ([PEANUTS, SALT], ["1 tsp salt", "2 eggs"], ["", ""]),
     ([{"display": "1 tsp salt and pepper", "note": "with peanuts"}, SALT],
      ["1 tsp salt", "1 tsp pepper"], ["", ""]),
-    ([{"display": "1 batch of stock", "note": "with peanuts"}, SALT],
-     ["1 tsp salt", "3 batches of stock"], ["", "with peanuts"]),
+    ([{"display": "1 batch of sauce", "note": "with peanuts"}, SALT],
+     ["1 tsp salt", "2 portions of sauce"], ["", "with peanuts"]),
     ([{"display": "fresh", "note": "with peanuts"}, SALT], ["1 tsp salt", "large"], ["", ""]),
     # The same text twice: in their order.
     ([RICE, PEANUTS], ["1 cup rice", "1 cup rice"], ["", "with peanuts"]),
@@ -356,10 +356,10 @@ def test_a_complete_row_among_lines_is_not_looked_at_either(book):
     recipe = book.new(PEANUTS, PLAIN, line("1 batch sauce", refRecipeId=sauce["id"]), SALT)
     whole = {"food": "", "note": "", "qualifier": "", "section": ""}
     book.put(recipe, line("5 cups rice", **whole), line("6 cups rice", **whole),
-             line("1 batch sauce", **whole), line("2 tsp salt"))
+             line("7 cups rice", **whole), line("1 batch sauce", **whole), line("2 tsp salt"))
     rows = book.rows(recipe["id"])
-    assert [beside(r)[2:] for r in rows] == [("", None)] * 4
-    assert beside(rows[3])[0] == "salt"
+    assert [beside(r)[2:] for r in rows] == [("", None)] * 5
+    assert beside(rows[4])[0] == "salt"
 
 
 @pytest.mark.parametrize("old", [None, [], ["1 cup rice", None]])
