@@ -82,6 +82,12 @@ _BASE_DIMENSION = {"g": "weight", "ml": "volume", "count": "count"}
 #: still be that amount again: "1 cup (250 ml)", "1 lb (450 g)", "1 oz (30
 #: g)" are all rounded, by up to about a tenth.
 _SAME_MEASURE = 0.15
+#: ...and how far when it is only the rounding of a print: "8 oz (227 g)", "1
+#: oz (30 g)", "1 cup (250 ml)". Then a full pack by either measure is enough.
+_ROUNDED = 0.06
+
+#: The words of a lot that is, one way or another, "fat-free".
+_FAT_FREE = frozenset({"fat", "free", "nonfat", "non", "no", "zero"})
 
 #: Grams per millilitre of the lightest and heaviest things a recipe measures
 #: by the cup — popped corn and loose herbs at one end, salt at the other —
@@ -255,7 +261,8 @@ def _food_text(ing) -> str:
     """
     display = (getattr(ing, "display", "") or "").strip()
     if display:
-        return (_read(display)["rest"] or display).strip()
+        text = _done_to_it(_read(display)["rest"] or display).strip()
+        return pantry_names.without_fat(text).strip() or text
     food = getattr(ing, "food", None)
     return (getattr(food, "name", "") or "").strip()
 
@@ -306,7 +313,7 @@ _PREPARATION = frozenset({
     "picked", "sieved", "shelled", "skinned", "scrubbed", "stoned", "hulled",
     "stemmed", "whisked", "separated", "snipped", "julienned", "shaved",
     "crumbled", "flaked", "deveined", "defrosted", "thawed", "slit",
-    "lengthways", "lengthwise", "crossways", "crosswise", "diagonally",
+    "slightly", "lengthways", "lengthwise", "crossways", "crosswise", "diagonally",
     "finely", "roughly", "coarsely", "thinly", "thickly", "lightly",
     "freshly", "well", "very",
     "fresh", "ripe", "raw", "cooked", "dried", "ground", "melted", "softened",
@@ -345,7 +352,7 @@ _GRADE_RE = re.compile(
 #: may be left out, how it is cut. Matched against the words of the line with
 #: its punctuation gone, so "salt to taste" reads as "salt, to taste" does.
 _ASIDE_RE = re.compile(
-    r"\b(?:(?:or )?to taste|as needed|optional|(?:at )?room temperature"
+    r"\b(?:(?:or )?to taste|(?:plus (?:extra|more) )?as needed|optional|(?:at )?room temperature"
     # "plus extra for frying": more of what the line is about, wanted for a
     # purpose that needs only that there be some. Never "plus 50 g for...".
     r"|(?:plus (?:extra|more) )?to (?:serve|garnish|drizzle|fry|grease|dust|finish|season|decorate)"
@@ -361,6 +368,22 @@ _CUT_TO_SIZE_RE = re.compile(
     r"\b(?:cut|sliced|chopped) into (?:about )?\d+(?:[.-]\d+)?[ -]?"
     r"(?:cm|mm|inch|in)[ -](?:thick )?"
     r"(?:pieces|chunks|cubes|slices|lengths|strips|rounds)\b", re.IGNORECASE)
+
+#: What is done to the food in more words than one, and those words mean
+#: something else anywhere but here: "tails" is a food, "dried" another one.
+#: Whole clauses only, from one comma, bracket or "and" to the next, and every
+#: word of them is written here, so that nothing else can be in one: "mixed
+#: with 2 tbsp cream" and "with vegan butter, melted" are not.
+_DONE_TO_IT_RE = re.compile(
+    r"(?P<before>^|[,;(]|\band\b)\s*(?:"
+    r"(?P<fresh>(?:washed|rinsed) and (?:patted )?dried|leaves picked)|patted dry"
+    r"|rinsed until (?:the )?water runs clear|(?:sifted|washed|rinsed) twice"
+    r"|wiped(?: clean)?|warmed|trimmed of (?:any |all )?(?:excess |visible )?fat"
+    r"|(?:tails|heads|shells) (?:left )?(?:on|off|removed)"
+    r"|(?:seeds|stems|stalks|stones|cores?|skins?|ends|leaves) "
+    r"(?:removed|discarded|trimmed|picked)"
+    r"|(?:cut|sliced|torn) in half|thawed if frozen"
+    r")\s*(?=$|[,;)]|\band\b)", re.IGNORECASE)
 
 #: A food the lexicon does not list can still be vouched for — by a lot of
 #: exactly that name, or by foodcore. Not when its name holds one of these:
@@ -502,6 +525,31 @@ _ONE_OR_A_THOUSAND_RE = re.compile(r"(?<![\d.,])[1-9]\d{0,2}[.,]\d{3}(?![\d.,])"
 _POSSESSIVE_RE = re.compile(r"['’]s\b")
 
 
+#: The slash between two measures: "200g/7oz". Behind a letter, so never the
+#: one inside "1/2".
+_SLASH_RE = re.compile(r"(?<=[^\W\d_])\.?\s*/\s*(?=[\d¼-¾⅐-⅞])")
+#: "28-ounce", for "28 ounce".
+_HYPHEN_RE = re.compile(
+    r"(?<=\d)-(?=(?:ounces?|oz|pounds?|lbs?|grams?|g|kg|ml|fl)\b)", re.IGNORECASE)
+#: Behind a bare number, a clause that may be nothing but a weight: "2
+#: carrots, about 200g, peeled", "1 onion (150 g)".
+_CLAUSE_RE = re.compile(r"\(([^()]*)\)|,([^,()]*)(?=[,(]|$)")
+#: A British pint. ``units`` has the American one, 473 ml.
+_BRITISH_PINT_ML = 568.26
+#: How much heavier than USDA's a recipe's own cup may be and still be a cup
+#: of that food. The usual weights of a cup of 26 foods USDA also has ran from
+#: 0.87 to 1.11 of USDA's; flour and oats are often filled heavier.
+_HEAVIER_CUP = 1.3
+
+
+def _done_to_it(text: str) -> str:
+    """`text` with each clause of ``_DONE_TO_IT_RE`` as one harmless word:
+    "picked", which is done to nothing but fresh food, where the clause shows
+    that ("washed and dried", "leaves picked"), and else "rinsed"."""
+    return _DONE_TO_IT_RE.sub(lambda m: m["before"] + (
+        " picked " if m["fresh"] else " rinsed "), text)
+
+
 def _words(text: str) -> tuple[str, ...] | None:
     """The words of `text`, lower-cased and unaccented — or None when it holds
     anything that is neither a letter nor the punctuation between words: a
@@ -523,6 +571,101 @@ def _words(text: str) -> tuple[str, ...] | None:
     return tuple(words)
 
 
+def _measured(text: str) -> dict:
+    """``units.parse_line``, and an amount written in two parts or twice:
+
+    * "1 lb 2 oz" is 1.125 lb;
+    * "200g/7oz" is 200 g, said again. Only when the two are one amount: "85g/
+      9oz" is left as it stands, and nobody can read it. ``_asked`` says
+      which of them is compared.
+
+    ``was`` is the number and unit ``units`` reads, which is what a row was
+    stored with. ``per_ml`` is what the food weighs, if the line says so: "1
+    cup/125g flour".
+    """
+    plain = _HYPHEN_RE.sub(" ", text)
+    parsed = _pounds_and_ounces(plain)
+    was = units.parse_line(text)
+    parsed.update(was=(was["qty"], was["unit"]), per_ml=None, least=1.0)
+    for slash in _SLASH_RE.finditer(plain):
+        first = _pounds_and_ounces(plain[:slash.start()])
+        again = _pounds_and_ounces(plain[slash.end():])
+        if not (_only_a_measure(first) and _only_a_measure({**again, "rest": ""})):
+            continue
+        one, two = (first["qty"], first["unit"]), (again["qty"], again["unit"])
+        if _same_amount(*one, *two):
+            qty, unit, least = _asked(one, two)
+            parsed.update(again, qty=qty, unit=unit, least=least, prefix=first["prefix"],
+                          per_ml=_weight_of_a_ml(*one, *two))
+        break
+    return parsed
+
+
+def _pounds_and_ounces(text: str) -> dict:
+    parsed = units.parse_line(text)
+    if parsed["unit"] == "lb" and parsed["range_hi"] is None:
+        more = units.parse_line(parsed["rest"])
+        if more["unit"] == "oz" and more["range_hi"] is None \
+                and not more["prefix"] and more["qty"] and more["qty"] < 16:
+            parsed.update(qty=parsed["qty"] + more["qty"] / 16,
+                          rest=more["rest"], alt=parsed["alt"] or more["alt"])
+    return parsed
+
+
+def _only_a_measure(parsed: dict) -> bool:
+    """Whether a parsed text is one weight or volume, and not a word more."""
+    return bool(parsed["qty"] and units.dimension(parsed["unit"]) in (
+        "weight", "volume") and not parsed["rest"] and not parsed["alt"]
+        and parsed["range_hi"] is None
+        and (_words(parsed["prefix"]) or ("",))[0] in _HEDGES | {""})
+
+
+def _same_amount(qty: float, unit: str, qty2: float, unit2: str) -> bool:
+    """Whether two weights or volumes are one amount of some food.
+
+    * two weights, or two volumes — equal, give or take the rounding a
+      conversion is printed with ("1 cup (250 ml)");
+    * a weight and a volume — a density some food could have. "2 cups flour
+      (250 g)" is flour; "1 g rice (2 cups)" is not anything.
+    """
+    (dim, amount), (dim2, amount2) = (
+        units.base_amount(qty, unit), units.base_amount(qty2, unit2))
+    if dim != dim2:
+        per_ml = _weight_of_a_ml(qty, unit, qty2, unit2)
+        return per_ml is not None and _LIGHTEST_FOOD <= per_ml <= _HEAVIEST_FOOD
+    return math.isclose(amount, amount2, rel_tol=_SAME_MEASURE) or (
+        dim == "volume" and any(
+            unit == "pint" and other in ("ml", "l") and math.isclose(
+                ml, pints * _BRITISH_PINT_ML, rel_tol=_SAME_MEASURE)
+            for pints, unit, other, ml in (
+                (qty, unit, unit2, amount2), (qty2, unit2, unit, amount))))
+
+
+def _asked(one: tuple[float, str], two: tuple[float, str]) -> tuple[float, str, float]:
+    """How much an amount given in two measures asks for, in the unit of the
+    first, which a lot may be counted in: the smaller of the two when they
+    differ by no more than a rounding, else the larger, "4 oz/125g", and which
+    part of that the smaller is (``_Need.least``). The first beside another
+    kind."""
+    (dim, amount), (dim2, amount2) = (
+        units.base_amount(*one), units.base_amount(*two))
+    if dim != dim2:
+        return (*one, 1.0)
+    low, high = sorted((amount, amount2))
+    if high <= low * (1 + _ROUNDED):
+        high = low
+    return one[0] * high / amount, one[1], low / high
+
+
+def _weight_of_a_ml(qty: float, unit: str, qty2: float,
+                    unit2: str) -> float | None:
+    """Grams per millilitre, from a weight and a volume in either order."""
+    found = dict(units.base_amount(*one)
+                 for one in ((qty, unit), (qty2, unit2)))
+    grams, millilitres = found.get("weight"), found.get("volume")
+    return grams / millilitres if grams and millilitres else None
+
+
 @lru_cache(maxsize=256)      # each line is read a few times over, in a row
 def _read(text: str) -> dict:
     """``units.parse_line``, and four ways of writing an amount that are about
@@ -540,8 +683,7 @@ def _read(text: str) -> dict:
 
     ``plain`` is ``rest`` as the parser left it. The dict is shared: read only.
     """
-    parsed = {**units.parse_line(text), "piece": None, "size": None,
-              "part": False}
+    parsed = {**_measured(text), "piece": None, "size": None, "part": False}
     parsed["plain"] = parsed["rest"]
     if parsed["qty"] is None:
         whole = _PART_OF_RE.match(text.strip())
@@ -564,7 +706,7 @@ def _read(text: str) -> dict:
         return parsed
     times = _MULTIPACK_RE.match(parsed["rest"])
     if times:
-        each = units.parse_line(parsed["rest"][times.end():])
+        each = _measured(parsed["rest"][times.end():])
         if each["qty"] and units.dimension(each["unit"]) and not (
                 each["prefix"] or each["alt"] or each["range_hi"] is not None):
             held_in = units.parse_line("1 " + each["rest"])
@@ -578,47 +720,44 @@ def _read(text: str) -> dict:
     return parsed
 
 
-def _another_measure(text: str, qty: float, unit: str):
+def _another_measure(text: str, qty: float, unit: str,
+                     again: list | None = None):
     """What `text` — a bracket, or what follows "or" — says beside the line's
     own amount: ``"again"`` when it is that amount in another measure, the
     ``(quantity, unit)`` of ONE of them when it is the size of a pack, or None
     when it is anything else and nobody knows what the line means.
 
     A measure and not one word more. Where the two CAN be compared they must
-    be the same amount:
-
-    * two weights, or two volumes — equal, give or take the rounding a
-      conversion is printed with ("1 cup (250 ml)");
-    * a weight and a volume — a density some food could have. "2 cups flour
-      (250 g)" is flour; "1 g rice (2 cups)" is not anything.
+    be the same amount (``_same_amount``). It is added to `again`, with what a
+    millilitre of the food weighs by the two of them or by itself.
 
     A can has no size of its own, so a weight beside one is not the amount
     again but the only amount there is: "1 (28 oz) can tomatoes" asks for 28
     oz, and a can of tomatoes on the shelf may hold half of that. A can beside
     a can ("1 can (4 cans)") says two things.
     """
-    parsed = units.parse_line(text)
+    parsed = _measured(text)
     if (parsed["qty"] is None or not parsed["unit"] or parsed["rest"]
             or parsed["range_hi"] is not None or parsed["alt"]
             or (_words(parsed["prefix"]) or ("",))[0] not in _HEDGES | {""}):
         return None
-    dim, amount = units.base_amount(parsed["qty"], parsed["unit"])
-    own_dim, own = units.base_amount(qty, unit)
-    if own_dim is None:
-        return (parsed["qty"], parsed["unit"]) if dim and amount else None
+    found = (parsed["qty"], parsed["unit"])
+    dim, amount = units.base_amount(*found)
+    if units.base_amount(qty, unit)[0] is None:
+        return found if dim and amount else None
     if dim is None:
         return "again"          # "1 cup butter (2 sticks)"
-    if dim == own_dim:
-        same = math.isclose(amount, own, rel_tol=_SAME_MEASURE)
-    else:
-        grams, millilitres = (amount, own) if dim == "weight" else (own, amount)
-        same = bool(millilitres) and (
-            _LIGHTEST_FOOD <= grams / millilitres <= _HEAVIEST_FOOD)
-    return "again" if same else None
+    if not _same_amount(qty, unit, *found):
+        return None
+    if again is not None:
+        again.append((found, _weight_of_a_ml(qty, unit, *found)
+                      or parsed["per_ml"]))
+    return "again"
 
 
 def _unexplained(text: str, qty: float | None = None, unit: str | None = None,
-                 sizes: list | None = None) -> tuple[str, ...] | None:
+                 sizes: list | None = None,
+                 again: list | None = None) -> tuple[str, ...] | None:
     """The words of a line still to be accounted for once its asides are gone
     — or None when it holds something that is not a word.
 
@@ -629,20 +768,33 @@ def _unexplained(text: str, qty: float | None = None, unit: str | None = None,
     butter (2 sticks)" says the cup again; "2 (400 g) cans tomatoes" says how
     big a can is, which is added to `sizes`. Behind a BARE number a bracket is
     neither — "1 (dozen) eggs" is twelve — so it is left in, where its digits
-    make the line unreadable.
+    make the line unreadable. Unless it is a weight and nothing else: "2
+    carrots (200 g)" is asked for by weight, as cans are.
     """
     measured = qty is not None and bool(unit)
 
     def bracket(m):
-        found = _another_measure(m.group(1), qty, unit)
+        found = _another_measure(m.group(1), qty, unit, again)
         if isinstance(found, tuple) and sizes is not None:
             sizes.append(found)
             return " "
         return " " if found == "again" else m.group(0)
 
+    def weighed(m):
+        found = _measured(m.group(1) or m.group(2) or "")
+        if not _only_a_measure(found) \
+                or units.dimension(found["unit"]) != "weight":
+            return m.group(0)
+        sizes.append((found["qty"], found["unit"]))
+        return ", "
+
     if measured:
         text = _BRACKET_RE.sub(bracket, text)
-    words = _words(_CUT_TO_SIZE_RE.sub("chopped", text))
+    elif qty is not None and sizes is not None:
+        text = _CLAUSE_RE.sub(weighed, text)
+    text = pantry_names.without_fat(
+        _CUT_TO_SIZE_RE.sub("chopped", _done_to_it(text)))
+    words = _words(text)
     if words is None:
         return None
     words = tuple(_ASIDE_RE.sub(f" {_ASIDE} ", " ".join(words)).split())
@@ -667,8 +819,13 @@ class _Need(NamedTuple):
     #: `qty` may be more than the line really asks for. Covering it is proof;
     #: falling short of it is not.
     at_most: bool = False
+    #: The part of `qty` below which it is not enough by either measure of a line
+    #: that gives two, "25 g/1 oz". From there to `qty`, nobody can tell.
+    least: float = 1.0
     #: A cup of it PACKED, which is another weight than a cup of it.
     packed: bool = False
+    #: Grams per millilitre of the food, by the line's own account of it.
+    per_ml: float | None = None
 
 
 def _pack_size(sizes: list) -> tuple[float, str] | None:
@@ -711,6 +868,9 @@ def _need(ing, mult: float) -> _Need:
     is the size of each or of all of them is not always said ("2 cans tomatoes
     (800 g)"), so beside more than one it is taken as each and ``at_most``.
 
+    So does one that gives a weight beside a bare number: "2 carrots (200 g)".
+    A weight beside a volume is what the recipe's own food weighs: ``per_ml``.
+
     ``unit`` is None for a bare count, a canonical unit where ``units`` knows
     the word, and otherwise the word as written, lower-cased: it can still be
     compared with a lot in the very same unit.
@@ -738,6 +898,11 @@ def _need(ing, mult: float) -> _Need:
         # "4 garlic cloves", "2 x 400g tins": stored as a bare number or, by a
         # client that read it so, with the unit. The same amount either way.
         unit = written_unit = parsed["piece"]
+    if parsed["was"] != (written, written_unit) and parsed["was"][0] \
+            and written and stored and unit == parsed["was"][1] \
+            and math.isclose(stored, parsed["was"][0], rel_tol=_SAME_NUMBER):
+        # "200g/7oz", stored as 200 of "g/7oz ...".
+        stored, unit = written, written_unit
     if parsed["part"] and not raw and unit is None:
         raw = stored = written
     if written is not None and not written_unit and unit \
@@ -749,6 +914,7 @@ def _need(ing, mult: float) -> _Need:
         if own:
             written_unit, rest = unit, rest[own.end():]
     sizes: list = []
+    again: list = []
     if _ONE_OR_A_THOUSAND_RE.search(text):
         words = None
     elif written is None:
@@ -756,7 +922,7 @@ def _need(ing, mult: float) -> _Need:
     else:
         # (Beside "2 x 400g" a further size is one amount too many.)
         words = _unexplained(rest, written, written_unit,
-                             None if parsed["size"] else sizes)
+                             None if parsed["size"] else sizes, again)
         # What the parser stepped over to reach the number is part of the line
         # too: "about", and a bracket — "(plus 500 g for dusting) 1 g flour".
         front = _unexplained(parsed["prefix"])
@@ -772,13 +938,15 @@ def _need(ing, mult: float) -> _Need:
             words = None if more is None else words + more
     stated = bool(raw) or unit is not None or written is not None
     qty = stored or None
+    least = parsed["least"]
     if written is not None:
         high = parsed["range_hi"]
         also = None
         if parsed["alt"]:
             # ("1 lb beef, or 450 g" is one amount said twice. "1 lb beef, or
             # 900 g" is not, and "1 egg, or 500 g" cannot be shown to be.)
-            also = (_another_measure(parsed["alt"], written, written_unit)
+            also = (_another_measure(parsed["alt"], written, written_unit,
+                                     again)
                     if written_unit and not parsed["size"] else None)
             if isinstance(also, tuple):
                 sizes.append(also)
@@ -787,6 +955,10 @@ def _need(ing, mult: float) -> _Need:
                 or not math.isclose(written, qty, rel_tol=_SAME_NUMBER) \
                 or (parsed["alt"] and also is None):
             qty = None
+        for found, _ in again:
+            if qty:
+                qty, unit, part = _asked((qty, unit), found)
+                least = min(least, part)
     elif words and (stored in (None, 0.0) if unit is None else
                     unit in _PINCHES and stored in (None, 0.0, 1.0)):
         left = _PINCH_RE.sub("", " ".join(words), count=1)
@@ -816,12 +988,18 @@ def _need(ing, mult: float) -> _Need:
             at_most = written != 1
             # (Half a can of 400 g: half of it, or 400 g of it.)
             qty, unit = _amount(qty / min(written, 1.0) * size[0]), size[1]
+    weights = [per_ml for per_ml in (
+        parsed["per_ml"], *(weight for _, weight in again)) if per_ml]
+    if weights and not math.isclose(min(weights), max(weights),
+                                    rel_tol=_SAME_MEASURE):
+        qty = None
     packed = bool(words) and "packed" in words \
         and units.dimension(unit) == "volume"
     if packed:
         words = tuple(w for w in words if w not in ("packed", "firmly"))
     return _Need(stated, qty if qty and qty > 0 else None, unit, words,
-                 at_most or packed, packed)
+                 at_most or (packed and not weights), least, packed,
+                 max(weights, default=None))
 
 
 def _food_words(words: tuple[str, ...], stated: bool) -> tuple[str, ...]:
@@ -981,9 +1159,10 @@ def _tap_water(ing) -> str | None:
 def _line_words(ing) -> frozenset[str]:
     """Every word written on a row, whatever it is there for."""
     food = getattr(ing, "food", None)
-    return _letters(" ".join([getattr(ing, "display", "") or "",
-                              *_beside_the_line(ing),
-                              getattr(food, "name", "") or ""]))
+    return _letters(" ".join(pantry_names.without_fat(text) for text in (
+        _done_to_it(getattr(ing, "display", "") or ""),
+        *map(_done_to_it, _beside_the_line(ing)),
+        getattr(food, "name", "") or "")))
 
 
 def _letters(text: str) -> frozenset[str]:
@@ -1220,6 +1399,12 @@ def _assess(need: _Need, lots: list[tuple], claimed: dict[int, float],
             owed -= take
     if rough:
         loose.update(pos for pos, _, _ in available)
+    unsettled = [pos for pos, _, _ in available if pos in loose]
+    if need.least < 1.0:
+        # (What it took may be more than it needed.)
+        loose.update(pos for pos, _, _ in available)
+        if have >= need_qty * need.least * (1.0 - _SAME_AMOUNT):
+            unsettled = unsettled or [available[0][0]]
     if have >= need_qty * (1.0 - _SAME_AMOUNT):
         return "enough", None, 0.0, None
     # Some of it could not be counted, or was counted for less than it is, so
@@ -1230,9 +1415,8 @@ def _assess(need: _Need, lots: list[tuple], claimed: dict[int, float],
         return "unknown", None, 0.0, (
             unsure.get(pos) or ("cannot_compare" if amount
                                 else "no_amount_in_edibl"), pos)
-    rough = [pos for pos, _, _ in available if pos in loose]
-    if rough:
-        return "unknown", None, 0.0, ("may_be_short", rough[0])
+    if unsettled:
+        return "unknown", None, 0.0, ("may_be_short", unsettled[0])
     missing = need_qty - have
     return "short", max(round(missing, 3), 0.001), missing / need_qty, None
 
@@ -1497,7 +1681,7 @@ def rank_recipes(recipes: list, on_hand: list[dict],
         named_states = (food_reference.declared_states(text)
                         - pantry_names.plain(text).dropped)
         states = named_states | food_reference.declared_states(
-            " ".join(_beside_the_line(ing)))
+            " ".join(map(_done_to_it, _beside_the_line(ing))))
 
         def states_of(name):
             return (food_reference.declared_states(name)
@@ -1543,12 +1727,18 @@ def rank_recipes(recipes: list, on_hand: list[dict],
             # ("Cold butter, cubed" names no food foodcore knows. Butter does.)
             keyed = {*by_identity,
                      *identities.get(identity_to_match(named[1]), ())}
-            proven = frozenset(p for p in proven if p in keyed
-                               or variety(p) <= said)
+            fat = pantry_names.fat_in(" ".join(
+                [getattr(ing, "display", "") or "", *_beside_the_line(ing)]))
+            lot_fat = {p: pantry_names.fat_in(on_hand[p]["name"]) for p in proven}
+            # ("0% fat" is what "fat-free" says.)
             key = _plain_key(named[1])
+            proven = frozenset(
+                p for p in proven if p in keyed or variety(p) <= said | (
+                    {"fat"} if fat and lot_fat[p] == fat else set()) | (
+                    _FAT_FREE if lot_fat[p] == {0} else set()))
             if ground_pepper:
                 proven = frozenset(p for p in proven if _is_seasoning(shelf[p]))
-            elif key == "milk" and said & pantry_names.MILK_FAT:
+            elif key == "milk" and (fat or said & pantry_names.MILK_FAT):
                 proven = frozenset(p for p in proven if not (
                     _letters(shelf[p]["name"]) & pantry_names.MILK_FAT) - said)
             if key != "pepper" and key not in _GROUND_PEPPERS \
@@ -1565,6 +1755,24 @@ def rank_recipes(recipes: list, on_hand: list[dict],
                 unground |= {p for p in proven if pantry_names.another_form(
                     text, said, shelf[p]["name"], words_of(p, said))}
             proven -= unground
+
+            # 20% fat is not the 5% this line means, and "20% beef mince" may
+            # say so without the word. A line that gives none takes such a lot
+            # only by the food it is keyed to, like any other variety. But milk
+            # is milk: 2% is, as skimmed is. For whole milk it takes 3%, for
+            # semi-skimmed 1.5 to 2%.
+            def fits_milk(fats):
+                return key == "milk" and (
+                    not said & pantry_names.MILK_FAT
+                    or bool(said & {"whole", "full"}) and min(fats) >= 3
+                    or "semi" in said and 1.5 <= min(fats) <= max(fats) <= 2)
+            if fat:
+                proven = frozenset(p for p in proven if pantry_names.bare_percentages(
+                    on_hand[p]["name"]) <= fat)
+            proven = frozenset(
+                p for p in proven if not lot_fat[p] or lot_fat[p] == fat
+                or (not fat and (fits_milk(lot_fat[p]) or p in by_identity
+                                 and key != "milk")))
 
         def unproven(pos):
             extra = variety(pos) - said
@@ -1605,16 +1813,30 @@ def rank_recipes(recipes: list, on_hand: list[dict],
                      else food_reference.grams_per_for_key)
             return weigh(unit, identity[0])
 
+        weighs = grams_of
         heaviest = None
         if spoonful and (key in _SEASONINGS or ground_pepper or
                          key in _ALSO_FRESH and "ground" in said):
             def heaviest(unit):
                 return units.base_amount(1.0, unit)[1] * _HEAVIEST_SEASONING
+        elif need.per_ml and need.unit:
+            # The line says itself what the food weighs, and that is what its
+            # author used. Not when it is another weight than that food has.
+            # (A spoonful of a seasoning is left to the bound above: a
+            # teaspoon of kosher salt weighs half of one of table salt.)
+            known = grams_of("cup")
+            own = need.per_ml * units.base_amount(1.0, "cup")[1]
+            if known and not (1 - _SAME_MEASURE) * known <= own \
+                    <= _HEAVIER_CUP * known:
+                need = need._replace(qty=None)
+
+            def weighs(unit):
+                return units.base_amount(1.0, unit)[1] * need.per_ml
         # A lot the words do not name is there, uncounted: what the others add
         # up to is then a floor, not a total.
         unsure |= {p: unproven(p) for p in fresh if p not in proven}
         state, short_by, fraction, why = _assess(
-            need, [(p, shelf[p]) for p in fresh], claimed, loose, grams_of,
+            need, [(p, shelf[p]) for p in fresh], claimed, loose, weighs,
             heaviest, unsure=unsure)
         return done(state, "compared" if state != "unknown" else None,
                     short_by, fraction, why)

@@ -456,8 +456,12 @@ def test_a_note_says_the_form_too():
 
 
 def test_either_form_will_do_for_a_line_that_names_both():
+    both = frozenset({"thyme", "fresh", "dried"})
+
     assert not pantry_names.another_form(
-        "thyme", frozenset({"thyme", "fresh", "dried"}), "Thyme", frozenset())
+        "fresh/dried thyme", both, "Thyme", frozenset())
+    # ...and not for one that is fresh, and "slightly dried".
+    assert pantry_names.another_form("fresh thyme", both, "Thyme", frozenset())
 
 
 def test_a_bunch_is_fresh():

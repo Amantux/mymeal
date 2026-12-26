@@ -125,7 +125,9 @@ AMOUNT_NOT_AT_THE_FRONT = [
 SECOND_AMOUNT = [
     ("200 g butter, plus 50 g for greasing", [("Butter", 200, "g")], UNKNOWN),
     ("2 cups flour, plus 1/2 cup for dusting", [("Flour", 2, "cup")], UNKNOWN),
-    ("1 lb 4 oz butter", [("Butter", 454, "g")], UNKNOWN),
+    ("1 lb 4 oz butter", [("Butter", 454, "g")], SHORT),
+    ("1 lb 4 oz butter", [("Butter", 570, "g")], ENOUGH),
+    ("1 lb 20 oz butter", [("Butter", 9000, "g")], UNKNOWN),
     ("1 cup plus 2 tbsp milk", [("Milk", 237, "ml")], UNKNOWN),
     ("3 eggs, plus 1 for egg wash", [("Eggs", 3, "count")], UNKNOWN),
     ("1 kg 500 g flour", [("Flour", 1000, "g")], UNKNOWN),
@@ -159,6 +161,8 @@ SECOND_AMOUNT = [
     ("1 lb beef (450 g)", [("Beef", 400, "g")], SHORT),
     ("1 lb beef, or 450 g", [("Beef", 500, "g")], ENOUGH),
     ("1 lb (450 g) beef", [("Beef", 500, "g")], ENOUGH),
+    # (the larger of the two counts, and a cup of 237 ml is not 250)
+    ("1 cup (250 ml) milk", [("Milk", 250, "ml")], ENOUGH),
     ("1 cup (250 ml) milk", [("Milk", 1, "cup")], ENOUGH),
     ("200 g (7 oz) flour", [("Flour", 200, "g")], ENOUGH),
     ("2 cups flour (250 g)", [("Flour", 2, "cup")], ENOUGH),
@@ -264,6 +268,228 @@ PACK_SIZES = [
     ("2 x 4 eggs", [("Eggs", 2, "count")], UNKNOWN),
     ("2 x 2 cans tomatoes", [("Tomatoes", 2, "can")], UNKNOWN),
     ("2 x 6-pack eggs", [("Eggs", 2, "count")], UNKNOWN),
+]
+
+# --------------------------------------------------------------------------
+# One amount, written twice. The first is compared; two that are not the same
+# amount are none.
+# --------------------------------------------------------------------------
+TWO_MEASURES = [
+    ("200g/7oz butter", [("Butter", 200, "g")], ENOUGH),
+    ("200g/7oz butter", [("Butter", 199, "g")], ENOUGH),
+    ("200g/7oz butter", [("Butter", 198, "g")], SHORT),
+    ("200 g / 7 oz butter", [("Butter", 200, "g")], ENOUGH),
+    ("7oz/200g butter", [("Butter", 200, "g")], ENOUGH),
+    ("7oz/200g butter", [("Butter", 190, "g")], SHORT),
+    ("about 200g/7oz butter", [("Butter", 200, "g")], ENOUGH),
+    # further apart than a rounding, the larger of the two counts
+    ("50g/2oz butter", [("Butter", 57, "g")], ENOUGH),
+    ("50g/2oz butter", [("Butter", 56, "g")], UNKNOWN),
+    ("4 oz/125g butter", [("Butter", 125, "g")], ENOUGH),
+    # (Enough by the ounces, and not by the grams.)
+    ("4 oz/125g butter", [("Butter", 124, "g")], UNKNOWN),
+    ("4 oz/125g butter", [("Butter", 114, "g")], UNKNOWN),
+    ("4 oz/125g butter", [("Butter", 113, "g")], SHORT),
+    ("125g/4 oz butter", [("Butter", 113, "g")], SHORT),
+    ("25g/1oz butter", [("Butter", 24, "g")], SHORT),
+    ("25 g (1 oz) butter", [("Butter", 29, "g")], ENOUGH),
+    ("4 oz (125 g) butter", [("Butter", 124, "g")], UNKNOWN),
+    ("4 oz butter, or 125 g", [("Butter", 124, "g")], UNKNOWN),
+    ("1 lb (500 g) butter", [("Butter", 454, "g")], UNKNOWN),
+    ("1 lb (500 g) butter", [("Butter", 453, "g")], SHORT),
+    ("1 lb (500 g) butter", [("Butter", 500, "g")], ENOUGH),
+    ("40g/1½oz butter", [("Butter", 39, "g")], SHORT),
+    ("600g/1lb 5oz butter", [("Butter", 600, "g")], ENOUGH),
+    ("1lb 5oz/600g butter", [("Butter", 590, "g")], SHORT),
+    ("85g/9oz butter", [("Butter", 9000, "g")], UNKNOWN),
+    ("200g/70oz butter", [("Butter", 9000, "g")], UNKNOWN),
+    ("200g/7oz/2 cups butter", [("Butter", 9000, "g")], UNKNOWN),
+    ("200-250g/7-9oz butter", [("Butter", 9000, "g")], UNKNOWN),
+    ("200-210g/7oz butter", [("Butter", 9000, "g")], UNKNOWN),
+    ("200g/7oz butter, plus 50g/2oz to serve", [("Butter", 9000, "g")],
+     UNKNOWN),
+    ("200g/7oz butter and 2 eggs", [("Butter", 9000, "g")], ABSENT),
+    # a pint is 568 ml or 473
+    ("600ml/1 pint milk", [("Milk", 600, "ml")], ENOUGH),
+    # (An American pint is 473 ml, and which one is meant nobody says.)
+    ("1 pint/600ml milk", [("Milk", 500, "ml")], UNKNOWN),
+    ("500ml/1 pint milk", [("Milk", 500, "ml")], ENOUGH),
+    ("900ml/1 pint milk", [("Milk", 9000, "ml")], UNKNOWN),
+    # a weight beside a cup is what this cook's cup weighs
+    ("1 cup (110 g) oats", [("Oats", 100, "g")], SHORT),
+    ("1 cup (90 g) oats", [("Oats", 90, "g")], ENOUGH),
+    ("1 cup/90g oats", [("Oats", 89, "g")], SHORT),
+    ("1 cup (90 g/3 oz) oats", [("Oats", 90, "g")], ENOUGH),
+    ("1 cup (90 g/9 oz) oats", [("Oats", 9000, "g")], UNKNOWN),
+    ("1 cup oats, or 90 g", [("Oats", 90, "g")], ENOUGH),
+    ("3/4 cup (150 g) brown sugar", [("Brown sugar", 150, "g")], ENOUGH),
+    ("3/4 cup (150 g) brown sugar", [("Brown sugar", 149, "g")], SHORT),
+    ("1 cup (200 g) packed brown sugar", [("Brown sugar", 190, "g")], SHORT),
+    ("125 g (1 cup) flour", [("Flour", 237, "ml")], ENOUGH),
+    ("125 g (1 cup) flour", [("Flour", 220, "ml")], SHORT),
+    # ...and not when no cup of that food weighs that
+    ("1 1/2 cups (500 g) flour", [("Flour", 9000, "g")], UNKNOWN),
+    ("1 cup (60 g) flour", [("Flour", 9000, "g")], UNKNOWN),
+    ("1 cup (120 g) flour (200 g)", [("Flour", 9000, "g")], UNKNOWN),
+    ("1 cup (100 g) brown sugar (200 g)", [("Brown sugar", 9000, "g")],
+     UNKNOWN),
+    # a spoonful of salt is counted as the heaviest there is, whatever it says
+    ("1 tsp (3 g) kosher salt", [("Salt", 750, "g")], ENOUGH),
+    ("1 tsp (3 g) kosher salt", [("Salt", 4, "g")], UNKNOWN),
+    # a pack still has a size, however often it is given
+    ("2 x 400g/14oz tins tomatoes", [("Tomatoes", 800, "g")], ENOUGH),
+    ("2 x 400g/14oz tins tomatoes", [("Tomatoes", 793, "g")], SHORT),
+    ("2 x 400g/4oz tins tomatoes", [("Tomatoes", 9000, "g")], UNKNOWN),
+    ("2 (400g/14oz) tins tomatoes", [("Tomatoes", 793, "g")], UNKNOWN),
+    ("400g/14oz tin tomatoes", [("Tomatoes", 400, "g")], ENOUGH),
+    ("400g/14oz tin tomatoes", [("Tomatoes", 1, "tin")], UNKNOWN),
+    ("400g/14oz tins tomatoes", [("Tomatoes", 9000, "g")], UNKNOWN),
+    ("1 (28-ounce) can tomatoes", [("Tomatoes", 794, "g")], ENOUGH),
+    ("1 (28-ounce) can tomatoes", [("Tomatoes", 780, "g")], SHORT),
+    ("1 28-ounce can tomatoes", [("Tomatoes", 780, "g")], SHORT),
+    # a weight beside a number of them. Of each, or of both? As much as both.
+    ("2 carrots, about 200g, peeled", [("Carrots", 400, "g")], ENOUGH),
+    ("2 carrots (200g)", [("Carrots", 300, "g")], UNKNOWN),
+    ("1 carrot (100g), peeled", [("Carrots", 99, "g")], SHORT),
+    ("1 carrot (100g/3½oz)", [("Carrots", 100, "g")], ENOUGH),
+    ("2 carrots (200g)", [("Carrots", 2, "count")], UNKNOWN),
+    ("1 lemon (60 ml)", [("Lemons", 90, "ml")], UNKNOWN),
+    ("2 carrots (200g each)", [("Carrots", 9000, "g")], UNKNOWN),
+    ("2 carrots (plus 200g)", [("Carrots", 9000, "g")], UNKNOWN),
+    ("2 carrots, 200g butter", [("Carrots", 9000, "g")], UNKNOWN),
+    ("2 carrots (200g), 50g", [("Carrots", 9000, "g")], UNKNOWN),
+]
+
+# --------------------------------------------------------------------------
+# How much fat is in it. The same food, unless the lot says another figure.
+# --------------------------------------------------------------------------
+_LEAN = [("Beef mince 5% fat", 600, "g")]
+FAT = [
+    ("500g beef mince (5% fat)", [("Beef mince", 500, "g")], ENOUGH),
+    ("500g beef mince (5% fat)", [("Beef mince", 499, "g")], SHORT),
+    ("500g beef mince, 5% fat", [("Beef mince", 500, "g")], ENOUGH),
+    ("500g 5% fat beef mince", [("Beef mince", 500, "g")], ENOUGH),
+    ("500g beef mince (5% fat)", _LEAN, ENOUGH),
+    ("500g beef mince (20% fat)", _LEAN, UNKNOWN),
+    ("500g beef mince", _LEAN, UNKNOWN),
+    ("500 g 80% lean ground beef", _LEAN, UNKNOWN),
+    ("500 g 95% lean ground beef", _LEAN, ENOUGH),
+    ("250 ml 2% milk", [("Milk", 250, "ml")], ENOUGH),
+    ("250 ml milk (2% fat)", [("Milk 3.5%", 250, "ml")], UNKNOWN),
+    ("250 ml milk (2% fat)", [("2% milk", 250, "ml")], ENOUGH),
+    ("250 ml milk (2% fat)", [("Skimmed milk", 250, "ml")], UNKNOWN),
+    # ...and the "lean" of a figure is not the word on the lot
+    ("500 g 80% lean beef mince", [("Lean beef mince", 900, "g")], UNKNOWN),
+    ("500 g beef mince (5% fat)", [("95% fat-free beef mince", 500, "g")],
+     ENOUGH),
+    ("500 g beef mince (5% fat)", [("80% fat-free beef mince", 900, "g")],
+     UNKNOWN),
+    # fat-free is 0%, however it is written
+    ("200 g 5% fat yogurt", [("Fat-free yogurt", 500, "g")], UNKNOWN),
+    ("200 g yogurt (5% fat)", [("Yogurt (fat free)", 500, "g")], UNKNOWN),
+    ("200 g yogurt, 5% fat", [("Non-fat yogurt", 500, "g")], UNKNOWN),
+    ("250 ml milk (3.5% fat)", [("Fat-free milk", 500, "ml")], UNKNOWN),
+    ("250 ml milk (3.5% fat)", [("Fat free milk", 500, "ml")], UNKNOWN),
+    ("250 ml milk (3.5% fat)", [("Milk (nonfat)", 500, "ml")], UNKNOWN),
+    ("200 g yogurt (0% fat)", [("Fat-free yogurt", 200, "g")], ENOUGH),
+    ("200 g fat-free yogurt", [("Fat-free yogurt", 200, "g")], ENOUGH),
+    ("200 g yogurt", [("Fat-free yogurt", 500, "g")], UNKNOWN),
+    # any milk is milk; whole milk is not any
+    ("250 ml milk", [("2% milk", 250, "ml")], ENOUGH),
+    ("250 ml milk", [("Skimmed milk", 250, "ml")], ENOUGH),
+    ("250 ml whole milk", [("2% milk", 500, "ml")], UNKNOWN),
+    ("250 ml whole milk", [("Milk 3.5%", 250, "ml")], ENOUGH),
+    ("250 ml skimmed milk", [("Milk 3.5%", 500, "ml")], UNKNOWN),
+    ("250 ml milk", [("Fat-free milk", 250, "ml")], ENOUGH),
+    ("250 ml milk", [("Milk (no fat)", 250, "ml")], ENOUGH),
+    ("250 ml milk", [("0% fat milk", 250, "ml")], ENOUGH),
+    ("250 ml milk", [("Zero milk", 250, "ml")], UNKNOWN),
+    ("250 ml milk (2% fat)", [("Fat-free milk", 500, "ml")], UNKNOWN),
+    ("250 ml milk", [("Lactose-free milk", 250, "ml")], UNKNOWN),
+    ("250 ml milk", [("Fat-free chocolate milk", 250, "ml")], UNKNOWN),
+    ("250 ml whole milk", [("Fat-free milk", 500, "ml")], UNKNOWN),
+    ("250 ml semi-skimmed milk", [("Fat-free milk", 500, "ml")], UNKNOWN),
+    ("250 ml semi-skimmed milk", [("2% milk", 250, "ml")], ENOUGH),
+    ("250 ml semi-skimmed milk", [("Milk 1.5%", 250, "ml")], ENOUGH),
+    ("250 ml semi-skimmed milk", [("1% milk", 500, "ml")], UNKNOWN),
+    ("250 ml semi-skimmed milk", [("Milk 3.5%", 500, "ml")], UNKNOWN),
+    # a figure on the lot that does not say of what is not the line's fat
+    ("200 g beef mince (5% fat)", [("20% beef mince", 500, "g")], UNKNOWN),
+    ("200 g beef mince (5% fat)", [("5% beef mince", 200, "g")], ENOUGH),
+    ("200 g beef mince", [("20% beef mince", 200, "g")], ENOUGH),
+    ("200 g cottage cheese (0% fat)", [("4% cottage cheese", 500, "g")], UNKNOWN),
+    ("200 ml double cream (48% fat)", [("30% double cream", 500, "ml")], UNKNOWN),
+    # no other percentage is fat, and nothing else goes with it
+    ("200 g 40% milk chocolate", [("Milk chocolate", 500, "g")], UNKNOWN),
+    ("200 g milk chocolate", [("40% milk chocolate", 200, "g")], ENOUGH),
+    ("200 g 70% dark chocolate", [("Dark chocolate", 500, "g")], UNKNOWN),
+    ("200 g dark chocolate", [("70% dark chocolate", 200, "g")], ENOUGH),
+    ("200 g chocolate (70% cocoa)", [("Chocolate", 500, "g")], UNKNOWN),
+    ("500g beef mince (5% fat, plus 200g)", [("Beef mince", 9000, "g")],
+     UNKNOWN),
+    ("500g beef mince (less than 5% fat)", [("Beef mince", 9000, "g")],
+     UNKNOWN),
+    ("500g beef mince (50%)", [("Beef mince", 9000, "g")], UNKNOWN),
+]
+
+# --------------------------------------------------------------------------
+# What is done to it. Whole clauses that are known, and no others: anything
+# else in one may be another food, or more of this one.
+# --------------------------------------------------------------------------
+_MUCH = [("Butter", 9000, "g")]
+PREPARED = [
+    ("200 g butter, melted and slightly cooled", [("Butter", 200, "g")],
+     ENOUGH),
+    ("200 g butter, melted and slightly cooled", [("Butter", 199, "g")],
+     SHORT),
+    ("200 ml milk, warmed, plus more as needed", [("Milk", 200, "ml")],
+     ENOUGH),
+    ("200 g spinach, washed and dried", [("Spinach", 200, "g")], ENOUGH),
+    ("200 g spinach, washed and patted dry", [("Spinach", 200, "g")],
+     ENOUGH),
+    ("200 g prawns, patted dry", [("Prawns", 200, "g")], ENOUGH),
+    ("200 g prawns, peeled and deveined, tails left on",
+     [("Prawns", 200, "g")], ENOUGH),
+    ("200 g rice, rinsed until the water runs clear", [("Rice", 200, "g")],
+     ENOUGH),
+    ("200 g mushrooms (wiped clean and sliced)", [("Mushrooms", 200, "g")],
+     ENOUGH),
+    ("200 g chicken breasts, trimmed of excess fat, cut in half",
+     [("Chicken breasts", 200, "g")], ENOUGH),
+    # a food that is dried is still another one
+    ("200 g mushrooms, dried", [("Mushrooms", 200, "g")], UNKNOWN),
+    ("200 g mushrooms, washed and dried", [("Dried mushrooms", 200, "g")],
+     UNKNOWN),
+    # ...and none of it says that the food is fresh, but for these two
+    ("200 g dates, stones removed", [("Dates", 200, "g")], ENOUGH),
+    ("200 g dates, stones removed", [("Fresh dates", 500, "g")], UNKNOWN),
+    ("200 g tuna, warmed", [("Fresh tuna", 500, "g")], UNKNOWN),
+    ("20 g thyme, washed and dried", [("Fresh thyme", 20, "g")], ENOUGH),
+    ("20 g thyme, washed and dried", [("Dried thyme", 500, "g")], UNKNOWN),
+    ("20 g thyme, leaves picked", [("Fresh thyme", 20, "g")], ENOUGH),
+    ("20 g fresh thyme, washed and dried", [("Thyme", 500, "g")], UNKNOWN),
+    ("20 g fresh apricots, slightly dried", [("Fresh apricots", 20, "g")],
+     ENOUGH),
+    ("20 g fresh apricots, slightly dried", [("Dried apricots", 500, "g")],
+     UNKNOWN),
+    ("1 tsp fresh/dried thyme", [("Dried thyme", 500, "g")], ENOUGH),
+    # something goes in it
+    ("200 g butter, mixed with 2 tbsp cream", _MUCH, UNKNOWN),
+    ("200 g butter, mixed with cream", _MUCH, UNKNOWN),
+    ("200 g butter, melted with cream", _MUCH, UNKNOWN),
+    ("200 g butter, warmed with cream", _MUCH, UNKNOWN),
+    ("200 g butter, warmed and cream", _MUCH, UNKNOWN),
+    ("200 g butter, trimmed of excess fat and cream", _MUCH, UNKNOWN),
+    ("200 g butter, sifted twice with cocoa", _MUCH, UNKNOWN),
+    ("200 g butter, beaten with a pinch of salt", _MUCH, UNKNOWN),
+    ("200 g butter, plus more cream as needed", _MUCH, UNKNOWN),
+    ("200 g butter, plus 50 g more as needed", _MUCH, UNKNOWN),
+    # the words of a clause are a food elsewhere
+    ("100 g washed and dried mushrooms", [("Mushrooms", 9000, "g")], UNKNOWN),
+    ("100 g washed and dried mushrooms", [("Dried mushrooms", 100, "g")],
+     ENOUGH),
+    ("200 g chicken skins trimmed", [("Chicken", 9000, "g")], ABSENT),
+    ("200 g ox tails, trimmed", [("Ox", 9000, "g")], ABSENT),
 ]
 
 #: A pinch, and "plus extra for": some of it on hand is all they ask for.
@@ -481,10 +707,11 @@ PLAIN_AMOUNTS = [
     ("100 g mushrooms (dried)", [("Mushrooms", 150, "g")], UNKNOWN),
     ("100 g mushrooms", [("Dried mushrooms", 150, "g")], UNKNOWN),
     ("100 g dried mushrooms", [("Dried mushrooms", 150, "g")], ENOUGH),
-    # The leading amount is the one compared, whatever a conversion beside it
-    # rounds to: 454 g here, never 450.
-    ("1 lb beef (450 g)", [("Beef", 452, "g")], SHORT),
-    ("450 g beef (1 lb)", [("Beef", 452, "g")], ENOUGH),
+    # A pack by either of the two is enough, 454 g or 450, and less is not.
+    ("1 lb beef (450 g)", [("Beef", 450, "g")], ENOUGH),
+    ("1 lb beef (450 g)", [("Beef", 449, "g")], SHORT),
+    ("450 g beef (1 lb)", [("Beef", 450, "g")], ENOUGH),
+    ("450 g beef (1 lb)", [("Beef", 449, "g")], SHORT),
     # A name the lexicon does not list is vouched for by a lot of exactly
     # that name — and by nothing less.
     ("100 g kosher salt", [("Kosher salt", 500, "g")], ENOUGH),
@@ -626,6 +853,28 @@ ROWS = [
      [("Eggs", 2, "dozen")], UNKNOWN),
     ({"display": "2 dozens of eggs", "quantity": 2, "unit": "dozen"},
      [("Eggs", 2, "dozen")], ENOUGH),
+    # "washed and dried" in the note is not "dried"
+    ({"display": "200 g mushrooms", "note": "washed and dried"},
+     [("Dried mushrooms", 9000, "g")], UNKNOWN),
+    ({"display": "200 g spinach", "note": "washed and dried"},
+     [("Spinach", 200, "g")], ENOUGH),
+    ({"display": "20 g thyme", "note": "washed and dried"},
+     [("Fresh thyme", 20, "g")], ENOUGH),
+    ({"display": "20 g fresh thyme", "note": "washed and dried"},
+     [("Thyme", 500, "g")], UNKNOWN),
+    ({"display": "250 ml milk", "note": "3.5% fat"},
+     [("Fat-free milk", 500, "ml")], UNKNOWN),
+    ({"display": "200 g yogurt", "note": "5% fat"},
+     [("Yogurt", 200, "g")], ENOUGH),
+    # "200g/7oz" is stored as 200 of nothing, or by a client that read it, of g
+    ({"display": "200g/7oz butter", "quantity": 200, "unit": "g"},
+     [("Butter", 199, "g")], SHORT),
+    ({"display": "200g/7oz butter", "quantity": 200, "unit": "kg"},
+     [("Butter", 9000, "g")], UNKNOWN),
+    ({"display": "200g/7oz butter", "quantity": 400, "unit": None},
+     [("Butter", 9000, "g")], UNKNOWN),
+    ({"display": "200g/7oz butter", "quantity": 7, "unit": "oz"},
+     [("Butter", 9000, "g")], UNKNOWN),
     # "4 garlic cloves", "2 x 400g tins" and "a pinch" by a client that read
     # the unit, or did not; and a stored amount the line does not state
     ({"display": "4 garlic cloves", "quantity": 4, "unit": "clove"},

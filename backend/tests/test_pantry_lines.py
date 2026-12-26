@@ -73,7 +73,8 @@ def _verdict(recipe, stock):
 
 _LINES = (corpus.AMOUNT_NOT_AT_THE_FRONT + corpus.SECOND_AMOUNT
           + corpus.FRACTIONS_AND_RANGES + corpus.PLAIN_AMOUNTS
-          + corpus.PACK_SIZES + corpus.SOME_OF_IT + corpus.PIECES
+          + corpus.PACK_SIZES + corpus.TWO_MEASURES + corpus.FAT + corpus.PREPARED
+          + corpus.SOME_OF_IT + corpus.PIECES
           + corpus.PAIRS + corpus.SPOONFULS + corpus.VARIETIES)
 
 
@@ -309,6 +310,152 @@ def test_a_second_amount_put_anywhere_in_a_line_is_seen(line, stock):
                 if _verdict(_row(written), stock)[1] == "enough":
                     wrong.append(written)
 
+    assert wrong == []
+
+
+#: How recipes and packs print an amount twice.
+_PRINTED = """
+    1 oz/30 g, 2 oz/55 g, 2 oz/60 g, 3 oz/85 g, 4 oz/110 g, 4 oz/115 g, 4 oz/113 g,
+    5 oz/140 g, 5 oz/150 g, 6 oz/170 g, 6 oz/175 g, 7 oz/200 g, 8 oz/225 g, 8 oz/227 g,
+    8 oz/230 g, 9 oz/250 g, 9 oz/255 g, 10 oz/280 g, 10 oz/285 g, 12 oz/340 g,
+    12 oz/350 g, 14 oz/400 g, 14.5 oz/411 g, 15 oz/425 g, 16 oz/450 g, 18 oz/500 g,
+    28 oz/794 g, 28 oz/800 g, 1 lb/450 g, 1 lb/454 g, 2 lb/900 g, 2 lb/907 g,
+    2.2 lb/1 kg, 3 lb/1.4 kg, 1 tsp/5 ml, 1 tbsp/15 ml, 1/4 cup/60 ml, 1/2 cup/120 ml,
+    1/2 cup/125 ml, 1 cup/240 ml, 1 cup/250 ml, 2 cups/475 ml, 2 cups/500 ml,
+    4 cups/1 l, 1 quart/950 ml, 1 pint/475 ml
+""".replace("\n", " ").split(",")
+
+
+@pytest.mark.parametrize("printed", _PRINTED)
+def test_a_full_pack_is_enough_for_an_amount_printed_twice(printed):
+    one, two = printed.strip().rsplit("/", 1)
+    food = "milk" if two.split()[1] in ("ml", "l") else "beef"
+    for first, second in (one, two), (two, one):
+        for line in (f"{first} {food} ({second})", f"{first} ({second}) {food}",
+                     f"{first} {food}, or {second}", f"{first}/{second} {food}"):
+            if "/" in first + second and f"{first}/{second}" in line:
+                continue                      # "1/2 cup/125 ml" has two slashes
+            for pack in one, two:
+                amount = units.parse_line(pack)
+                kind, base = units.base_amount(amount["qty"], amount["unit"])
+                (got,) = inventory.rank_recipes([_row(line)], _stock(
+                    [(food.capitalize(), base, "g" if kind == "weight" else "ml")]))
+                assert got["ingredients"][0]["quantity"] == "enough", (line, pack)
+
+
+#: As British books print them: the pack is the grams, and one of 25 g is not an
+#: ounce. And as American packs do: the pack is the ounces.
+_METRIC = """25/1 50/2 75/3 85/3 100/4 100/3½ 115/4 125/4½ 140/5 150/5½ 175/6 200/7
+    225/8 250/9 275/10 300/10½ 300/11 350/12 375/13 400/14 450/16 500/18 600/21 700/25
+    750/26 900/32 1000/36""".split()
+_POUNDS = {"16": "1lb", "18": "1lb 2oz", "21": "1lb 5oz", "25": "1lb 9oz", "26": "1lb 10oz",
+           "32": "2lb", "36": "2lb 4oz"}
+_AMERICAN = """4/113 4/115 5/142 6/170 8/225 8/226 8/227 10/283 10/285 12/340 16/450
+    16/454 14/400 15/425 28/794 28/800""".split()
+
+
+def _says_of(line, grams):
+    (got,) = inventory.rank_recipes([_row(line)], _stock([("Butter", grams, "g")]))
+    return got["ingredients"][0]["quantity"]
+
+
+@pytest.mark.parametrize("printed", _METRIC)
+def test_a_metric_pack_is_never_short(printed):
+    grams, ounces = printed.split("/")
+    ounces = _POUNDS.get(ounces, f"{ounces}oz")
+    spaced = ounces.replace("oz", " oz").replace("lb", " lb")
+    apart = printed in ("25/1", "50/2", "75/3", "100/4")         # 13% each
+    for line in (f"{grams}g/{ounces} butter", f"{grams} g ({spaced}) butter"):
+        assert _says_of(line, float(grams)) == ("unknown" if apart else "enough"), line
+        assert _says_of(line, float(grams) * 1.14) == "enough", line
+        assert _says_of(line, float(grams) * 0.9) == "short", line
+
+
+@pytest.mark.parametrize("printed", _AMERICAN)
+def test_an_american_pack_is_enough(printed):
+    ounces, grams = printed.split("/")
+    for line in (f"{ounces} oz ({grams} g) butter", f"{ounces} oz/{grams}g butter",
+                 f"{ounces}-ounce ({grams}g) butter"):
+        assert _says_of(line, float(ounces) * 28.3495) == "enough", line
+
+
+def test_what_two_measures_took_is_not_short_for_the_next_line():
+    """A line that may have taken more than it needs leaves the rest unsure."""
+    def second(line, grams):
+        (got,) = inventory.rank_recipes(
+            [_row(line).add("20 g butter")], _stock([("Butter", grams, "g")]))
+        return [i["quantity"] for i in got["ingredients"]]
+    assert second("4 oz/125g butter", 140) == ["enough", "unknown"]
+    assert second("4 oz/125g butter", 145) == ["enough", "enough"]
+    assert second("4 oz/113g butter", 125) == ["enough", "short"]
+
+
+def test_a_lot_that_gives_its_fat_counts_by_the_food_it_is_keyed_to():
+    from app.services import food_reference
+
+    def says(line, lot, food):
+        key, version = food_reference.food_identity(food)
+        (item,) = _stock([(lot, 600, "ml" if "ml" in line else "g")])
+        item["foodIdentity"] = {"foodKey": key, "datasetVersion": version}
+        (got,) = inventory.rank_recipes([_row(line)], [item])
+        return got["ingredients"][0]["quantity"]
+
+    butter = "Salted butter 80% fat", "salted butter"
+    assert says("500 g salted butter", *butter) == "enough"
+    assert says("500 g salted butter (60% fat)", *butter) == "unknown"
+    # (foodcore has whole milk for any "milk", so that key says nothing.)
+    assert says("250 ml whole milk", "2% milk", "milk") == "unknown"
+    assert says("250 ml whole milk", "Milk 3.5%", "milk") == "enough"
+
+
+#: Said of a food, each decides who may eat it. An ordinary lot is not it.
+_FOR_SOME = ("vegan", "vegetarian", "dairy-free", "gluten-free", "nut-free",
+             "lactose-free", "egg-free", "plant-based", "halal", "kosher",
+             "soya", "sugar-free", "free from")
+#: Lines that a full kitchen covers without the word.
+_READ = (
+    "200g/7oz {0} butter {1}, melted and slightly cooled {2}",
+    "1 lb 2 oz {0} butter {1}, at room temperature {2}",
+    "1 cup (227 g/8 oz) {0} butter {1}, warmed {2}",
+    "2 {0} chicken breasts {1}, about 400g {2}",
+    "2 x 400g/14oz tins {0} chickpeas {1}, drained and rinsed twice {2}",
+    "500g {0} beef mince {1} (5% fat {2})",
+    "600ml/1 pint {0} milk {1} (2% fat), plus more as needed {2}",
+    "200 g {0} prawns {1}, washed and dried, tails left on {2}",
+    "300 g {0} chicken breasts {1}, trimmed of excess fat {2} and cut in half",
+    "200 g {0} flour {1}, sifted twice {2}",
+)
+
+
+@pytest.mark.parametrize("line", _READ)
+def test_no_measure_or_preparation_hides_who_may_eat_it(line):
+    """The word before the food, behind it, and in what is said of the measure
+    or the preparation, bare and in every kind of clause."""
+    stock = _stock([("Butter", 9000, "g"), ("Chicken breasts", 9000, "g"),
+                    ("Chickpeas", 9000, "g"), ("Beef mince", 9000, "g"),
+                    ("Milk", 9000, "ml"), ("Prawns", 9000, "g"),
+                    ("Flour", 9000, "g")])
+
+    def makes(written, note=""):
+        (got,) = inventory.rank_recipes([_row(written, note=note)], stock)
+        return got["canMake"]
+    plain = " ".join(line.format("", "", "").split()).replace(" ,", ",")
+    assert makes(plain)
+
+    wrong, tried = [], 0
+    for word in _FOR_SOME:
+        for where in range(3):
+            for form in ("{}", "({})", ", {}", "and {}", ", {},"):
+                said = ["", "", ""]
+                said[where] = form.format(word)
+                written = " ".join(line.format(*said).split())
+                tried += 1
+                if makes(written):
+                    wrong.append(written)
+        if makes(plain, word):
+            wrong.append((plain, word))
+
+    assert tried == len(_FOR_SOME) * 15
     assert wrong == []
 
 
