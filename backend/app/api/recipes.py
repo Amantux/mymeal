@@ -297,10 +297,10 @@ def _set_ingredients(recipe: Recipe, rows):
             # with no amount at all, and "what can I cook" would believe it.
             # Never in `display`, which is the author's own line. Once only, so
             # saving what was read back changes nothing.
-            if given and (qty is None or amount["unit"] or amount["rest"]
-                          or amount["alt"]) and not re.search(
-                              rf"(?<!\w){re.escape(given)}(?!\w)",
-                              f"{display}\n{note}", re.IGNORECASE):
+            # (`rest` is all of it when there is no number to read.)
+            if (amount["unit"] or amount["rest"]) and not re.search(
+                    rf"(?<!\w){re.escape(given)}(?!\w)",
+                    f"{display}\n{note}", re.IGNORECASE):
                 note = f"{note}, {given}" if note else given
         try:
             qty = float(qty or 0)

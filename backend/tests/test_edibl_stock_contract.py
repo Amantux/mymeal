@@ -348,6 +348,7 @@ def _saved_row(client, method, url, row):
     ("two dozen", 0, "two dozen"),
     ("500 g", 500, "500 g"),
     ("2 (or 3)", 2, "2 (or 3)"),
+    ("2 or 500 g", 2, "2 or 500 g"),
     # A number, however it is written, is the number: nothing to keep.
     ("1 1/2", 1.5, ""), ("3", 3, ""), ("2-3", 2, ""), (3, 3, ""), ("", 0, ""),
 ])
