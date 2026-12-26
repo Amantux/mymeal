@@ -113,6 +113,26 @@ def decode_token(token: str):
 _KNOWN_BACKDOOR_PASSWORD = "unused"
 
 
+def is_builtin_account(user: User) -> bool:
+    """The shared local account or a Home Assistant one: neither signs in with a
+    password of its own."""
+    return bool(user.email == DEFAULT_EMAIL or user.ha_user_id)
+
+
+def is_known_backdoor_login(user: User, password: str) -> bool:
+    """A sign-in to a built-in account with the literal password old versions gave
+    it. Login refuses it whether or not the stored password was replaced yet."""
+    return password == _KNOWN_BACKDOOR_PASSWORD and is_builtin_account(user)
+
+
+def rotate_known_backdoor_passwords() -> None:
+    """Replace the old literal password on every built-in account. Runs at startup:
+    the per-read rotation below needs something to load the account first."""
+    for user in db.session.query(User).filter(
+            db.or_(User.email == DEFAULT_EMAIL, User.ha_user_id.isnot(None))).all():
+        _rotate_known_backdoor_password(user)
+
+
 def _rotate_known_backdoor_password(user: User) -> None:
     if verify_password(_KNOWN_BACKDOOR_PASSWORD, user.password_hash):
         user.password_hash = hash_password(secrets.token_urlsafe(32))
