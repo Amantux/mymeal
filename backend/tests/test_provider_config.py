@@ -367,9 +367,10 @@ def test_every_provider_shows_its_own_saved_values(noauth_app):
     body = _put(c, {"provider": "claude"}).get_json()
     seen = body["connections"]
     assert set(seen) == {"claude", "openai", "ollama", "ollama_cloud"}
-    assert seen["claude"] == {k: body[k] for k in ("baseUrl", "model", "apiKeySet", "modelNotice")}
+    assert seen["claude"] == {k: body[k] for k in ("baseUrl", "model", "modelSaved", "apiKeySet", "modelNotice")}
     assert seen["ollama"] == {"baseUrl": "http://192.168.1.9:11434", "model": "qwen3",
-                              "apiKeySet": False, "modelNotice": None}
+                              "modelSaved": True, "apiKeySet": False, "modelNotice": None}
+    assert (seen["claude"]["modelSaved"], seen["ollama_cloud"]["modelSaved"]) == (False, False)
     assert (seen["openai"]["model"], seen["openai"]["apiKeySet"]) == ("gpt-4o-mini", True)
     assert seen["openai"]["modelNotice"]["use"] == "gpt-6-luna"
     assert "sk-must-not-leak-123" not in json.dumps(body)

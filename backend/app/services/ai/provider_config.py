@@ -243,7 +243,9 @@ def settings_view(base, gid: str | None) -> dict:
 
     def view(eff):
         out = _active_view(eff)
-        return {**out, "modelNotice": (shutdown_notice(out["model"], out["baseUrl"])
+        # A default is not the household's choice: the form must not save it as one.
+        return {**out, "modelSaved": bool(over.get(_pkey(eff.AI_PROVIDER, "model"))),
+                "modelNotice": (shutdown_notice(out["model"], out["baseUrl"])
                                        if eff.AI_PROVIDER == "openai" else None)}
     return {"provider": eff.AI_PROVIDER, **view(eff),
             # Every provider's own values, for the form to show when one is chosen.
