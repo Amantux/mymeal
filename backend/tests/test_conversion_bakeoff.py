@@ -111,6 +111,7 @@ an entry in foodcore's household vocabulary, which is a different repository.
 from __future__ import annotations
 
 import statistics
+from types import SimpleNamespace
 
 import pytest
 
@@ -269,14 +270,15 @@ CORPUS = (
 CHANGED = (
     ("cup", "all-purpose flour", 125.39, 125.0),
     ("cup", "butter", 227.12, 227.0),
-    ("cup", "cream", 230.0, 236.59),
+    ("cup", "cream", 230.0, 238.0),            # its own cup row, "fluid"
     ("cup", "flour", 125.39, 125.0),
     ("cup", "granulated sugar", 201.1, 200.0),
     ("cup", "milk", 245.0, 244.0),
     ("cup", "olive oil", 217.66, 216.0),
     ("cup", "peanut butter", 257.88, 258.0),
     ("cup", "plain flour", 125.39, 125.0),
-    ("cup", "rice", 201.1, 185.0),
+    # A finds the raw row since foodcore 0.3.0 offers it; C, which ships, had it.
+    ("cup", "rice", 185.0, 185.0),
     ("cup", "sifted flour", 125.39, 125.0),
     ("cup", "sugar", 201.1, 200.0),
     ("cup", "whole milk", 245.0, 244.0),
@@ -286,8 +288,8 @@ CHANGED = (
     ("tbsp", "oil", 13.6, 13.5),
     ("tbsp", "olive oil", 13.6, 13.5),
     ("tbsp", "peanut butter", 16.12, 16.0),
-    ("tbsp", "sugar", 12.57, 12.5),
-    ("tsp", "parmesan", None, 2.08),
+    ("tbsp", "sugar", 12.57, 12.6),            # from the 4.2 g teaspoon
+    ("tsp", "parmesan", None, 1.67),           # from the 5 g tablespoon
     ("tbsp", "flour", 7.84, 7.81),
     ("cup", "caster sugar", 201.1, 200.0),
     ("cup", "cornstarch", 125.39, 128.0),
@@ -301,7 +303,7 @@ CHANGED = (
     ("cup", "parmesan", None, 100.0),
     ("cup", "oil", 218.0, 216.0),
     ("cup", "maple syrup", 324.13, 315.0),
-    ("cup", "cooked rice", 201.1, 158.0),
+    ("cup", "cooked rice", 185.0, 158.0),      # A: raw rice's, as above
 )
 
 
@@ -420,13 +422,16 @@ def test_the_dataset_answers_far_more_lines_than_before(shipped):
     # This figure is a HISTORICAL BASELINE for comparison, so the drop makes
     # the case for C stronger rather than weaker. Re-measured on main at
     # 706f2ed rather than assumed.
-    assert reference_only(_strategy_a_reference_only) == 25
+    # 27 on v0.3.1: "rice" and "cooked rice" now reach the raw row, 185 g.
+    assert reference_only(_strategy_a_reference_only) == 27
     # 55 and 59 on foodcore v0.2.3. v0.2.4 grew the household vocabulary from
     # 48 words to 73, which is a dataset-stage change, so both move to 67 --
     # and move TOGETHER, because what the vocabulary now covers is exactly what
     # myMeal's scorer was contributing on top.
-    assert reference_only(_strategy_b_reference_only) == 67
-    assert reference_only(_strategy_c_reference_only) == 67
+    # 74 on v0.3.1: the three creams, powdered sugar, sesame oil, condensed milk
+    # and chicken stock are weighed from their own rows, not from the table.
+    assert reference_only(_strategy_b_reference_only) == 74
+    assert reference_only(_strategy_c_reference_only) == 74
 
 
 def _strategy_a_reference_only(dataset, unit, food):
@@ -465,7 +470,7 @@ def test_strategy_b_now_matches_the_hybrid_exactly(shipped):
     conversions -- quinoa, parsley, vinegar -- are the entire reason the
     duplication was kept ORDERED rather than removed. v0.2.4 added exactly
     those three words to the household vocabulary, so B and C are now
-    identical on every axis: 97 converts, 92 correct, 4 wrong, 0 overclaims.
+    identical on every axis: 97 converts, 94 correct, 2 wrong, 0 overclaims.
 
     **That is not yet a licence to delete myMeal's scorer.** This corpus was
     harvested from the two vocabularies, so by construction it cannot contain
@@ -482,21 +487,22 @@ def test_strategy_b_now_matches_the_hybrid_exactly(shipped):
     hybrid = _score(shipped, _strategy_c)
 
     assert score["converts"] == 97
-    assert score["correct"] == 92
-    assert score["wrong"] == 4
+    assert score["correct"] == 94
+    assert score["wrong"] == 2
     assert score["overclaims"] == 0
     assert score == hybrid, "B and C have diverged again -- re-read the docstring"
 
 
 def test_strategy_c_wins_on_coverage_and_on_correctness(shipped):
     """The shipped strategy, and the whole justification for the change:
-    +9 conversions and +11 correct against A, with three fewer wrong."""
+    +12 conversions and +17 correct against A, with five fewer wrong."""
     score = _score(shipped, _strategy_c)
-    # Re-measured on foodcore v0.2.4 (was 92/85/6/14 on v0.2.3). +12 converts
-    # and +15 correct against A, with three fewer wrong.
+    # Re-measured on foodcore v0.3.1 (97/92/4/9 on v0.2.4). The two that came
+    # right: a teaspoon of parmesan, from its tablespoon and no longer from its
+    # cup, and a cup of powdered sugar, 120 g from its own row.
     assert score["converts"] == 97
-    assert score["correct"] == 92
-    assert score["wrong"] == 4
+    assert score["correct"] == 94
+    assert score["wrong"] == 2
     assert score["missing"] == 9
     # Zero, and that is the axis A was already perfect on: every one of the
     # eleven qualifier-ambiguous lines still refuses.
@@ -619,26 +625,28 @@ def test_canonical_fallback_refuses_when_a_state_word_was_stripped(shipped):
     assert food_reference.grams_per("cup", "rice") == 185.0
 
 
-def test_a_confident_match_can_be_absurd_and_is_pinned_here(shipped):
-    """A foodcore weakness, recorded rather than worked around.
-
-    ``resolve_food`` is confident whenever one food uniquely contains every
-    query token — and for "dried onions" that food is a bag of sour-cream and
-    onion crisps, whose name happens to contain "dried" (of the potatoes) and
-    "onion" (of the flavour). It scores 50, "the tokens appear somewhere",
-    which is the evidence floor in ``_matched_food``.
-
-    Both halves are asserted: that foodcore still says yes, and that this app
-    still says no. The day foodcore tightens its own rule, the first half
-    fails and says so out loud.
+def test_a_lone_food_that_only_mentions_the_words_is_not_it(shipped):
+    """The one food whose name holds "dried" and "onions" is a bag of sour
+    cream and onion crisps. foodcore was sure of it until 0.3.0; it no longer
+    is, and this app's own floor (``_matched_food``) still says no by itself.
     """
     match = shipped.resolve_food("dried onions")
-    assert match.confident
-    assert "potato chips" in match.food.description
+    assert not match.confident
+    assert "potato chips" in match.candidates[0][0].description
     assert match.candidates[0][1] < food_reference._MIN_SCORE
 
-    assert food_reference._matched_food(shipped, "dried onions") is None
     assert food_reference.grams_per("cup", "dried onions") is None
+
+
+def test_the_floor_holds_whatever_foodcore_is_sure_of():
+    crisps = SimpleNamespace(description="Snacks, potato chips, onion")
+
+    class Sure:
+        def resolve_food(self, query):
+            return SimpleNamespace(confident=True, convention="",
+                                   candidates=((crisps, 50),))
+
+    assert food_reference._matched_food(Sure(), "onion", frozenset()) is None
 
 
 def test_a_qualifier_ambiguous_food_still_refuses(shipped):
@@ -684,18 +692,20 @@ MODIFIER_LINES = (
     ("cup", "grated parmesan", 100.0),
     ("cup", "plain yogurt", 245.0),
     ("cup", "cooked quinoa", 185.0),
+    # Their own USDA rows, which foodcore names since 0.3.0: a cup of the
+    # canned crushed ones, and 16 tablespoons of 7.8 g.
+    ("cup", "crushed tomatoes", 242.0),
+    ("cup", "ground cinnamon", 124.8),
     ("cup", "canned lentils", None),
     ("cup", "chopped pickles", None),
     ("cup", "fresh cabbage", None),
     ("cup", "sweetened almonds", None),
     ("cup", "unsalted chocolate", None),
-    ("cup", "crushed tomatoes", None),
     ("cup", "chopped celery", None),
     ("cup", "fresh parsley", None),
     ("cup", "fresh ginger", None),
     ("cup", "frozen peas", None),
     ("cup", "shredded coconut", None),
-    ("cup", "ground cinnamon", None),
     # Both of these are myMeal's own scorer answering, and both are arguably
     # wrong: its state filter drops a dataset row that declares a state the
     # line did not ask for, but does not require a row to declare a state the

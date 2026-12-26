@@ -72,7 +72,9 @@ def dataset(tmp_path, monkeypatch):
         _food(RICE_COOKED, "Rice, white, long-grain, regular, enriched, cooked"),
         _food(MUSHROOM_DRIED, "Mushrooms, shiitake, dried"),
         _food(QUINOA, "Quinoa, uncooked"),
-        _food(TEFF, "Teff, uncooked"),
+        # Not "Teff, uncooked": foodcore 0.3.0 is not sure that a bare "teff" is
+        # the dry row, because what a cupboard holds may be cooked.
+        _food(TEFF, "Teff"),
     ]
     portions = [
         _portion(HONEY, "cup", 339.0),
@@ -830,12 +832,12 @@ def test_foodcores_name_vouches_for_the_keyed_lot_and_no_other(label):
 
 
 def test_a_state_only_the_note_declares_is_asked_of_a_keyed_lot_too():
-    """The key was looked up from "quinoa"; the row's note says "cooked". 500 g
+    """The key was looked up from "teff"; the row's note says "cooked". 500 g
     of the dry grain is not known to be 200 g of that."""
-    stock = [grams("Andean grain", 500, key=QUINOA)]
+    stock = [grams("Highland grain", 500, key=TEFF)]
 
     def noted(note):
-        recipe = _Recipe("R", []).add("200 g quinoa", note=note)
+        recipe = _Recipe("R", []).add("200 g teff", note=note)
         return inventory.rank_recipes([recipe], stock)[0]["ingredients"][0]
 
     assert (noted("rinsed")["matchedOn"], noted("rinsed")["quantity"]) == (
@@ -2168,3 +2170,24 @@ def test_no_number_in_the_result_is_ever_not_finite():
     got = inventory.rank_recipes([recipe, recipe], stock)
 
     json.dumps(got, allow_nan=False)        # raises on NaN / Infinity
+
+
+# -------------------------------------------------- the dataset that ships
+
+@pytest.fixture()
+def shipped(monkeypatch):
+    monkeypatch.setattr(food_reference, "dataset_path",
+                        lambda settings=None: food_reference.shipped_dataset_path())
+    food_reference.reset_cache()
+
+
+def test_a_british_word_foodcore_translates_is_not_refused_for_its_state(shipped):
+    """"Tinned haricot beans" is read as canned navy beans. "Canned" is what
+    the line said, in another word, and foodcore's `convention` says so."""
+    assert food_reference.grams_per("cup", "tinned haricot beans") == 262.0
+
+
+def test_sugar_is_granulated_sugar(shipped):
+    """foodcore is sure of it and says what it assumed; a rule against rows
+    that say "granulated" when the line did not must not undo that."""
+    assert food_reference.grams_per("tbsp", "caster sugar") == pytest.approx(12.6, abs=.01)
