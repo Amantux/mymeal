@@ -839,3 +839,81 @@ def test_another_households_recipes_are_never_ranked(app, auth_client, edibl):
     assert set(mine) == {"Mine"}
     assert set(theirs) == {"Theirs"}
 
+
+
+def _lot_row(name, quantity, unit, base=None):
+    return {"product": {"name": name}, "quantity": quantity, "unit": unit,
+            "quantityKind": "exact", "expiryDate": None, "baseQuantity": base}
+
+
+@pytest.mark.parametrize("row", [
+    # the size of the pack was thrown away
+    "1 (28 oz) can tomatoes", "1 can (28 oz) crushed tomatoes",
+    "1 can tomatoes (800 g)", "1 can tomatoes, or 2 kg",
+    "1 can (4 cans) tomatoes",
+    # the lot's own variety
+    "200 g chocolate", "250 g milk", "200 g water", "200 g cheddar",
+    # a size read into the number
+    {"display": "4 - 1/2 inch thick pork chops", "food": "pork chops"},
+    {"display": "2 - 1/2 lb steaks", "food": "steaks"},
+])
+def test_lines_that_were_once_wrongly_makeable(auth_client, edibl, row):
+    """Each was `canMake` through these two endpoints."""
+    auth_client.post("/api/v1/recipes", json={"name": "R", "ingredients": [
+        {"display": row} if isinstance(row, str) else row]})
+    kilo = {"value": 1000, "unit": "g"}
+    edibl({"items": [
+        _lot_row("Tomatoes", 1, "can"),
+        *(_lot_row(n, 1000, "g", kilo) for n in (
+            "Hot chocolate", "Malted milk", "Tonic water", "Vegan cheddar",
+            "Steaks")),
+        _lot_row("Pork chops", 9, "count", {"value": 9, "unit": "count"})]})
+
+    _, by_name = _suggest(auth_client)
+
+    assert by_name["R"]["canMake"] is False
+    assert [i["quantity"] for i in by_name["R"]["ingredients"]] == ["unknown"]
+
+
+@pytest.mark.parametrize("row, state", [
+    ({"display": "2 batches Dough"}, "unknown"),
+    ({"display": "Dough", "quantity": "two"}, "unknown"),
+    ({"display": "2 batches Dough", "quantity": 1}, "unknown"),
+    ({"display": "Dough x2"}, "unknown"),
+    ({"display": "Dough", "note": "make double"}, "unknown"),
+    ({"display": "3 cups Dough"}, "unknown"),
+    ({"display": "Dough", "quantity": 1, "unit": "batch"}, "enough"),
+    ({"display": "1 1/2 batch Dough", "quantity": "1 1/2", "unit": "batch"},
+     "short"),
+])
+def test_a_linked_recipe_asks_for_what_its_whole_row_says(
+        auth_client, edibl, row, state):
+    dough = auth_client.post("/api/v1/recipes", json={
+        "name": "Dough", "ingredients": [
+            {"display": "500 g flour"}]}).get_json()
+    auth_client.post("/api/v1/recipes", json={
+        "name": "Pizza", "ingredients": [{**row, "refRecipeId": dough["id"]}]})
+    edibl({"items": [_lot_row("Flour", 500, "g", {"value": 500, "unit": "g"})]})
+
+    _, by_name = _suggest(auth_client)
+
+    assert by_name["Dough"]["canMake"] is True
+    assert by_name["Pizza"]["ingredients"][0]["quantity"] == state
+    assert by_name["Pizza"]["canMake"] is (state == "enough")
+
+
+def test_a_linked_recipe_with_nothing_in_it_holds_its_recipe_back(
+        auth_client, edibl):
+    sauce = auth_client.post("/api/v1/recipes", json={"name": "Sauce"}).get_json()
+    auth_client.post("/api/v1/recipes", json={"name": "Pasta", "ingredients": [
+        {"display": "2 eggs"},
+        {"display": "1 batch Sauce", "quantity": 1, "unit": "batch",
+         "refRecipeId": sauce["id"]}]})
+    edibl(NEW_EDIBL)
+
+    _, by_name = _suggest(auth_client)
+
+    assert [(i["ingredient"], i["quantity"])
+            for i in by_name["Pasta"]["ingredients"]] == [
+        ("2 eggs", "enough"), ("1 batch Sauce", "unknown")]
+    assert by_name["Pasta"]["canMake"] is False

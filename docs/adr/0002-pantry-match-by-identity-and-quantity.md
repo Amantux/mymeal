@@ -47,12 +47,38 @@ object with a string name is skipped.
 | `onHand` | boolean | Some lot of this food is in stock, in any amount. |
 | `matchedOn` | `"identity"` \| `"name"` \| `null` | How the lot was matched; `null` when not on hand. `identity` only if every lot counted was matched by key. |
 | `quantity` | `"enough"` \| `"short"` \| `"unknown"` | Three states. `unknown` is never `enough`, and one `unknown` withholds `canMake`. |
-| `basis` | `"compared"` \| `"no_amount_required"` \| `null` | Why `quantity` is what it is. `compared`: amounts were compared (`enough` or `short`). `no_amount_required`: the line states no amount — every word of it names the food, or a grade of it, or says how it is prepared or what it is for ("salt, to taste"; not "two dozen eggs", not "a pound of butter") — and the food is on hand — `enough` with nothing compared; it does not count toward `unknownCount` and does not block `canMake`. `null`: nothing was compared (`unknown`, or not on hand). |
-| `shortBy` | `{quantity: number, unit: string}` \| `null` | How much is missing, in the recipe's unit. `null` unless `short` with an amount to state. |
+| `basis` | `"compared"` \| `"no_amount_required"` \| `null` | Why `quantity` is what it is. `compared`: amounts were compared (`enough` or `short`). `no_amount_required`: the line asks for no amount, or for no more than a pinch — every word of it names the food (or both foods of "salt and pepper"), or a grade of it, or says how it is prepared or what it is for ("salt, to taste", "a pinch of salt"; not "two dozen eggs", not "a pound of butter") — and the food is on hand — `enough` with nothing compared; it does not count toward `unknownCount` and does not block `canMake`. `null`: nothing was compared (`unknown`, or not on hand). |
+| `shortBy` | `{quantity: number, unit: string}` \| `null` | How much is missing, in the recipe's unit — the pack's, for a line that gives the size of a pack. `null` unless `short` with an amount to state. |
 
 Per recipe, beside the unchanged presence fields (`haveCount`, `totalCount`,
 `missingCount`, `coverage`, `missing`): `canMake` (every line `enough`),
 `shortCount`, `unknownCount`.
+
+## Is it of any use?
+
+Twelve ordinary recipes, 97 lines, against a kitchen that holds everything for
+all of them (`tests/fixtures/pantry_recipes.py`, written before the rules below
+that read more of them, and not changed since):
+
+| Kitchen | `canMake` |
+|---|---|
+| lots named plainly, no food chosen in Edibl | **8 of 12** (it was 0) |
+| lots named plainly, each with its FoodCore food | 8 of 12 (0) |
+| 16 of 59 lots named by brand ("Lurpak Butter"), no food chosen | **0 of 12** (0) |
+| the same, each with its FoodCore food where there is one | 6 of 12 (0) |
+
+And with any one line's lot cut below what the line needs, its recipe is
+makeable in none of them: 101 cuts, 0 wrong. One line nobody can read withholds
+a whole recipe, so this is the number to watch, not a rate per line. A test pins
+all of it, and names the lines that block the other four: "thumb-sized piece
+ginger", a 400 g can of beans against lots counted in cans, 250 g of *cooked*
+rice, and a stew with "8 chicken thighs (about 1kg)", "4 rashers bacon", "1 bay
+leaf" against "Bay leaves" and "small bunch parsley".
+
+The brand row is the cost of one rule, "the lot's own words" below: without it
+both brand kitchens make 7. Choosing the food on the product in Edibl is
+what lifts it. Edibl also has a `brand` field on the product, which it sends and
+myMeal does not read; reading it is the obvious next step and is not done here.
 
 ## Decisions
 
@@ -103,8 +129,9 @@ line has to be accounted for, by exactly one of:
    or a measure is never vouched for.
 3. *A closed list of harmless words* — how the food is cut, worked or sized
    ("finely chopped", "large"), asides ("to taste", "for the pan", "optional",
-   "cut into chunks"), and "about" in front of the amount. "Heaped", "packed",
-   "scant" and "generous" are not on it: they change what a cup holds.
+   "cut into chunks"), and "about" in front of the amount. "Heaped", "scant"
+   and "generous" are not on it: they change what a cup holds. Nor is "hot":
+   hot chocolate is not chocolate.
 
 Anything left over — a digit, a number in words, a measure, "plus", a word
 nobody here has heard of — and the line is `unknown`. A word missing from the
@@ -127,10 +154,24 @@ What follows from it:
   compared**; the restatement is only ever checked against it, never used. "1 lb
   beef (450 g)" needs 454 g. Behind a bare number a bracket is a pack size or
   more of the food ("1 (dozen) eggs") and is not allowed.
+- *The size of a pack is the amount.* A can has no size of its own, so a weight
+  or volume beside one is not the amount again, it is the only amount there is.
+  "1 (28 oz) can tomatoes" asks for 28 oz, "2 x 400g tins" for 800 g, and a lot
+  held in cans is `unknown`: nothing says how big they are. Times the count;
+  and because "2 cans tomatoes (800 g)" does not say whether that is each,
+  falling short of a multiple is `unknown`, not `short`. The same goes for any
+  measure without a size ("1 stick (113 g) butter").
+- *A piece may be named after its food.* "4 garlic cloves" and "2 celery sticks"
+  are 4 cloves and 2 sticks (those two and no others), and "juice of 2 lemons"
+  asks for two lemons (or limes, or oranges).
+- *"Packed" is a measure of its own.* "1 cup packed brown sugar" is weighed by
+  FoodCore's own row for a packed cup, and compared with a weight only.
 - *A range is compared by its low end* — "2–3 eggs" is satisfied by two — which
   is also what the row stores. One that runs downwards is `unknown`.
 - *A mixed number is one number.* "1-1/2 cups" is 1.5, in `parse_line`, so for
-  scaling, shopping and weighing too. "1.000 g" and "1,000 g" may be one or a
+  scaling, shopping and weighing too. Only when the hyphen touches both sides
+  and no length follows: "2 - 1/2 lb steaks" and "4-1/2 inch thick chops" are
+  read as before, a range running downwards, and are `unknown` here. "1.000 g" and "1,000 g" may be one or a
   thousand, and are not an amount to rely on.
 - *A unit with no number* ("kg" beside a blank quantity) states an amount.
 - *A row with no text at all* proves nothing and is `unknown`.
@@ -148,9 +189,17 @@ comparison happened; it spends nothing from the lot ledger.
   amount ("a lemon"), and so does "whole" ("whole chicken").
 - *Grades.* Such a line may also name a grade of a listed food — kosher, sea,
   table, coarse, flaky, cracked, extra virgin — and be satisfied by the plain
-  one: having salt is having something to season with. **Only here.** Beside a
-  stated amount a grade is not the plain food: a teaspoon of kosher salt is
-  half the salt a teaspoon of table salt is.
+  one: having salt is having something to season with. Beside a stated amount
+  a grade is not the plain food: a teaspoon of kosher salt is half the salt a
+  teaspoon of table salt is. (Except a spoonful of a seasoning, below.)
+- *A pinch or a dash is no amount*, up to four of them once scaled. Neither is
+  "plus extra for frying" behind an amount: the amount is compared, and the
+  extra needs only what that comparison already shows, that there is some.
+  "Plus extra" with no purpose, or with a number, is still a second amount.
+- *Salt and pepper* is two foods, each looked for, reported as one line with
+  the worse of the two verdicts. The list of pairs is closed and holds only
+  salt with pepper, black pepper or white pepper; nothing is split on "and".
+  A lot of "Pepper" that is counted is the vegetable.
 - *Asides need no comma.* "Salt to taste" is on hand wherever "salt, to taste"
   is. This is the one change to which lots a line matches by name, and so to
   the presence fields; it only ever adds matches.
@@ -163,13 +212,44 @@ comparison happened; it spends nothing from the lot ledger.
 
 Not on hand, the line is missing like any other.
 
-*Lines known to stay `unknown`, or missing, that a cook would call fine:* "salt
-and pepper" (two foods on one line); "neutral oil", "ice water", "steamed rice"
-and "crusty bread" against the plain food (not on the list of grades); "a pinch
-of salt"; "3 eggs, plus 1 for egg wash" with a dozen in the box; "100 g kosher
-salt" against salt. Of 62 no-amount lines collected from real recipes, 16 are
-held back by a pantry of plain foods and 4 by one that stocks exactly what the
-line names; it was 31 and 28. A test pins both numbers.
+*Lines known to stay `unknown`, or missing, that a cook would call fine:*
+"neutral oil", "ice water", "steamed rice" and "crusty bread" against the plain
+food (not on the list of grades); "3 eggs, plus 1 for egg wash" with a dozen in
+the box; "100 g kosher salt" against salt; "4 rashers bacon". Of 62 no-amount
+lines collected from real recipes, 12 are held back by a pantry of plain foods
+and none by one that stocks exactly what the line names.
+
+**A spoonful of a seasoning is compared by a bound.** "2 tbsp curry powder"
+against a jar in grams has no answer: USDA publishes no weight for it. For a
+closed list of seasonings (`_SEASONINGS`), and up to 30 ml, the spoonful is
+taken to weigh 1.5 g per ml. The heaviest seasoning USDA SR Legacy 2018-04
+publishes by the spoon is table salt, 6 g to the teaspoon: 1.22 g/ml; tomato
+paste is 1.08, prepared mustard 1.01, the heaviest spice 0.75. So the error can
+only be towards needing more, and a shortfall found this way is `unknown`, for
+that line and any later one that draws on the same lot. Foods also kept fresh or
+whole under one name (ginger, garlic, coriander, cardamom) are not on the list,
+and nothing else is ever compared so. FoodCore's own weight is used where it has
+one.
+
+**The lot's own words are accounted for too.** A name is matched with its
+variety dropped, so "Hot chocolate" is on hand as chocolate, "Tonic water" as
+water and "Vegan cheddar" as cheddar. Such a lot is on hand and *not judged*
+unless the line says the word too, or the lot carries the FoodCore key of the
+line's food, or the word is harmless: preparation, or a short list of labels
+(organic, free range, extra virgin, mature; for salt, its grades). Nothing here
+can tell a brand from a variety, so "Lurpak Butter" is held back like "vegan
+butter" until its product is given its food. The other way round is checked as
+well: "2 spring onions" matches a lot of onions by name, as it always has, and
+is not compared with it.
+
+**A linked recipe is scaled only by an amount its whole row agrees on.** The
+expansion multiplies by the number column and reads a blank as 1. The row's
+line and note are read the same way as any other: with the recipe's name taken
+off, what is left has to be that same number of whole batches or harmless. "2
+batches Dough" with nothing in the column, "Dough x2", "make double", "3 cups
+Dough" make the multiplier a guess, and every line reached through it `unknown`.
+A linked recipe with no ingredients is a line of its own, `unknown`; the
+expansion replaced it with nothing, and the recipe around it looked complete.
 
 **Three states; `unknown` is never `enough`.** Per ingredient: `enough`,
 `short` (with `shortBy` in the recipe's unit), or `unknown`. A recipe is
@@ -186,7 +266,7 @@ line names; it was 31 and 28. A test pins both numbers.
 - a count against a weight or volume — foodcore labels every per-item weight an
   estimate;
 - a bare count where the number does not count the food itself: "3 rashers
-  bacon", "2 dozen eggs", "1 loaf bread", "1 14oz can tomatoes" — the measure is
+  bacon", "2 dozen eggs", "1 loaf bread" — the measure is
   a word left over. A unit of the household's own ("punnet", "dozen") is the
   row's unit when it stands right behind the number, and compares with a lot in
   that very unit only;
@@ -215,12 +295,12 @@ line names; it was 31 and 28. A test pins both numbers.
   hand — presence is what it always was — and are left out of every sum: with
   some in date and some not, the line is judged on the ones in date. A lot is
   expired the day after its date; a date that cannot be read is no date;
-- every ingredient reached through a component row whose unit does not count
-  whole batches ("3 cups stock"). The expansion reads such a row as 1× and
-  documents that as a guess — the sub-recipe's yield is not recorded;
+- every ingredient reached through a component row whose multiplier is a guess
+  (above);
 - an amount that stops being a finite number once scaled by a component;
 - mass against volume when foodcore cannot name the ingredient's food, or names
-  it and publishes no weight for the measure, or there is no dataset. **The
+  it and publishes no weight for the measure, or there is no dataset — but for
+  a spoonful of a seasoning (above). **The
   hand-written density table and learned conversions are not consulted** — they
   are good enough for a weight readout and are not evidence here;
 - a shortfall that includes any lot that could not be compared (the countable
@@ -267,7 +347,11 @@ checked on the body the HTTP client has already read, before parsing: it
 bounds the work done on a response, not the download.
 
 **Existing fields keep their meaning.** `haveCount`, `totalCount`,
-`missingCount`, `coverage` and `missing` still count presence. `canMake`,
+`missingCount`, `coverage` and `missing` still count presence. More lines are
+present than before, never fewer: a food the lexicon does not list is matched
+with its amount off ("4 salmon fillets" is on hand as "Salmon fillets"), garlic
+cloves as garlic, and salt and pepper when both are. A linked recipe with no
+ingredients is now counted, and missing. `canMake`,
 `shortCount`, `unknownCount` and `ingredients[]` are added beside them.
 
 ## How it degrades
@@ -308,23 +392,23 @@ bounds the work done on a response, not the download.
   against 540 lots with 531 distinct keys, 0.6 s.
 - **−** Identity is narrower than a cook would like (see above), and the name
   rule still treats a variety as the same food: "vegan butter" against a lot
-  *named* "Butter" is a name match, as it always was, though its amount is no
-  longer compared. Words on the harmless list that are not states ("ground",
+  *named* "Butter" is a name match, as it always was, though its amount is not
+  compared. Words on the harmless list that are not states ("ground",
   "melted", "fresh") do compare: ground ginger against fresh ginger, by weight.
   Nor is yield modelled: 200 g of *pitted* cherries is compared with 200 g of
   cherries.
-- **−** A string quantity from an API client keeps its words in the row's note
-  ("2 dozen" beside "eggs"), because the column holds a number and the row
-  would otherwise read as two eggs. The author's own line is never rewritten.
+- **−** A string quantity from an API client that is more than one plain number
+  is kept whole in the row's note, as `[quantity: 2 dozen]`, because the column
+  holds a number and the row would otherwise read as two eggs. A later quantity
+  that differs replaces it, and a save whose note has no room for it is refused
+  with a 422. Apart from removing that same marker, the author's own line is
+  never rewritten.
   An amount typed into the *food* field in brackets, beside a line that states
   none, is still dropped on save and cannot be seen here.
 - **−** Against an old Edibl most stated amounts are `unknown`, so only a
   recipe that states none (or whose lots are in its very own units) is
   `canMake`. That is the honest answer, and it clears when Edibl is updated.
-- **Not done:** "use it up" still matches by name only. Non-food lots still
-  match by name and their amounts are compared: "Dishwasher salt" is salt to
-  the name rule, as it always was for presence — a known limitation, and one
-  an identity on the lot does not fix, because a name match does not need one.
+- **Not done:** "use it up" still matches by name only.
   An expired lot still counts as on hand in the presence fields. Lot claiming within a recipe is
   first-lot-first, which can report `unknown` or `short` where a cleverer
   allocation would prove enough — pessimistic, never optimistic.
