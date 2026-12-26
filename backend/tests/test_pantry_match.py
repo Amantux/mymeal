@@ -812,7 +812,7 @@ def test_a_food_only_foodcore_knows_is_vouched_for_by_its_foodcore_name():
         "identity", "enough", "compared")
 
 
-@pytest.mark.parametrize("label", ["Teff (mix 50/50)", "Organic teff"])
+@pytest.mark.parametrize("label", ["Teff (mix 50/50)", "Teff, organic"])
 def test_foodcores_name_vouches_for_the_keyed_lot_and_no_other(label):
     """The second lot matches by name, and is not called just "teff", a word
     nobody here can read. The first lot's key says nothing about it."""
