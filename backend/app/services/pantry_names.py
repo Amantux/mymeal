@@ -15,7 +15,6 @@ that is not listed stays in the name, and the amount is then ``unknown``.
 from __future__ import annotations
 
 import re
-import unicodedata
 from functools import lru_cache
 from typing import NamedTuple
 
@@ -112,9 +111,7 @@ class Plain(NamedTuple):
 def plain(text: str) -> Plain:
     """`text` — a food's name, with no amount — as the plain name of the food,
     or as it stands when no list here knows it."""
-    text = food_resolve.normalize_text("".join(
-        ch for ch in unicodedata.normalize("NFKD", text)
-        if not unicodedata.combining(ch)))
+    text = food_resolve.normalize_text(text)
     words = _QUALITY_RE.sub(" ", text).split() or text.split()
     name = " ".join(words)
     for pattern, new in _REWORDED:

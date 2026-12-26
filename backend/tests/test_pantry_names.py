@@ -37,6 +37,8 @@ def _lot(name, amount=5000, unit="g", brand=None):
     ("200 ml vegetable broth", "Vegetable stock", "ml"),
     ("4 brown onions", "Onions", "count"),
     ("2 bay leaves", "Bay leaf", "count"),
+    ("100g gruyère", "Gruyere cheese", "g"),
+    ("1 head cauliflower", "Cauliflower", "count"),
 ])
 def test_a_grade_of_a_food_is_that_food(text, name, unit):
     got = _line(text, [_lot(name, unit=unit)])
@@ -78,6 +80,9 @@ def test_a_grade_of_a_food_is_that_food(text, name, unit):
     ("200g dried spaghetti", "Fresh spaghetti"),
     ("200g rice", "Cooked rice"),
     ("400g can chickpeas", "Dried chickpeas"),
+    # a head of these is not one of what a pantry counts
+    ("1 head garlic", "Garlic"),
+    ("1 head celery", "Celery"),
 ])
 def test_another_food_or_another_form_of_it_is_not(text, name):
     for unit in ("g", "ml", "count"):
@@ -248,6 +253,10 @@ def test_the_tail_of_a_label_comes_off(name, food):
 @pytest.mark.parametrize("text, stock, reason, said", [
     ("200g butter", [_lot("Lurpak Butter")], "which_food",
      "You have Lurpak Butter, but myMeal can't tell which food it is. "
+     "Choose its food in Edibl."),
+    # the name on the shelf, not the name with its brand off
+    ("200g butter", [_lot("Arla Lactofree Butter", brand="Arla")], "which_food",
+     "You have Arla Lactofree Butter, but myMeal can't tell which food it is. "
      "Choose its food in Edibl."),
     ("250g basmati rice, cooked", [_lot("Basmati rice")], None, None),
     ("200g rice", [_lot("Cooked rice")], "different_form", None),
