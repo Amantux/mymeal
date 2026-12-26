@@ -247,8 +247,9 @@ def _again(kitchen, saved):
     return kitchen.save(sent)
 
 
+#: Not the 2 of "2% milk": that says which milk.
 _AMOUNT_RE = re.compile(
-    r"\d|\b(?:an?|one|two|three|four|six|twelve|dozen|half|few|couple)\b")
+    r"\d(?![\d.,]*\s?%)|\b(?:an?|one|two|three|four|six|twelve|dozen|half|few|couple)\b")
 
 
 def _wrong(edit, line, now, row):
