@@ -120,7 +120,42 @@ def test_nothing_else_is(text):
     assert got["ingredients"][0]["basis"] is None
 
 
+#: Water, and behind it something to buy.
+_WATER_FOR_A_FOOD = [
+    "500 ml water to boil 200 g pasta", "water to cook 4 eggs",
+    "water to cook lentils", "water for boiling, 200 g pasta",
+    "boiling water to cover, noodles", "water for cooking, rice",
+    "water to cover, potatoes",
+]
+
+
+@pytest.mark.parametrize("text", [
+    *_WATER_FOR_A_FOOD, "water to steam vegetables", "water to cook the pasta",
+    "water for the pasta, 2 eggs", "water for the pasta sauce",
+    "water for two eggs", "water for ½ onion", "water to cover - rice",
+    "water for cooking (rice)", "water for boiling for rice",
+    "water for the pasta\nrice", "water for gravy", "water to make gravy",
+    "water for boiling, 200", "water, for\nrice",
+])
+def test_water_for_a_food_that_is_to_be_bought_is_not_only_water(text):
+    got = _suggest(text, stock=[grams("Rice", 500)])
+
+    assert got["canMake"] is False
+    assert got["ingredients"][0]["basis"] is None
+
+
+@pytest.mark.parametrize("text", [
+    "water (for the pasta)", "water for pasta", "water, for the potatoes",
+    "water to boil", "water for the pan, as needed", "water to top up",
+    "water to loosen the paste", "500 ml boiling water, to cover",
+])
+def test_water_that_is_for_something_is_still_water(text):
+    assert _suggest(text)["canMake"] is True
+
+
 @pytest.mark.parametrize("beside", [
+    {"note": "for cooking, rice"}, {"note": "to boil 200 g pasta"},
+    {"note": "for cooking\nrice"}, {"qualifier": "to cook lentils"},
     {"note": "coconut"}, {"note": "reserved from the pasta"},
     {"qualifier": "sparkling"}, {"note": "2 eggs"}])
 def test_what_the_row_says_beside_the_line_counts(beside):
@@ -245,6 +280,73 @@ def test_water_however_its_row_was_saved(auth_client, row, bought):
         json={"recipeIds": [recipe["id"]]}).get_json()
 
     assert _names(got["items"]) == bought
+
+
+_WAYS_TO_SAY_IT = [*({"display": text} for text in _WATER_FOR_A_FOOD),
+                   {"display": "water", "note": "for cooking, rice"}]
+
+
+@pytest.mark.parametrize("row", _WAYS_TO_SAY_IT, ids=str)
+def test_water_for_a_food_is_listed_by_every_route(
+        auth_client, app, monkeypatch, row):
+    recipe = auth_client.post("/api/v1/recipes", json={
+        "name": "R", "ingredients": [row]}).get_json()
+    today = date.today().isoformat()
+    auth_client.post("/api/v1/mealplans", json={
+        "date": today, "recipeId": recipe["id"], "meal": "dinner"})
+
+    def listed(route, body):
+        made = _new_list(auth_client)
+        return auth_client.post(
+            f"/api/v1/shopping-lists/{made}/{route}", json=body).get_json()
+
+    # In the words of the recipe: 500 ml of water is not 500 ml of pasta.
+    for route, body in (("from-recipes", {"recipeIds": [recipe["id"]]}),
+                        ("from-mealplan", {"start": today, "end": today})):
+        (item,) = listed(route, body)["items"]
+        assert item["display"] == row["display"].removeprefix("500 ml ")
+    assert len(auth_client.get(
+        "/api/v1/plan/ingredients").get_json()["items"]) == 1
+
+    monkeypatch.setattr(agent.EdiblClient, "from_settings", classmethod(
+        lambda cls: SimpleNamespace(on_hand=lambda: {
+            "available": True, "items": [grams("Rice", 500)]})))
+    with app.app_context():
+        gid = db.session.get(Recipe, recipe["id"]).group_id
+        (got,) = agent.execute_tool(gid, "what_can_i_cook", {})["suggestions"]
+    assert got["canMake"] is False
+
+
+@pytest.mark.parametrize("text", _WATER_FOR_A_FOOD)
+def test_nor_is_it_left_out_when_added_by_itself(
+        auth_client, app, mcp_api, monkeypatch, text):  # noqa: F811
+    recipe = _recipe(auth_client, "1 egg")
+    asked = []
+    monkeypatch.setattr(agent.EdiblClient, "from_settings", classmethod(
+        lambda cls: SimpleNamespace(
+            configured=True, add_shopping=lambda name, **k: asked.append(name)
+            or {"ok": True, "data": {"id": "1"}})))
+    with app.app_context():
+        gid = db.session.get(Recipe, recipe["id"]).group_id
+        assert "added" in agent.execute_tool(
+            gid, "add_to_shopping_list", {"item": text})
+        agent.execute_tool(gid, "edibl_add_to_shopping", {"name": text})
+    assert asked == [text]
+    assert _fn(mcp_server.add_to_shopping_list)(text).startswith("Added")
+
+
+@pytest.mark.parametrize("text, name, unit", [
+    ("1 bottle of water", "water", "bottle"),
+    ("2 l of sparkling water", "sparkling water", "l"),
+    ("1 bunch of herbs of provence", "herbs of provence", "bunch")])
+def test_what_is_bought_is_not_called_of(auth_client, text, name, unit):
+    recipe = _recipe(auth_client, text)
+
+    (item,) = auth_client.post(
+        f"/api/v1/shopping-lists/{_new_list(auth_client)}/from-recipes",
+        json={"recipeIds": [recipe["id"]]}).get_json()["items"]
+
+    assert (item["display"], item["unit"]) == (name, unit)
 
 
 def test_the_name_edibl_is_told_is_the_water_the_line_means(auth_client):

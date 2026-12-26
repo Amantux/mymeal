@@ -15,6 +15,7 @@ from .components import (  # noqa: F401 — re-exported for callers/tests
     iter_leaf_ingredients,
 )
 from .inventory import asks_only_for_tap_water, named_beyond_water
+from .tap_water import is_water_for_more
 from .units import parse_line
 
 
@@ -58,8 +59,10 @@ def build_from_entries(pairs) -> list[dict]:
                 # simply DELETES it ("2 handfuls of rocket, to serve" became
                 # "of rocket, to serve" × 0). Keep the author's line whole; that
                 # is the point of the lane.
-                name = (text if ing.free_text
-                        else (parse_line(text)["rest"] or text)).strip()
+                # (And "1 bottle of water" is a bottle, "water".)
+                name = (text if ing.free_text else
+                        parse_line(text)["rest"].removeprefix("of ") or text
+                        ).strip()
                 # Group by canonical food, not by the raw text. Grouping on
                 # name.lower() meant "olive oil" and "extra virgin olive oil"
                 # were two things to buy, and so were "cinnamon" and
@@ -72,7 +75,8 @@ def build_from_entries(pairs) -> list[dict]:
                 canonical = food_resolve.match_key(name)
                 # Rose, tonic and sparkling water all canonicalise to "water",
                 # and the plain one is not bought: each is its own purchase.
-                if canonical == "water":
+                # Nor is "500 ml water to boil 200 g pasta" 500 ml of pasta.
+                if canonical == "water" or is_water_for_more(text):
                     canonical = ""
                 food_key = canonical or name.lower()
                 # Buy the canonical thing: the variety belongs to the recipe
