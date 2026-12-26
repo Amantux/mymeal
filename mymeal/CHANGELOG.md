@@ -4,7 +4,7 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
-## 1.2.83
+## 1.2.84
 
 - **A change made elsewhere right after you open myMeal now shows up.** What the
   assistant, Home Assistant or another device changed in the first 12 seconds
