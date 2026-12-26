@@ -14,7 +14,11 @@ whether to hit Update — not for developers reading a diff.
 - That first check no longer blocks the rest of the app when the page is
   reloaded or open twice.
 - With the filter open, a recipe changed in the chat or on another device gets
-  its new answer without a reload.
+  its new answer without a reload. That now includes a change to nothing but its
+  ingredients.
+- If that check fails, the filter you chose stays on. A line above the list says
+  that it may be out of date, with "Try again", and recipes that are new or
+  changed since say "not checked".
 
 ## 1.2.76
 

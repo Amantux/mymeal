@@ -152,6 +152,48 @@ def test_what_is_kept_has_a_limit(auth_client, screened, monkeypatch):
         "50 g butter B", "50 g butter C"]
 
 
+def test_what_is_kept_has_a_limit_on_its_size_too(monkeypatch):
+    monkeypatch.setattr(api, "_MAX_KNOWN_TEXT", 700)
+    for n in range(3):
+        api._known_or_new_tags(((f"{n} eggs", "beaten " * 40, False, ()),))
+    assert [key[1][0][0] for key in api._known_tags] == ["1 eggs", "2 eggs"]
+
+    # One that is too long on its own is answered, and not kept.
+    tags = api._known_or_new_tags((("50 g butter", "soft " * 200, False, ()),))
+    assert tags["contains"] == ["Milk"] and not api._known_tags
+
+
+def test_an_answer_says_when_its_recipe_last_changed(auth_client):
+    def listed(recipe):
+        return next(row["updatedAt"] for row in auth_client.get(
+            "/api/v1/recipes").get_json()["items"] if row["id"] == recipe)
+    recipe = _recipe(auth_client, "A", "200 g rice")
+    before = auth_client.get(URL).get_json()["recipes"][recipe]
+    cursor = auth_client.get("/api/v1/ha/version").get_json()
+    assert before["updatedAt"] == listed(recipe)
+
+    # Only the lines: nothing else about the recipe is new.
+    auth_client.put(f"/api/v1/recipes/{recipe}", json=_body("A", "50 g butter"))
+
+    assert listed(recipe) > before["updatedAt"]
+    assert auth_client.get("/api/v1/ha/version").get_json() != cursor
+    assert auth_client.get(URL).get_json()["recipes"][recipe]["updatedAt"] \
+        == listed(recipe)
+
+
+def test_an_answer_says_that_it_rests_on_something_else(auth_client):
+    food = auth_client.post("/api/v1/foods", json={"name": "spread"}).get_json()
+    plain = _recipe(auth_client, "Plain", "1 onion")
+    linked = _recipe(auth_client, "Linked",
+                     {"display": "1 batch plain", "refRecipeId": plain})
+    named = _recipe(auth_client, "Named", {"foodId": food["id"]})
+
+    tags = auth_client.get(URL).get_json()["recipes"]
+
+    assert {r: tags[r]["restsOnOthers"] for r in (plain, linked, named)} == {
+        plain: False, linked: True, named: True}
+
+
 def test_one_screening_at_a_time_and_nobody_waits_on_a_thread(
         auth_client, app, screened, monkeypatch):
     _recipe(auth_client, "A", "50 g butter")

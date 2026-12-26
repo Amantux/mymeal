@@ -177,6 +177,259 @@ describe('Recipes — allergens & diets filter', () => {
     return w
   }
 
+  // What each request is answered with, in turn; the last one from then on.
+  function answers({ tags, list = [LIST] }) {
+    const next = (all) => (all.length > 1 ? all.shift() : all[0])
+    get.mockImplementation(async (path) => {
+      const p = String(path)
+      const got = p.startsWith('/recipes/safety-tags') ? next(tags)
+        : p.startsWith('/recipes') ? next(list) : []
+      if (got instanceof Error) throw got
+      return got
+    })
+  }
+  const notice = (w) => {
+    const found = w.find('.sf-old')
+    return found.exists() ? found.text() : ''
+  }
+  const reason = (w, name) => {
+    const card = w.findAll('.item-card').find((c) => c.get('.title').text() === name)
+    const why = card.find('.sf-unsure')
+    return why.exists() ? why.text() : ''
+  }
+  const later = (id, at, more = {}) => ({
+    items: LIST.items.map((r) => ({
+      ...r, updatedAt: r.id === id ? at : '2026-01-01T10:00:00', ...more[r.id],
+    })),
+  })
+  const dated = (more = {}) => ({
+    ...TAGS,
+    recipes: Object.fromEntries(Object.entries(TAGS.recipes).map(([id, t]) => [
+      id, { ...t, updatedAt: '2026-01-01T10:00:00', ...more[id] }])),
+  })
+
+  test.each([
+    ['a 500', Object.assign(new Error('Server error'), { status: 500 })],
+    ['a dropped connection', new TypeError('Failed to fetch')],
+  ])('%s keeps the filter on and says the answers may be old', async (_, wrong) => {
+    const w = await withAvoid('Milk')
+    answers({ tags: [wrong] })
+    useUI().dataChanged()
+    await flushPromises()
+
+    expect(titles(w)).toEqual(['Maybe Nuts', 'Unreadable One', 'Plain Rice'])
+    expect(notice(w)).toContain('may be out of date')
+    expect(w.get('.sf-filter').text()).not.toContain('out of date') // it may be closed
+    expect(w.findAll('.sf-opt input')[0].element.checked).toBe(true)
+
+    answers({ tags: [{ ...TAGS, recipes: { ...TAGS.recipes, clean: TAGS.recipes.milky } }] })
+    await w.get('.sf-old button').trigger('click')
+    await flushPromises()
+
+    expect(notice(w)).toBe('')
+    expect(titles(w)).toEqual(['Maybe Nuts', 'Unreadable One'])
+  })
+
+  test('one failure is tried again, and nothing is said about it', async () => {
+    const w = await withAvoid('Milk')
+    answers({ tags: [
+      new Error('Server error'),
+      { ...TAGS, recipes: { ...TAGS.recipes, clean: TAGS.recipes.milky } }] })
+    useUI().dataChanged()
+    await flushPromises()
+
+    expect(notice(w)).toBe('')
+    expect(titles(w)).toEqual(['Maybe Nuts', 'Unreadable One'])
+  })
+
+  test('says so while it checks again, and keeps the filter on', async () => {
+    const w = await withAvoid('Milk')
+    let answer
+    get.mockImplementation((path) => (
+      String(path).startsWith('/recipes/safety-tags')
+        ? new Promise((done) => { answer = done }) : Promise.resolve(LIST)))
+    useUI().dataChanged()
+    await flushPromises()
+
+    expect(notice(w)).toContain('being checked again')
+    expect(titles(w)).not.toContain('Milky Thing')
+
+    answer(TAGS)
+    await flushPromises()
+    expect(notice(w)).toBe('')
+  })
+
+  test('says nothing above the list while no filter is on', async () => {
+    const w = await mounted()
+    await w.get('.sf-filter').trigger('toggle')
+    await flushPromises()
+    get.mockImplementation(() => new Promise(() => {}))
+    useUI().dataChanged()
+    await flushPromises()
+
+    expect(notice(w)).toBe('')
+  })
+
+  test('new and changed recipes are not checked, and say so', async () => {
+    answers({ tags: [dated(), new Error('x')], list: [
+      later(), {
+        items: [...later('clean', '2026-01-01T10:00:00.5').items,
+          { id: 'new', name: 'Butter Cake', tags: [], categories: [],
+            updatedAt: '2026-01-02T10:00:00' }],
+      }] })
+    const w = await withAvoid('Tree nuts')
+    expect(reason(w, 'Plain Rice')).toBe('')
+    useUI().dataChanged()
+    await flushPromises()
+
+    expect(notice(w)).toContain('out of date')
+    expect(reason(w, 'Butter Cake')).toContain('not checked')
+    expect(reason(w, 'Plain Rice')).toContain('not checked')
+    expect(reason(w, 'Milky Thing')).toBe('') // did not change
+    expect(titles(w)).not.toContain('Maybe Nuts')
+  })
+
+  test('a recipe that uses another is not checked while the answers are old', async () => {
+    answers({ tags: [dated({ clean: { restsOnOthers: true } }), new Error('x')] })
+    const w = await withAvoid('Milk')
+    expect(reason(w, 'Plain Rice')).toBe('')
+    useUI().dataChanged()
+    await flushPromises()
+
+    expect(reason(w, 'Plain Rice')).toContain('not checked')
+    expect(reason(w, 'Maybe Nuts')).toBe('')
+  })
+
+  test('...nor while they are being replaced', async () => {
+    answers({ tags: [dated({ clean: { restsOnOthers: true } })] })
+    const w = await withAvoid('Milk')
+    get.mockImplementation(() => new Promise(() => {}))
+    useUI().dataChanged()
+    await flushPromises()
+
+    expect(reason(w, 'Plain Rice')).toContain('not checked')
+  })
+
+  test('a failure that comes after the new answer is not reported', async () => {
+    const w = await withAvoid('Milk')
+    const pending = []
+    get.mockImplementation((path) => (
+      String(path).startsWith('/recipes/safety-tags')
+        ? new Promise((done, fail) => { pending.push({ done, fail }) })
+        : Promise.resolve(LIST)))
+    // Two tries of the first question fail, the last after the second's answer.
+    useUI().dataChanged()
+    await flushPromises()
+    useUI().dataChanged()
+    await flushPromises()
+    pending[1].done(TAGS)
+    await flushPromises()
+    pending[0].fail(new Error('Server error'))
+    await flushPromises()
+
+    expect(pending).toHaveLength(2)
+    expect(notice(w)).toBe('')
+  })
+
+  test('a change asks again after a first request that failed', async () => {
+    answers({ tags: [new Error('Server error'), TAGS] })
+    const w = await mounted()
+    await w.get('.sf-filter').trigger('toggle')
+    await flushPromises()
+    useUI().dataChanged()
+    await flushPromises()
+
+    expect(notice(w)).toBe('')
+    expect(w.findAll('.sf-opt')).toHaveLength(2)
+  })
+
+  test('a recipe the server could not check says so', async () => {
+    const { clean: _, ...rest } = TAGS.recipes
+    answers({ tags: [{ ...TAGS, recipes: rest, failed: ['clean'] }] })
+    const w = await withAvoid('Milk')
+
+    expect(reason(w, 'Plain Rice')).toContain('not checked')
+  })
+
+  test('when the very first request fails, the list says it is not filtered', async () => {
+    answers({ tags: [new Error('Server error'), TAGS] })
+    const w = await mounted()
+    await w.get('.sf-filter').trigger('toggle')
+    await flushPromises()
+
+    expect(notice(w)).toContain('could not be checked')
+    expect(notice(w)).toContain('not filtered')
+    expect(w.findAll('.sf-opt')).toHaveLength(0)
+
+    await w.get('.sf-old button').trigger('click')
+    await flushPromises()
+    expect(notice(w)).toBe('')
+    expect(w.findAll('.sf-opt')).toHaveLength(2)
+  })
+
+  test.each([['the first answer', false], ['a later one', true]])(
+    'an answer to a question from before a change is not used: %s', async (_, open) => {
+      const w = open ? await withAvoid('Milk') : await mounted()
+      const pending = []
+      get.mockImplementation((path) => (
+        String(path).startsWith('/recipes/safety-tags')
+          ? new Promise((done) => { pending.push(done) })
+          : Promise.resolve(LIST)))
+      if (open) useUI().dataChanged()
+      else await w.get('.sf-filter').trigger('toggle')
+      await flushPromises()
+      useUI().dataChanged()
+      await flushPromises()
+      expect(pending).toHaveLength(2)
+
+      // The new answer first, then the old one: another worker was slower.
+      pending[1]({ ...TAGS, allergens: ['Milk', 'Egg'],
+        recipes: { ...TAGS.recipes, clean: TAGS.recipes.milky } })
+      await flushPromises()
+      pending[0]({ ...TAGS, allergens: ['Old'] })
+      await flushPromises()
+
+      expect(w.findAll('.sf-opt').map((o) => o.text())).toEqual(['Egg', 'Milk'])
+      if (open) expect(titles(w)).not.toContain('Plain Rice')
+    })
+
+  test('an old answer that comes first is not used either', async () => {
+    const w = await withAvoid('Milk')
+    const pending = []
+    get.mockImplementation((path) => (
+      String(path).startsWith('/recipes/safety-tags')
+        ? new Promise((done) => { pending.push(done) }) : Promise.resolve(LIST)))
+    useUI().dataChanged()
+    await flushPromises()
+    pending[0]({ ...TAGS, allergens: ['Old'] }) // on its way when the next change comes
+    useUI().dataChanged()
+    await flushPromises()
+
+    expect(w.findAll('.sf-opt').map((o) => o.text())).not.toContain('Old')
+    expect(notice(w)).toContain('being checked again')
+  })
+
+  test('a diet that was chosen stays chosen', async () => {
+    const w = await withAvoid('Milk')
+    await w.get('.sf-diet select').setValue('Vegan')
+    answers({ tags: [{ ...TAGS, diets: [] }] })
+    useUI().dataChanged()
+    await flushPromises()
+
+    expect(w.get('.sf-diet select').element.value).toBe('Vegan')
+  })
+
+  test('what was chosen can be switched off when no recipe has it any more', async () => {
+    const w = await withAvoid('Milk')
+    answers({ tags: [{ ...TAGS, allergens: [], diets: [] }] })
+    useUI().dataChanged()
+    await flushPromises()
+
+    expect(w.findAll('.sf-opt').map((o) => o.text())).toEqual(['Milk'])
+    await w.get('.sf-filter .secondary').trigger('click')
+    expect(titles(w)).toHaveLength(4)
+  })
+
   test('a CONTAINS match is removed', async () => {
     const w = await withAvoid('Milk')
 

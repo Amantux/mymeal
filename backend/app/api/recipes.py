@@ -15,9 +15,10 @@ from werkzeug.utils import safe_join
 
 from ..extensions import db
 from ..services import videos
+from ..models.base import utcnow
 from ..models import RecipeVideo, Recipe, RecipeIngredient, RecipeStep, Category, Tag, Unit, Food
 from ..auth import login_required, current_group
-from ..schemas.serializers import recipe_media_out, recipe_out, recipe_summary
+from ..schemas.serializers import iso, recipe_media_out, recipe_out, recipe_summary
 from ..services import recipe_resolve
 from ..utils import unique_slug
 
@@ -461,6 +462,9 @@ def _apply(recipe: Recipe, data: dict):
         recipe.nutrition = json.dumps(clean) if clean else ""
     if "ingredients" in data:
         _set_ingredients(recipe, data["ingredients"])
+        # Its rows are another table: without this the recipe would look
+        # unchanged to every page that is open.
+        recipe.updated_at = utcnow()
     if "steps" in data:
         _set_steps(recipe, data["steps"])
     if "categoryIds" in data:
@@ -771,9 +775,12 @@ _MAX_BULK_SCREEN = 250
 #: recipe changes: its new lines are another key. In memory only, so every
 #: worker screens for itself, once after a start. Touched only by whoever holds
 #: `_screening`.
-_known_tags: OrderedDict[tuple, dict] = OrderedDict()
+#: Each with the length of its lines.
+_known_tags: OrderedDict[tuple, tuple[dict, int]] = OrderedDict()
 #: Some eight full libraries. A recipe takes a few kilobytes.
 _MAX_KNOWN_TAGS = 2000
+#: ...unless its lines are many and long: characters kept, about two bytes each.
+_MAX_KNOWN_TEXT = 20_000_000
 #: Held while a worker answers the filter. A second request is told to come
 #: back, instead of doing the same work again or of waiting here on a thread
 #: that the rest of the app needs.
@@ -786,10 +793,11 @@ def _known_or_new_tags(rows: tuple) -> dict:
     key = food_reference.screening_rules(), rows
     if key in _known_tags:
         _known_tags.move_to_end(key)
-        return _known_tags[key]
+        return _known_tags[key][0]
     tags = _safety_tags(food_reference.screen_lines(_safety_lines(rows)))
-    _known_tags[key] = tags
-    if len(_known_tags) > _MAX_KNOWN_TAGS:
+    _known_tags[key] = tags, len(repr(rows))
+    while (len(_known_tags) > _MAX_KNOWN_TAGS or
+           sum(size for _, size in _known_tags.values()) > _MAX_KNOWN_TEXT):
         _known_tags.popitem(last=False)
     return tags
 
@@ -856,6 +864,15 @@ def _all_safety_tags() -> dict:
             out[recipe.id] = {"status": "no_ingredients"}
         except Exception:  # noqa: BLE001 - one bad recipe must not fail the list
             failed.append(recipe.id)
+            continue
+        # What lets a page that could not ask again see which answers are old:
+        # when the recipe last changed, and whether the answer also rests on
+        # something that changes without it, a linked recipe or a food's name.
+        out[recipe.id] = {
+            **out[recipe.id], "updatedAt": iso(recipe.updated_at),
+            "restsOnOthers": any(
+                ing.ref_recipe_id or not (ing.display or "").strip()
+                for ing in recipe.ingredients)}
 
     # The filter's options, derived from what is actually AT ISSUE somewhere in
     # this library rather than from the whole ruleset. Offering "avoid sesame"

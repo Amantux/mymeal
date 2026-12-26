@@ -51,7 +51,7 @@ const { loading, error, reload } = useLoader(load)
 // unverified recipe as though it had been cleared. So it stays, visibly
 // unverified, and the judgement is the cook's.
 const safetyTags = ref(null)
-const safetyLoadErr = ref('')
+const safetyLoadErr = ref(false)
 const safetyBusy = ref(false)
 const avoid = ref([])          // allergen labels to avoid
 const dietWanted = ref('')     // a single diet to require
@@ -60,41 +60,51 @@ const dietWanted = ref('')     // a single diet to require
 let asked = 0
 onUnmounted(() => { asked += 1 })
 
-async function askForTags() {
+// The answers there are stay in use until there are newer ones, whatever goes
+// wrong: without them the filter would let everything through.
+async function askForTags(tries = 1) {
   const mine = ++asked
-  for (;;) {
-    const version = ui.dataVersion
-    const tags = await api.get('/recipes/safety-tags')
-    if (mine !== asked) return
-    if (version !== ui.dataVersion) continue // changed while it was answered
-    if (tags.status !== 'checking') { safetyTags.value = tags; return }
-    // The server is at it for an earlier request: another tab, or this page
-    // before it was reloaded.
-    await new Promise((done) => setTimeout(done, 1000))
-    if (mine !== asked) return
-  }
-}
-
-// A recipe that changed somewhere else must not stay behind its old answer.
-watch(() => ui.dataVersion, () => {
-  if (safetyTags.value) askForTags().catch(() => { safetyTags.value = null; loadSafetyTags() })
-})
-
-async function loadSafetyTags() {
-  if (safetyTags.value || safetyBusy.value) return
   safetyBusy.value = true
-  safetyLoadErr.value = ''
-  try {
-    await askForTags()
-  } catch (e) {
-    safetyLoadErr.value = e.message || 'Could not check your recipes.'
-  } finally {
-    safetyBusy.value = false
+  safetyLoadErr.value = false
+  while (tries--) {
+    try {
+      let tags
+      while ((tags = await api.get('/recipes/safety-tags')).status === 'checking') {
+        // The server is at it for an earlier request: another tab, or this
+        // page before it was reloaded.
+        if (mine !== asked) return
+        await new Promise((done) => setTimeout(done, 1000))
+        if (mine !== asked) return
+      }
+      if (mine !== asked) return
+      safetyTags.value = tags
+      break
+    } catch {
+      if (mine !== asked) return
+      safetyLoadErr.value = !tries
+    }
   }
+  safetyBusy.value = false
 }
 
-const allergenOptions = computed(() => safetyTags.value?.allergens || [])
-const dietOptions = computed(() => safetyTags.value?.diets || [])
+// A recipe that changed somewhere else must not stay behind its old answer, nor
+// one that changed while the question was being answered. At once, so that an
+// answer to the old question cannot come in between.
+watch(() => ui.dataVersion, () => {
+  if (safetyTags.value || safetyBusy.value || safetyLoadErr.value) askForTags(2)
+}, { flush: 'sync' })
+
+function openSafety() {
+  if (!safetyTags.value && !safetyBusy.value) askForTags()
+}
+
+// What was chosen stays on offer, or nobody could switch it off.
+const allergenOptions = computed(() => (
+  [...new Set([...(safetyTags.value?.allergens || []), ...avoid.value])].sort()))
+const dietOptions = computed(() => (
+  [...new Set([...(safetyTags.value?.diets || []), dietWanted.value])].filter(Boolean).sort()))
+// Something may have changed since these answers.
+const safetyOld = computed(() => safetyBusy.value || safetyLoadErr.value)
 const filtersActive = computed(() => avoid.value.length > 0 || !!dietWanted.value)
 
 function tagsFor(id) { return safetyTags.value?.recipes?.[id] || null }
@@ -105,7 +115,11 @@ function tagsFor(id) { return safetyTags.value?.recipes?.[id] || null }
 // what for.
 function uncertainty(r) {
   const t = tagsFor(r.id)
-  if (!t) return ''
+  // New, failed, or past the number of recipes that are screened.
+  if (!t) return 'not checked'
+  if (r.updatedAt > t.updatedAt || (safetyOld.value && t.restsOnOthers)) {
+    return 'not checked since it, or something it uses, may have changed'
+  }
   if (t.status === 'no_ingredients') return 'no ingredients to screen'
   const unsure = (avoid.value || []).filter((a) => (t.unknown || []).includes(a))
   if (unsure.length) return `could not tell about ${unsure.join(', ')}`
@@ -116,7 +130,7 @@ function uncertainty(r) {
 }
 
 const shown = computed(() => {
-  if (!filtersActive.value || !safetyTags.value) return recipes.value
+  if (!filtersActive.value) return recipes.value
   return recipes.value.filter((r) => {
     const t = tagsFor(r.id)
     // A recipe the screening could not read at all stays: a failure is not
@@ -162,17 +176,11 @@ watch(category, reload)
     </select>
     <!-- Opens the screening on first use, so the cost lands on the person who
          asked for it. -->
-    <details class="sf-filter" @toggle="loadSafetyTags">
+    <details class="sf-filter" @toggle="openSafety">
       <summary>Allergens &amp; diets</summary>
       <div class="sf-filter-body">
-        <p v-if="safetyBusy" class="muted" role="status">
+        <p v-if="safetyBusy && !safetyTags" class="muted" role="status">
           Checking your recipes… The first time this can take a little while.
-        </p>
-        <p v-else-if="safetyLoadErr" class="muted">
-          {{ safetyLoadErr }}
-          <button class="secondary sm" @click="safetyTags = null; loadSafetyTags()">
-            Try again
-          </button>
         </p>
         <template v-else-if="safetyTags">
           <p v-if="!allergenOptions.length && !dietOptions.length" class="muted">
@@ -206,17 +214,34 @@ watch(category, reload)
             a safety check.
           </p>
           <p v-if="safetyTags.truncated" class="muted sf-caveat">
-            Only the first 250 recipes were screened, so this filter is
-            incomplete.
+            Only the first 250 recipes were screened. The others are shown,
+            marked "not checked".
           </p>
           <p v-if="safetyTags.failed && safetyTags.failed.length" class="muted sf-caveat">
             {{ safetyTags.failed.length }} recipe(s) could not be screened and
-            are shown unfiltered.
+            are shown, marked "not checked".
           </p>
         </template>
       </div>
     </details>
   </div>
+
+  <!-- Outside the panel: it is closed most of the time, and the filter is on
+       all the same. -->
+  <p v-if="safetyLoadErr" class="sf-old" role="alert">
+    <template v-if="safetyTags">
+      Your recipes could not be checked again. What the allergen and diet filter
+      shows may be out of date.
+    </template>
+    <template v-else>
+      Your recipes could not be checked for allergens and diets, so this list is
+      not filtered.
+    </template>
+    <button class="secondary sm" @click="askForTags()">Try again</button>
+  </p>
+  <p v-else-if="safetyBusy && filtersActive" class="sf-old" role="status">
+    Your recipes are being checked again for allergens and diets…
+  </p>
 
   <div v-if="loading" class="card-grid">
     <div v-for="n in 4" :key="n" class="skeleton" style="height:200px"></div>
@@ -300,6 +325,11 @@ watch(category, reload)
 /* Full width, so the caveat is a sentence under the controls rather than a
    note squeezed in beside them. */
 .sf-caveat { flex-basis: 100%; margin: 0; font-size: 0.8rem; }
+.sf-old {
+  display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center;
+  margin: 0 0 12px; padding-left: 8px; font-size: 0.9rem;
+  color: var(--warning-text); border-left: 3px dashed var(--warning);
+}
 /* On the CARD. A dashed rail, matching the detail panel's `unscreened` tone —
    the same visual language for the same fact, so a reader who has seen one
    recognises the other. */
