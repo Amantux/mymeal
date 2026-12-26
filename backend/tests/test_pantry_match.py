@@ -1579,6 +1579,16 @@ def test_a_packed_cup_is_weighed_packed_and_only_by_weight(monkeypatch):
                   lot("Brown sugar", 9, "cup")) == "unknown"
 
 
+def test_only_a_packed_row_weighs_a_packed_cup(monkeypatch):
+    """Endive is published by the cup, chopped. That is not a packed cup."""
+    monkeypatch.undo()
+    food_reference.reset_cache()
+    ds = food_reference._dataset(None)
+    assert [p.qualifier for p in ds.food_record("usda:168412")
+            .qualified_portions("cup")] == ["chopped"]
+    assert food_reference.packed_grams_for_key("cup", "usda:168412") is None
+
+
 def test_a_lot_keyed_to_the_lines_food_may_be_called_anything():
     """Vegan butter is not known to be butter by its name. By its key it is —
     also for a line foodcore cannot name until the "cold" is off it."""

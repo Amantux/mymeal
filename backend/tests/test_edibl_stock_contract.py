@@ -23,6 +23,7 @@ import os
 import httpx
 import pytest
 
+from app.services import units
 from app.services.edibl import EdiblClient
 
 HONEY = "usda:169640"
@@ -449,6 +450,22 @@ def test_a_replaced_quantity_leaves_the_line_the_editor_composed(auth_client):
     assert (row["display"], row["quantity"], row["note"]) == ("3 eggs", 3, "")
 
 
+def test_an_over_long_quantity_is_refused_before_it_is_parsed(
+        auth_client, monkeypatch):
+    """The parser's time grows faster than its input's length."""
+    read = []
+    for name in ("parse_line", "is_plain_number"):
+        real = getattr(units, name)
+        monkeypatch.setattr(units, name, lambda text, real=real, **kw: (
+            read.append(len(text)), real(text, **kw))[1])
+
+    assert auth_client.post("/api/v1/recipes", json={
+        "name": "New", "ingredients": [
+            {"display": "eggs", "quantity": "2" + " " * 200_000 + "x"},
+        ]}).status_code == 422
+    assert max(read, default=0) <= 512
+
+
 def test_a_quantity_with_no_room_for_it_refuses_the_save(auth_client):
     """It used to be cut off, and the row then asked for eggs and no amount."""
     room = 512 - len(" [quantity: 2 dozen]")
@@ -460,8 +477,7 @@ def test_a_quantity_with_no_room_for_it_refuses_the_save(auth_client):
     assert fits["note"] == "n" * room + " [quantity: 2 dozen]"
 
     for row in ({"display": "eggs", "quantity": "2 dozen", "note": "m" * (room + 1)},
-                {"display": "eggs", "quantity": "x" * 600},
-                {"display": "eggs", "quantity": "2" + " " * 200_000 + "x"}):
+                {"display": "eggs", "quantity": "x" * 600}):
         refused = auth_client.put(url, json={
             "name": "Changed", "ingredients": [{"display": "1 egg"}, row]})
         assert refused.status_code == 422

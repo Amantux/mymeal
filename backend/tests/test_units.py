@@ -861,3 +861,14 @@ def test_a_real_pasted_recipe_scales_into_lines_a_human_would_write(factor, expe
     stops reading like English, this test is the place that says so.
     """
     assert [units.scale_line(line, factor) for line in REAL_RECIPE] == expected
+
+
+@pytest.mark.parametrize("text,plain", [
+    ("2", True), (" 1.5 ", True), (".5", True), ("1 1/2", True), ("½", True),
+    ("1½", True), ("2-3", False), ("2 dozen", False), ("about 2", False),
+    ("", False), ("1.000", False), ("1/0", False),
+    # What Python would call a number and a cook would not.
+    ("1e3", False), ("1_000", False), ("2.", False), ("nan", False),
+])
+def test_a_plain_number_is_one_number_and_nothing_else(text, plain):
+    assert units.is_plain_number(text) is plain
