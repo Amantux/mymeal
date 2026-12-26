@@ -50,10 +50,12 @@ def test_a_choice_is_met_by_the_water(text):
 
 @pytest.mark.parametrize("text, stock, reason, said", [
     ("1 l stock or water", [], "made_with_water",
-     "You have no stock, so this would be made with water."),
+     "myMeal found no stock, so this would be made with water."),
+    ("1 l stock or water", [count("Chicken stock", 2)], "made_with_water",
+     "myMeal found no stock, so this would be made with water."),
     ("water or milk, as needed", [], "made_with_water",
-     "You have no milk, so this would be made with water."),
-    # "You have no milk" is not said to somebody who has some
+     "myMeal found no milk, so this would be made with water."),
+    # "found no milk" is not said to somebody who has some
     ("1 l milk or water", [ml("Milk", 200)], "tap_water_assumed",
      "Tap water is assumed."),
 ])

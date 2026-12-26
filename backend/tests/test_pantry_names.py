@@ -231,6 +231,13 @@ def test_a_handful_is_no_more_than_a_bunch():
      "The Meatless Farm Co Mince"),
     # ...which it opens with, in whole words
     ("Silkie Butter", "Silkie", "Butter"),
+    # ...unless that is an everyday word
+    *((f"{word} Butter", word, f"{word} Butter") for word in (
+        "Clover", "Pure", "Just", "This", "Silk", "Ripple", "Beyond")),
+    *((f"{word} Farms Butter", f"{word} Farms", "Butter") for word in (
+        "Clover", "Pure", "Just", "This", "Silk", "Ripple", "Beyond")),
+    ("Beyond Meat Mince", "Beyond Meat", "Beyond Meat Mince"),
+    ("Ripple Foods Milk", "Ripple Foods", "Ripple Foods Milk"),
     ("Old Silk Butter", "Old Silk", "Butter"),
     # a plant that the milk is made of
     ("Sproud Soya Milk", "Sproud Soya", "Sproud Soya Milk"),

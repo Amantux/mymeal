@@ -1241,7 +1241,7 @@ _REASONS = {
         "Tap water is assumed.",
     # ...and for a choice whose other side is not on hand.
     "made_with_water":
-        "You have no {lot}, so this would be made with water.",
+        "myMeal found no {lot}, so this would be made with water.",
 }
 #: How much of a lot's name a sentence repeats.
 _LOT_NAME_LEN = 80

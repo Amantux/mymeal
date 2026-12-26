@@ -144,7 +144,7 @@ _IMITATORS = frozenset({
     "nush", "alpro", "oatly", "flora", "naturli", "sheese", "applewood vegan",
     "schar", "ener g", "good hemp", "koko", "koko dairy free", "minor figures",
     "rude health", "plenish", "provamel", "califia", "califia farms", "silk",
-    "ripple", "so delicious", "kite hill", "forager", "planet oat",
+    "ripple", "ripple foods", "so delicious", "kite hill", "forager", "planet oat",
     "rice dream", "meatless farm", "the meatless farm", "moving mountains",
     "cauldron", "squeaky bean", "field roast", "lightlife", "boca",
     "morningstar", "morningstar farms", "oggs", "just", "just egg", "crackd",
@@ -154,6 +154,10 @@ _IMITATORS = frozenset({
     "nesquik", "naked glory", "becel", "swerve", "milkadamia", "losalt",
     "lo salt",
 })
+#: Those that are everyday words, and open other makers' names: only on their
+#: own. "Clover" is a spread, "Clover Farms" sells butter.
+_ALSO_WORDS = frozenset(
+    {"clover", "pure", "just", "this", "silk", "ripple", "beyond"})
 #: Words that say what the food is, or is not, whoever wrote them in the brand.
 _NOT_A_BRAND = frozenset({
     "vegan", "vegetarian", "veggie", "plant", "based", "dairy", "gluten",
@@ -177,9 +181,10 @@ def without_brand(name: str, brand) -> str:
         return name
     told = " ".join(brand.translate(_QUOTES).split())
     words = food_resolve.normalize_text(told.replace("'", "")).split()
-    if not words or _NOT_A_BRAND & set(words) or any(
-            " ".join(words[:end + 1]) in _IMITATORS
-            for end in range(len(words))):
+    openings = {" ".join(words[:end + 1]) for end in range(len(words))}
+    if len(words) > 1:
+        openings -= _ALSO_WORDS
+    if not words or _NOT_A_BRAND & set(words) or openings & _IMITATORS:
         return name
     left = re.sub(rf"(?<!\w){re.escape(told)}(?:'s)?(?!\w)", " ",
                   " ".join(name.translate(_QUOTES).split()),

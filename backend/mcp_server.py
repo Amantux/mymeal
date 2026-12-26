@@ -252,8 +252,8 @@ def what_can_i_cook() -> list[dict]:
 
 
 def _water_line(item: dict) -> str:
-    """The line, and what the water stands in for: "1 l stock or water: You
-    have no stock, so this would be made with water." """
+    """The line, and what the water stands in for: "1 l stock or water:
+    myMeal found no stock, so this would be made with water." """
     instead = item.get("reason") == "made_with_water"
     return _unchecked_line(item) if instead else item["ingredient"]
 

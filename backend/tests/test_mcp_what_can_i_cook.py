@@ -78,7 +78,7 @@ def test_tap_water_is_assumed_and_not_missing(monkeypatch):
 
 
 def test_water_in_place_of_something_says_so(monkeypatch):
-    said = "You have no stock, so this would be made with water."
+    said = "myMeal found no stock, so this would be made with water."
     (out,) = _tool(monkeypatch, [{
         "name": "Soup", "haveCount": 1, "totalCount": 2, "canMake": True,
         "missing": ["1 l stock or water"],
