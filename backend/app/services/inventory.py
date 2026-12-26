@@ -1720,11 +1720,10 @@ def rank_recipes(recipes: list, on_hand: list[dict],
             lot_fat = {p: pantry_names.fat_in(on_hand[p]["name"]) for p in proven}
             # ("0% fat" is what "fat-free" says.)
             key = _plain_key(named[1])
-            plain_milk = key == "milk" and not fat and not said & pantry_names.MILK_FAT
             proven = frozenset(
                 p for p in proven if p in keyed or variety(p) <= said | (
                     {"fat"} if fat and lot_fat[p] == fat else set()) | (
-                    _FAT_FREE if plain_milk and lot_fat[p] == {0} else set()))
+                    _FAT_FREE if lot_fat[p] == {0} else set()))
             if ground_pepper:
                 proven = frozenset(p for p in proven if _is_seasoning(shelf[p]))
             elif key == "milk" and (fat or said & pantry_names.MILK_FAT):
@@ -1751,8 +1750,9 @@ def rank_recipes(recipes: list, on_hand: list[dict],
             # is milk: 2% is, as skimmed is. For whole milk it takes 3%, for
             # semi-skimmed 1.5 to 2%.
             def fits_milk(fats):
-                return plain_milk or key == "milk" and (
-                    bool(said & {"whole", "full"}) and min(fats) >= 3
+                return key == "milk" and (
+                    not said & pantry_names.MILK_FAT
+                    or bool(said & {"whole", "full"}) and min(fats) >= 3
                     or "semi" in said and 1.5 <= min(fats) <= max(fats) <= 2)
             if fat:
                 proven = frozenset(p for p in proven if pantry_names.bare_percentages(

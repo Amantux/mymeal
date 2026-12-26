@@ -395,6 +395,8 @@ FAT = [
     ("250 ml milk", [("Fat-free milk", 250, "ml")], ENOUGH),
     ("250 ml milk", [("Milk (no fat)", 250, "ml")], ENOUGH),
     ("250 ml milk", [("0% fat milk", 250, "ml")], ENOUGH),
+    ("250 ml milk", [("Zero milk", 250, "ml")], UNKNOWN),
+    ("250 ml milk (2% fat)", [("Fat-free milk", 500, "ml")], UNKNOWN),
     ("250 ml milk", [("Lactose-free milk", 250, "ml")], UNKNOWN),
     ("250 ml milk", [("Fat-free chocolate milk", 250, "ml")], UNKNOWN),
     ("250 ml whole milk", [("Fat-free milk", 500, "ml")], UNKNOWN),
