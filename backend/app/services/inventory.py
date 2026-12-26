@@ -936,12 +936,18 @@ def asks_only_for_tap_water(ing) -> bool:
 
 def named_beyond_water(ing) -> str:
     """The words for a row whose food is stored as "water" although it asks
-    for another one, "rose" being kept as its qualifier; else ""."""
+    for another one, "rose" being kept as its qualifier, or whose line is water
+    and whose note is not ("for cooking, rice"); else ""."""
     food = getattr(getattr(ing, "food", None), "name", "") or ""
-    if not tap_water.is_tap_water(food):
-        return ""
-    return (getattr(ing, "display", "") or "").strip() or " ".join(
+    line = (getattr(ing, "display", "") or "").strip()
+    if not tap_water.is_tap_water(line or food):
+        return line if tap_water.is_tap_water(food) else ""
+    line = line or " ".join(
         [getattr(ing, "qualifier", "") or "", food]).strip()
+    return ", ".join([line, *(
+        beside for beside in _beside_the_line(ing)
+        if beside.lower() not in line.lower()
+        and not tap_water.says_no_other(beside))])
 
 
 def _tap_water(ing) -> str | None:
@@ -1378,12 +1384,11 @@ def rank_recipes(recipes: list, on_hand: list[dict],
     def words_of(pos: int, said: frozenset[str]) -> frozenset[str]:
         """The words of a lot's name, and "dried" when the line says so and
         the food somebody chose for the jar does too. (Nothing is made of a
-        food that is "fresh": foodcore picks that for any jar of "Thyme".) A
-        bunch of it is fresh."""
-        words = _letters(shelf[pos]["name"]) | (
-            states_of_its_key(on_hand[pos]) & said)
-        return words | {"fresh"} if units.canonical_unit(
-            shelf[pos].get("unit") or "") in ("bunch", "sprig") else words
+        food that is "fresh": foodcore picks that for any jar of "Thyme".)
+        What it is counted in says as much as its name: a bunch is fresh."""
+        return _letters(shelf[pos]["name"]) \
+            | _letters(shelf[pos].get("unit") or "") \
+            | (states_of_its_key(on_hand[pos]) & said)
 
     def other_form(pos: int, key: str, said: frozenset[str],
                    keyed: bool) -> bool:

@@ -267,7 +267,16 @@ def test_a_recipe_puts_every_line_but_tap_water_on_the_list(auth_client):
     ({"display": "250 ml water", "food": "Water"}, []),
     ({"food": "Water", "quantity": 250, "unit": "ml"}, []),
     ({"display": "water, for the pan", "freeText": True}, []),
-    ({"display": "250 ml water", "note": "coconut"}, ["water"]),
+    ({"display": "250 ml water", "note": "coconut"}, ["water, coconut"]),
+    ({"display": "250 ml water", "note": "2 eggs"}, ["water, 2 eggs"]),
+    ({"display": "250 ml water", "food": "Water", "note": "for cooking, rice"},
+     ["water, for cooking, rice"]),
+    ({"display": "water, for cooking, rice", "note": "for cooking, rice"},
+     ["water, for cooking, rice"]),
+    ({"display": "250 ml water", "note": "cold", "qualifier": "sparkling"},
+     ["water, sparkling"]),
+    ({"food": "Rose water", "quantity": 5, "unit": "ml", "note": "or lemon"},
+     ["rose water, or lemon"]),
     ({"food": "Rose water", "quantity": 5, "unit": "ml"}, ["rose water"]),
     ({"display": "sparkling water", "food": "Water"}, ["sparkling water"]),
 ])
@@ -304,9 +313,10 @@ def test_water_for_a_food_is_listed_by_every_route(
     for route, body in (("from-recipes", {"recipeIds": [recipe["id"]]}),
                         ("from-mealplan", {"start": today, "end": today})):
         (item,) = listed(route, body)["items"]
-        assert item["display"] == row["display"].removeprefix("500 ml ")
-    assert len(auth_client.get(
-        "/api/v1/plan/ingredients").get_json()["items"]) == 1
+        assert item["display"] == ", ".join(filter(None, (
+            row["display"].removeprefix("500 ml "), row.get("note"))))
+    (told,) = auth_client.get("/api/v1/plan/ingredients").get_json()["items"]
+    assert row.get("note", row["display"]) in told["name"]
 
     monkeypatch.setattr(agent.EdiblClient, "from_settings", classmethod(
         lambda cls: SimpleNamespace(on_hand=lambda: {

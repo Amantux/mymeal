@@ -394,6 +394,34 @@ def test_the_plain_name_of_a_herb_is_the_jar_unless_it_is_a_bunch(herb):
                  [_lot(f"Cooked {herb}")])["quantity"] == "unknown"
 
 
+@pytest.mark.parametrize(
+    "herb", ["Oregano", "Thyme", "Sage", "Rosemary", "Marjoram"])
+@pytest.mark.parametrize("name, unit", [
+    ("Bunch of {}", "g"), ("{} (bunch)", "g"), ("Bunches of {}", "g"),
+    ("Sprig of {}", "g"), ("{} (sprigs)", "g"), ("Chilled {}", "g"),
+    ("Living {}", "g"), ("Potted {}", "g"), ("{} (plant)", "g"),
+    ("{} (pot)", "g"), ("{}", "bunch"), ("{}", "bunches"), ("{}", "sprig"),
+    ("{}", "sprigs"), ("{}", "plant"), ("{}", "pot"), ("{}", "pots"),
+])
+@pytest.mark.parametrize("keyed", [False, True])
+def test_a_herb_that_was_not_dried_is_no_dried_herb(herb, name, unit, keyed):
+    held = _lot(name.format(herb), unit=unit)
+    key = food_reference.food_identity(herb) if keyed else None
+    if key:
+        held["foodIdentity"] = {"foodKey": key[0], "datasetVersion": key[1]}
+
+    for line in (f"1 tsp dried {herb}", f"a pinch of dried {herb}"):
+        got = _line(line.lower(), [held])
+        assert (got["onHand"], got["quantity"]) == (True, "unknown")
+
+
+@pytest.mark.parametrize("name, quantity", [
+    ("Bunch of thyme", "enough"), ("Chilled thyme", "enough"),
+    ("Thyme (pot)", "unknown"), ("Dried thyme (bunch)", "unknown")])
+def test_and_is_a_fresh_one_unless_it_is_a_pot(name, quantity):
+    assert _line("10g fresh thyme", [_lot(name)])["quantity"] == quantity
+
+
 @pytest.mark.parametrize("text, on_shelf", [
     ("300g fresh pasta", "Pasta"), ("300g pasta", "Fresh pasta"),
     ("300g fresh egg tagliatelle", "Egg tagliatelle"),

@@ -360,8 +360,10 @@ expansion replaced it with nothing, and the recipe around it looked complete.
   or by the bunch. The lot says it with its name, by being counted in bunches,
   or, for "dried" only, with its key: foodcore keys any "Thyme" to the fresh
   one, so that word is nobody's. Oregano, thyme, sage, rosemary and marjoram are
-  the exception: their plain name, unless it is a bunch, is near enough for a
-  line that says "dried". Every other plain name means the fresh food;
+  the exception: their plain name is near enough for a line that says "dried",
+  unless the name or the unit says bunch, sprig, chilled, living, potted or
+  plant, which is fresh, or pot, which may be either. Every other plain name
+  means the fresh food;
 - a lot matched **by name** whose name is silent and whose *key* is not: a lot
   called "Rice" and keyed, in this snapshot, to "Rice, white, long-grain,
   cooked" is not 200 g of the rice the line means. The key is not a veto (see

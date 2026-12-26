@@ -55,6 +55,13 @@ _ONLY_FRESH = frozenset({
 #: Herbs whose plain name on the shelf is the jar, unless it is a bunch: near
 #: enough for a line that says "dried", and not for one that says nothing.
 _JARRED = ("oregano", "thyme", "sage", "rosemary", "marjoram")
+#: What a lot is called, or counted in, that was not dried.
+_KEPT_FRESH = frozenset({
+    "bunch", "bunches", "sprig", "sprigs", "chilled", "living", "growing",
+    "potted", "plant", "plants",
+})
+#: A pot may hold either: a plant, or what is sold in a small jar.
+_POT = frozenset({"pot", "pots"})
 
 #: food -> words of strength, grade, cut or plain colour that leave it that
 #: food. Not here on purpose: sweetened, smoked, vegan, reduced-fat, flavoured.
@@ -162,11 +169,16 @@ def may_be_dried(text: str) -> bool:
     return _names_one_of(text, SOLD_DRIED + _FRESH_OR_NOT)
 
 
-def _form(text: str, words: frozenset[str]) -> str | None:
+def _form(text: str, words: frozenset[str],
+          kept_fresh: frozenset[str] = frozenset()) -> str | None:
     """"fresh", "dried", or None when neither the words nor the name says."""
     if "fresh" in words:
         return "fresh"
-    if words & _DRY or _names_one_of(text, SOLD_DRIED):
+    if words & _DRY:
+        return "dried"
+    if words & kept_fresh:
+        return "fresh"
+    if _names_one_of(text, SOLD_DRIED):
         return "dried"
     return None
 
@@ -182,10 +194,11 @@ def another_form(line: str, said: frozenset[str], lot: str,
         said |= {"fresh"}
     if "fresh" in said and said & _DRY:
         return False            # "dried thyme, or fresh": either will do
-    wants, has = _form(line, said), _form(lot, held)
+    wants, has = _form(line, said), _form(lot, held, _KEPT_FRESH)
     if wants is None and has == "fresh" and said & _ONLY_FRESH:
         return False
-    if wants == "dried" and has is None and _names_one_of(line, _JARRED):
+    if wants == "dried" and has is None and _names_one_of(line, _JARRED) \
+            and not held & _POT:
         return False
     return wants != has
 

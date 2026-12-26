@@ -11,14 +11,15 @@ whether to hit Update — not for developers reading a diff.
   jar just says "Thyme" and the recipe asks for fresh thyme, myMeal says that it
   cannot tell. To settle it, name the item "Fresh thyme" or "Dried thyme" in
   Edibl. For *dried* oregano, thyme, sage, rosemary or marjoram, the plain name
-  is enough, unless you keep it as a bunch.
+  is enough, unless you keep it as a bunch, a plant or a pot.
 - **Tap water stays off your shopping list**, whether it comes from a recipe, a
   meal plan or the assistant. The recipe still shows it, and water you add
   yourself stays. Sparkling, coconut, rose and orange blossom water, and ice,
   are still listed, now under their own names instead of just "water".
 - "Ice water" and "ice-cold water" in a recipe count as tap water.
 - A line with water and also something to buy, such as "500 ml water to boil 200 g
-  pasta", stays on the list whole.
+  pasta", stays on the list whole. So does water with a note such as "for cooking,
+  rice".
 - "1 bottle of water" is listed as "water", not as "of water".
 
 ## 1.2.75

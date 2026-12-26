@@ -19,9 +19,8 @@ from .inventory import asks_only_for_tap_water, named_beyond_water
 
 def _ingredient_name(ing) -> str:
     """Prefer the canonical food name; fall back to the free-text display."""
-    if ing.food and ing.food.name:
-        return named_beyond_water(ing) or ing.food.name
-    return (ing.display or "").strip()
+    return named_beyond_water(ing) or getattr(ing.food, "name", "") \
+        or (ing.display or "").strip()
 
 
 def _unit_name(ing) -> str:
