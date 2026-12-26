@@ -62,6 +62,20 @@ def test_a_line_that_was_not_checked_says_why(monkeypatch):
         "1 batch Glaze: This links to a recipe that has no ingredients yet."]
 
 
+def test_tap_water_is_assumed_and_not_missing(monkeypatch):
+    (out,) = _tool(monkeypatch, [{
+        "name": "Rice", "haveCount": 1, "totalCount": 3, "canMake": False,
+        "missing": ["500 ml water", "1 tsp salt"],
+        "ingredients": [
+            {**_line("500 ml water", "enough", on_hand=False),
+             "basis": "assumed"},
+            _line("1 tsp salt", "short", on_hand=False),
+            _line("200 g rice", "enough")]}])
+
+    assert (out["missing"], out["assumed"], out["amountNotChecked"]) == (
+        ["1 tsp salt"], ["500 ml water"], [])
+
+
 def test_everything_on_hand_and_not_enough_of_one_is_not_makeable(monkeypatch):
     """The case this file opens with. 3/3 on hand and nothing missing is not
     "you can cook this": the tool repeats the matcher's `canMake`, and never

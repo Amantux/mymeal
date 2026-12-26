@@ -657,10 +657,11 @@ def suggest():
     ``missingCount``, ``coverage``, ``missing``) and adds ``canMake``,
     ``shortCount``, ``unknownCount`` and a per-line ``ingredients`` list —
     ``{ingredient, onHand, matchedOn: identity|name|null, quantity:
-    enough|short|unknown, basis: compared|no_amount_required|null, shortBy:
+    enough|short|unknown, basis: compared|no_amount_required|assumed|null, shortBy:
     {quantity, unit}|null, reason, reasonText}``. ``unknown`` means the amounts could not be
     compared; it is never ``enough``, and ``reason`` (a short code) and
-    ``reasonText`` (a sentence for the user) say why. A line that states no amount is ``enough``
+    ``reasonText`` (a sentence for the user) say why. Tap water is ``assumed``:
+    ``enough`` without being on hand. A line that states no amount is ``enough``
     when the food is on hand, and says so in ``basis``. See
     ``services.inventory``.
 

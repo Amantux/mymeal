@@ -28,6 +28,8 @@ HELD = (True, "enough", "no_amount_required")
 SHORT = (True, "short", "compared")
 EMPTY = (True, "short", None)
 UNKNOWN = (True, "unknown", None)
+#: Tap water, whatever the lot that matched holds.
+ASSUMED = (True, "enough", "assumed")
 ABSENT = (False, "short", None)
 
 EGG = [("Eggs", 1, "count")]
@@ -384,9 +386,9 @@ SPOONFULS = [
 VARIETIES = [
     ("200 g chocolate", [("Hot chocolate", 500, "g")], UNKNOWN),
     ("250 g milk", [("Malted milk", 500, "g")], UNKNOWN),
-    ("200 g water", [("Tonic water", 500, "g")], UNKNOWN),
-    ("200 g water", [("Water, tonic", 500, "g")], UNKNOWN),
-    ("200 g water", [("Sea water", 500, "g")], UNKNOWN),
+    ("200 g water", [("Tonic water", 500, "g")], ASSUMED),
+    ("200 g water", [("Water, tonic", 500, "g")], ASSUMED),
+    ("200 g water", [("Sea water", 500, "g")], ASSUMED),
     ("200 g salt", [("Fine sea salt", 500, "g")], ENOUGH),
     ("200 g cheddar", [("Vegan cheddar", 500, "g")], UNKNOWN),
     ("200 g cheddar", [("Cheddar (vegan)", 500, "g")], UNKNOWN),

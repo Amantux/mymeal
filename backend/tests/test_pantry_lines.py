@@ -92,7 +92,9 @@ def test_the_same_line_declared_prose_is_never_better_off(
     got = _verdict(_row(written, quantity=0, unit=None, free_text=True), stock)
     saved = _row(written).ingredients[0]
 
-    if not saved.quantity and saved.unit is None:
+    if got[2] == "assumed":
+        assert "water" in written
+    elif not saved.quantity and saved.unit is None:
         assert got == verdict
     else:
         assert got[1] != "enough"

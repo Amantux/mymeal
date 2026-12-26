@@ -84,7 +84,8 @@ TOOLS = [
         "'short' needs more (see shortBy) and 'unknown' means the amount could "
         "not be checked — never describe an unknown as enough. Each unknown "
         "line has a reasonText: tell the user that reason, because it says what "
-        "would settle it. A line that "
+        "would settle it. A line with basis 'assumed' is tap water: it is "
+        "listed as missing from the inventory and is not needed. A line that "
         "states no amount ('salt, to taste') is enough when the item is on hand "
         "(basis: no_amount_required).",
         "parameters": {"type": "object", "properties": {}},

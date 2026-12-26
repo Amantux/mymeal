@@ -212,7 +212,8 @@ def what_can_i_cook() -> list[dict]:
     `canMake` is the answer; `missing` is not on hand, `notEnough` is on hand
     in too small an amount, and `amountNotChecked` could not be checked — which
     is not the same as enough. Each of those says why, and what would settle it:
-    pass that on to the user.
+    pass that on to the user. `assumed` (only when there is any) is tap water:
+    not in the inventory, and taken to be there.
     """
     data = _post("/ai/suggest", {"limit": 5})
     if data.get("ediblAvailable") is False:
@@ -221,6 +222,8 @@ def what_can_i_cook() -> list[dict]:
     out = []
     for s in data.get("suggestions", []):
         lines = [i for i in s.get("ingredients", []) if i.get("onHand")]
+        assumed = [i["ingredient"] for i in s.get("ingredients", [])
+                   if i.get("basis") == "assumed"]
         out.append(
             {
                 "name": s["name"],
@@ -231,12 +234,13 @@ def what_can_i_cook() -> list[dict]:
                 # or the amounts could not be checked".
                 "canMake": bool(s.get("canMake")),
                 "haveOnHand": f"{s['haveCount']}/{s['totalCount']}",
-                "missing": s.get("missing", []),
+                "missing": [m for m in s.get("missing", []) if m not in assumed],
                 "notEnough": [_short_line(i) for i in lines
                               if i.get("quantity") == "short"],
                 "amountNotChecked": [_unchecked_line(i)
                                      for i in s.get("ingredients", [])
                                      if i.get("quantity") == "unknown"],
+                **({"assumed": assumed} if assumed else {}),
             }
         )
     return out or [{"message": "No recipes to match — add some first."}]

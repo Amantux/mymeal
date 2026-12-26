@@ -263,6 +263,21 @@ def test_speech_does_not_call_a_short_or_unchecked_recipe_makeable():
                     "I couldn't check the amount of 1.")
 
 
+def test_speech_does_not_count_tap_water_as_missing():
+    """It is not on hand, and it is not wanted: 2 of 4 on hand and one of the
+    four is water, one is not there, one is short."""
+    said = _spoken(
+        haveCount=2, totalCount=4, missingCount=2, canMake=False, shortCount=2,
+        unknownCount=0, ingredients=[
+            {"onHand": False, "quantity": "enough", "basis": "assumed"},
+            {"onHand": False, "quantity": "short", "basis": None},
+            {"onHand": True, "quantity": "short", "basis": "compared"},
+            {"onHand": True, "quantity": "enough", "basis": "compared"}])
+
+    assert said == ("You could make Pancakes — you have 3 of 4 ingredients. "
+                    "There isn't enough of 1 of them.")
+
+
 def test_speech_says_why_it_could_not_check():
     said = _spoken(canMake=False, shortCount=0, missingCount=0, unknownCount=2,
                    ingredients=[

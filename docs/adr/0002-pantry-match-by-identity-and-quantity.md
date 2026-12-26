@@ -48,9 +48,9 @@ object with a string name is skipped.
 | `onHand` | boolean | Some lot of this food is in stock, in any amount. |
 | `matchedOn` | `"identity"` \| `"name"` \| `null` | How the lot was matched; `null` when not on hand. `identity` only if every lot counted was matched by key. |
 | `quantity` | `"enough"` \| `"short"` \| `"unknown"` | Three states. `unknown` is never `enough`, and one `unknown` withholds `canMake`. |
-| `basis` | `"compared"` \| `"no_amount_required"` \| `null` | Why `quantity` is what it is. `compared`: amounts were compared (`enough` or `short`). `no_amount_required`: the line asks for no amount, or for no more than a pinch — every word of it names the food (or both foods of "salt and pepper"), or a grade of it, or says how it is prepared or what it is for ("salt, to taste", "a pinch of salt"; not "two dozen eggs", not "a pound of butter") — and the food is on hand — `enough` with nothing compared; it does not count toward `unknownCount` and does not block `canMake`. `null`: nothing was compared (`unknown`, or not on hand). |
+| `basis` | `"compared"` \| `"no_amount_required"` \| `"assumed"` \| `null` | Why `quantity` is what it is. `compared`: amounts were compared (`enough` or `short`). `no_amount_required`: the line asks for no amount, or for no more than a pinch — every word of it names the food (or both foods of "salt and pepper"), or a grade of it, or says how it is prepared or what it is for ("salt, to taste", "a pinch of salt"; not "two dozen eggs", not "a pound of butter") — and the food is on hand — `enough` with nothing compared; it does not count toward `unknownCount` and does not block `canMake`. `assumed`: tap water, `enough` in any amount without being on hand. `null`: nothing was compared (`unknown`, or not on hand). |
 | `shortBy` | `{quantity: number, unit: string}` \| `null` | How much is missing, in the recipe's unit — the pack's, for a line that gives the size of a pack. `null` unless `short` with an amount to state. |
-| `reason` | string \| `null` | A code for why the line is `unknown`; `null` for every other line. `line_not_understood`, `amount_unclear`, `linked_recipe_amount`, `linked_recipe_empty`, `past_its_date`, `which_food`, `may_not_match`, `different_form`, `no_amount_in_edibl`, `cannot_compare`, `may_be_short`. |
+| `reason` | string \| `null` | A code for why the line is `unknown`; `null` for every other line but one: `tap_water_assumed`, on an `enough` whose `basis` is `assumed`. `line_not_understood`, `amount_unclear`, `linked_recipe_amount`, `linked_recipe_empty`, `past_its_date`, `which_food`, `may_not_match`, `different_form`, `no_amount_in_edibl`, `cannot_compare`, `may_be_short`. |
 | `reasonText` | string \| `null` | The same as a sentence for the user, naming the lot as Edibl does: "You have Lurpak Spreadable, but myMeal can't tell which food it is. Choose its food in Edibl." |
 
 Per recipe, beside the unchanged presence fields (`haveCount`, `totalCount`,
@@ -90,7 +90,8 @@ oil"); something cooked asked for by its raw name or the other way round; meat
 bought on the bone against boneless by weight; sauces by the cup that FoodCore
 publishes no weight for (oyster sauce, mayonnaise); "bacon" against rashers;
 red chilli for green; tomato paste against purée; a second brand in the name
-("Arla Cravendale Milk"); and any line that lists water, which nobody stocks.
+("Arla Cravendale Milk"). (Water no longer does, see below. Assuming it moved
+none of these numbers: the one recipe that lists it has other lines that block.)
 
 ## Decisions
 
@@ -110,6 +111,18 @@ product's own `brand`, as whole words, once. Not when nothing would be left
 of imitations ("Violife Mozzarella" is not mozzarella). That list cannot be
 complete; a maker it lacks, whose label does not say "vegan" either, is the
 known way for this rule to be wrong. No brand recorded, nothing removed.
+
+**Tap water is always there** (`services/tap_water.py`). Nobody records it, and a
+recipe that lists it could otherwise never be made. A line that asks for plain
+water — cold, warm, boiling, iced, "as needed", "for the pasta" — is `enough` in
+any amount, `basis: "assumed"`. So is a choice with water on one side ("water or
+stock"). Every word has to be on a closed list, as everywhere else: coconut,
+tonic, sparkling, mineral and rose water, water kept from cooking, water by the
+bottle and ice are not it, nor is a line with anything else to buy on it. It is
+*not* on hand: `haveCount`, `coverage` and `missing` are about the pantry and
+report it as they always have, so `canMake` can now be true with a coverage
+below 1. Shopping lists do not read any of this; a recipe's water goes on them,
+as before.
 
 **Every `unknown` says why.** A code for programs, and a sentence that names the
 lot and, where there is one, the thing to do. The matcher writes it once; the

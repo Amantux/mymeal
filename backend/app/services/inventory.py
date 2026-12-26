@@ -29,6 +29,10 @@ of evidence and a screen that shows one should be able to say so.
 ``unknown`` is not a politer ``enough``. A recipe is ``canMake`` only when every
 ingredient is ``enough``; one ``unknown`` withholds it.
 
+Plain tap water is the one food nobody stocks and every kitchen has: a line that
+asks for it (``tap_water``) is ``enough`` with ``basis: "assumed"``, and still not
+"on hand".
+
 Each ``unknown`` line carries a ``reason`` (a code) and a ``reasonText`` (a
 sentence for the user). Each ``enough`` says on what grounds (``basis``), because one ``enough`` is not a comparison
 at all: a line that states no amount ("salt, to taste", "olive oil, for
@@ -66,7 +70,7 @@ from functools import lru_cache
 from types import SimpleNamespace
 from typing import NamedTuple
 
-from . import food_reference, food_resolve, pantry_names, units
+from . import food_reference, food_resolve, pantry_names, tap_water, units
 from .components import (component_multiplier, component_unit_is_multiple,
                          iter_leaf_ingredients, iter_recipe_tree)
 
@@ -913,6 +917,31 @@ def _keys_of_food(ing, name: str) -> frozenset[str]:
     return frozenset({key, *map(_plain_key, food_resolve.aliases_of(food))})
 
 
+def _is_tap_water(ing) -> bool:
+    """Whether tap water is all this row asks for, or one side of a choice it
+    leaves open: "1 cup water or stock". The other side has to be one food the
+    lexicon lists, so that "flour and salt or water" is not taken for one."""
+    text = (getattr(ing, "display", "") or "").strip()
+    if "water" not in text.lower():
+        return False
+    # The row's other fields can still say that it is another water.
+    food = getattr(getattr(ing, "food", None), "name", "") or ""
+    if not _letters(food) <= _letters(text) or not all(
+            beside.lower() in text.lower() or tap_water.says_no_other(beside)
+            for beside in _beside_the_line(ing)):
+        return False
+    if tap_water.is_tap_water(text):
+        return True
+    sides = re.split(r",?\s+or\s+", text, flags=re.IGNORECASE)
+    if len(sides) != 2 or not any(map(tap_water.is_tap_water, sides)):
+        return False
+    other = units.parse_line(sides[tap_water.is_tap_water(sides[0])])
+    if other["prefix"] or other["alt"]:
+        return False
+    named = _named_food(_unexplained(other["rest"]), True)
+    return bool(named) and named[0]
+
+
 def _line_words(ing) -> frozenset[str]:
     """Every word written on a row, whatever it is there for."""
     food = getattr(ing, "food", None)
@@ -1175,7 +1204,7 @@ def _assess(need: _Need, lots: list[tuple], claimed: dict[int, float],
     return "short", max(round(missing, 3), 0.001), missing / need_qty, None
 
 
-#: Why a line is ``unknown``: a code for a program, a sentence for a person.
+#: Why a line is ``unknown``, or ``enough`` with no lot: a code for a program, a sentence for a person.
 #: ``{lot}`` is the lot in the way, by the name its household gave it.
 _REASONS = {
     "line_not_understood":
@@ -1205,6 +1234,9 @@ _REASONS = {
         "line's.",
     "may_be_short":
         "You have {lot}, but it may not be enough.",
+    # The one that is given for an ``enough``.
+    "tap_water_assumed":
+        "Tap water is assumed.",
 }
 #: How much of a lot's name a sentence repeats.
 _LOT_NAME_LEN = 80
@@ -1229,7 +1261,7 @@ class _Verdict(NamedTuple):
     short_by: float | None
     unit: str | None
     fraction: float
-    #: ``(code, sentence)`` for a line that is ``unknown``.
+    #: ``(code, sentence)`` for a line that is ``unknown`` or assumed.
     reason: tuple[str, str] | None = None
 
 
@@ -1540,6 +1572,12 @@ def rank_recipes(recipes: list, on_hand: list[dict],
                 verdict = _both(verdict, [
                     judge(half, _need(half, 1.0), claimed, loose)
                     for half in halves])
+            if verdict.state != "enough" and _is_tap_water(ing):
+                # Whether a lot is on hand is left as it was: the presence
+                # fields are about the pantry, and this is not in it.
+                verdict = verdict._replace(
+                    state="enough", basis="assumed", short_by=None,
+                    fraction=0.0, reason=_reason("tap_water_assumed", None))
             judged.append((ing, verdict))
         judged += [(ing, judge(ing, _UNKNOWABLE, claimed, loose)._replace(
             state="unknown", basis=None, short_by=None, fraction=0.0,
@@ -1584,9 +1622,8 @@ def rank_recipes(recipes: list, on_hand: list[dict],
     # (each short line's missing fraction; 1 for a line not on hand). Name and
     # id make it total, so the same inputs always give the same order.
     #
-    # `canMake` is spelled out though the three terms after it already imply
-    # it (it IS full coverage with nothing short and nothing unknown): the
-    # first promise this ranking makes should not rest on a derivation.
+    # `canMake` is a term of its own because coverage does not imply it: tap
+    # water is assumed and still not on hand.
     scored.sort(key=lambda s: (
         not s["canMake"], -s["coverage"], s["shortCount"], s["unknownCount"],
         round(s["_shortfall"], 6), (s["name"] or "").lower(),
