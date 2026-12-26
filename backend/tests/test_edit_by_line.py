@@ -1,6 +1,9 @@
 """A recipe edited by a client that only knows its lines (#137): what stood
 beside a line is kept, or the answer says that it went, and nothing is guessed.
 """
+import json
+import re
+
 import httpx
 import mcp_server
 import pytest
@@ -95,7 +98,7 @@ def test_lines_sent_back_unchanged_change_nothing(book):
     (OAT, "100 g milk chocolate", (None, "", "", None)),
     (OAT, "3 cups skimmed milk", ("oat milk", "", "", None)),
     (BUTTER, "2 cups butter, softened", ("butter", "vegan", "", None)),
-    (BUTTER, "1 cup buttr", (None, "vegan", "", None)),
+    (BUTTER, "1 cup buttr", (None, "", "", None)),      # may be anything
     ({**BUTTER, "note": "from the farm shop"}, "2 tbsp olive oil",
      (None, "", "from the farm shop", None)),
     (BUTTER, "2 tbsp peanut butter", (None, "", "", None)),
@@ -226,19 +229,183 @@ def test_which_old_row_a_line_stands_for(book, old, new, notes):
     ([PEANUTS, RICE], ["1 cup rice"] * 3),
     ([PEANUTS, PLAIN, SALT], ["5 cups rice", "1 tsp salt", "6 cups rice"]),
     ([SALT, PEANUTS], ["2 cups rice", "1 tsp salt", "1 lemon", "3 cups rice"]),
-    ([BUTTER, PEANUTS], ["2 eggs", "1 lemon"]),
+    ([BUTTER, PEANUTS], ["2 eggs", "1 zorblax"]),
     ([PEANUTS, PLAIN, SALT], ["3 cups rice", "4 cups rice"]),
-    ([PEANUTS], ["2 eggs", "1 lemon"]),
+    ([PEANUTS], ["2 zorblax", "1 lemon"]),
 ])
 def test_when_two_could_be_meant_nothing_is_saved(book, old, new):
     recipe = book.new(*old)
     before = book.rows(recipe["id"])
     said = book.put(recipe, *map(line, new), status=422)["error"]
-    assert said.startswith("Nothing was saved") and "'1 cup rice' (note 'with peanuts')" in said
+    assert said.startswith("Nothing was saved") and """'1 cup rice' with note "with peanuts\"""" in said
     assert any(f"'{text}'" in said for text in new)
     assert book.rows(recipe["id"]) == before                   # not one id moved
     versions = book.client.get(f"{_API}/{recipe['id']}/versions").get_json()
     assert versions["items"] == []
+
+    # Whoever does what it says is not refused again, and gets what they said.
+    for note in ("with peanuts", ""):
+        fixed = [follow(said, text, note=note) for text in new]
+        assert fixed != list(map(line, new))
+        again = book.new(*old, name="Again")
+        got = book.put(again, *fixed)["ingredients"]
+        for sent, row in zip(fixed, got):
+            assert row["display"] == sent["display"]
+            assert row["note"] == sent.get("note", row["note"])
+
+
+def follow(refusal, text, **what):
+    """The line `text` as a refusal says to send it, with `what` in its fields."""
+    asked = refusal.split("the old lines")[1].split(" stands for")[0]
+    if f"'{text}'" not in asked:
+        return line(text)
+    like = json.loads(re.search(r"like (\{.*?\})", refusal)[1])
+    assert "display" in like and len(like) > 1
+    assert set(like) <= {"display", "note", "qualifier", "food", "refRecipeId"}
+    return {**like, "display": text, **{k: v for k, v in what.items() if k in like}}
+
+
+def test_two_links_that_could_be_meant(book):
+    sauce, mix = (book.new(line("100 g peanuts"), name=name) for name in ("Peanut sauce", "Mix"))
+    recipe = book.new(line("1 batch of it", refRecipeId=sauce["id"]), SALT,
+                      line("2 batches of it", refRecipeId=mix["id"]))
+    said = book.put(recipe, line("4 batches of it"), line("1 tsp salt"), status=422)["error"]
+    assert f"refRecipeId \"{sauce['id']}\" (the recipe 'Peanut sauce')" in said
+    assert " id" not in said.replace("refRecipeId", "")          # nobody sees those
+    got = book.put(recipe, follow(said, "4 batches of it", refRecipeId=mix["id"]),
+                   line("1 tsp salt"))
+    assert got["ingredients"][0]["refRecipe"]["name"] == "Mix"
+
+
+def test_neighbours_that_were_both_replaced_need_no_partner(book):
+    recipe = book.new(SALT, BUTTER, PEANUTS)
+    got = book.put(recipe, line("1 tsp salt"), line("2 eggs"), line("1 lemon"))
+    assert [beside(r) for r in got["ingredients"][1:]] == [(None, "", "", None)] * 2
+    assert got["ingredientChanges"] == {"kept": [], "removed": [
+        "the line '1 cup butter' (variety 'vegan')",
+        "the line '1 cup rice' (note 'with peanuts')"]}
+
+
+def test_a_line_that_was_split_stays_in_its_part(book):
+    top = {"section": "Top"}
+    recipe = book.new({**RICE, **top}, {**SALT, **top}, line("2 cups milk", section="Base"),
+                      line("1 cup milk", **top))
+    got = book.put(recipe, *map(line, (
+        "1 cup rice", "1 cup rice", "3 cups rice", "1 tsp salt", "2 cups milk",
+        "1 cup milk", "9 cups milk", "2 eggs")))
+    assert [r["section"] for r in got["ingredients"]] == ["Top"] * 4 + ["Base", "Top", "", ""]
+
+
+@pytest.mark.parametrize("field", ["variety", "link", "notes"])
+def test_a_field_that_does_not_exist_is_named(book, field):
+    recipe = book.new(BUTTER)
+    said = book.put(recipe, line("1 cup butter", **{field: ""}), status=422)["error"]
+    assert f"no field '{field}'" in said and '"qualifier" (the variety)' in said
+    for name in re.findall(r'"(\w+)"', said):
+        book.put(recipe, line("1 cup butter", **{name: "1 cup butter" if name == "display" else ""}))
+    row = book.rows(recipe["id"])[0]
+    book.put(recipe, {**row, "food": "butter", "unit": "cup"})   # as the API answers it
+
+
+@pytest.mark.parametrize("rows", ["1 cup rice", ["1 cup rice"], [line("2 eggs"), None], {"a": 1}])
+def test_what_is_no_list_of_rows_is_refused(book, rows):
+    recipe = book.new(PEANUTS)
+    url = f"{_API}/{recipe['id']}"
+    vid = book.client.post(f"{url}/versions", json={"label": "x"}).get_json()["id"]
+    for send, to in ((book.client.put, url), (book.client.post, _API),
+                     (book.client.put, f"{url}/versions/{vid}")):
+        got = send(to, json={"name": "Dish", "ingredients": rows})
+        assert got.status_code == 400 and '{"display": "1 cup rice"}' in got.get_json()["error"]
+    assert beside(book.rows(recipe["id"])[0])[2] == "with peanuts"
+
+
+# --- what was said about another food ----------------------------------------
+
+@pytest.mark.parametrize("was, now, stays, gone", [
+    ("dairy-free", "200 g cheddar", "", "dairy-free"),
+    ("dairy-free, with peanuts", "200 g cheddar", "with peanuts", "dairy-free"),
+    ("chopped; vegan\nin a bowl", "2 eggs", "chopped, in a bowl", "vegan"),
+    ("without peanuts", "2 eggs", "", "without peanuts"),
+    ("free from nuts", "2 eggs", "", "free from nuts"),
+    ("optional", "200 g cheddar", "", "optional"),
+    ("free-range", "2 eggs", "free-range", ""),
+    ("not vegan", "2 eggs", "not vegan", ""),
+    ("with peanuts", "2 eggs", "with peanuts", ""),
+    ("ohne Milch", "2 eggs", "", "ohne Milch"),
+    # Not a food myMeal knows: it may be another one.
+    ("nut-free", "2 EL Erdnussbutter", "", "nut-free"),
+    # The same food: still true.
+    ("dairy-free", "300 ml milk", "dairy-free", ""),
+])
+def test_a_claim_about_the_old_food_does_not_move_to_another(book, was, now, stays, gone):
+    recipe = book.new({"display": "250 ml milk", "food": "milk", "note": was})
+    got = book.put(recipe, line(now))
+    assert got["ingredients"][0]["note"] == stays
+    changes = got["ingredientChanges"]
+    assert any(f"note '{gone}' of '250 ml milk'" in said for said in changes["removed"]) == bool(gone)
+    assert any(said.startswith("note '") for said in changes["kept"]) == bool(stays)
+
+
+def test_a_claim_that_warns_in_the_same_breath_is_asked_about(book):
+    recipe = book.new({"display": "250 ml milk", "food": "milk",
+                       "note": "dairy-free with peanuts"})
+    said = book.put(recipe, line("200 g cheddar"), status=422)["error"]
+    assert '"dairy-free with peanuts" is still true' in said
+    like = json.loads(re.search(r"like (\{.*?\})", said)[1])
+    book.put(recipe, {**like, "note": "with peanuts"})
+    assert book.panel(recipe["id"]) == {"milk": "contains", "peanuts": "contains"}
+
+
+def test_a_variety_that_claims_goes_with_a_food_nobody_knows(book):
+    recipe = book.new({"display": "1 cup spread", "food": "spread", "qualifier": "vegan"}, SALT,
+                      {"display": "1 cup jam", "food": "jam", "qualifier": "strawberry"})
+    got = book.put(recipe, line("1 cup zorblax"), line("1 tsp salt"), line("1 cup quux"))
+    assert [r["qualifier"] for r in got["ingredients"]] == ["", "", "strawberry"]
+    assert "variety 'vegan' of '1 cup spread', because '1 cup zorblax' may be another food" in (
+        got["ingredientChanges"]["removed"])
+
+
+def test_a_replaced_line_never_says_less_than_it_would_alone(app, book):
+    from app.api.recipes import panel_states
+
+    olds = ("250 ml milk", "1 cup butter", "2 eggs", "100 g peanuts", "1 cup zorblax")
+    notes = ("dairy-free", "vegan", "nut-free, chopped", "optional", "gluten-free or not",
+             "suitable for vegetarians", "no eggs", "may contain nuts", "plant-based milk",
+             "free of milk and with sesame", "(vegan) melted", "egg free/dairy free")
+    news = ("200 g cheddar", "3 large eggs", "50 g walnuts", "200 g flour", "2 EL Milch",
+            "1 cup quux", "1 cup peanut butter", "100 g prawns")
+    weaker, stayed, refused = [], 0, 0
+    with app.app_context():
+        for old in olds:
+            for note in notes:
+                rows = [{"display": old, "note": note, "food": ""}]
+                for new in news:
+                    if "eggs" in old and "eggs" in new:
+                        continue                     # the same food
+                    try:
+                        got = ingredient_rows.merge(
+                            rows, [line(new)], lambda _: False, panel_states)
+                    except ingredient_rows.Unclear:
+                        refused += 1
+                        continue
+                    kept = got.rows[0].get("note", "")
+                    stayed += bool(kept)
+                    alone, now = panel_states(new, ""), panel_states(new, kept)
+                    if any(now[key] < state for key, state in alone.items()):
+                        weaker.append((old, note, new, kept))
+                    # Nothing goes unsaid.
+                    assert kept == note or any(note[:3] in s or "because" in s
+                                               for s in got.changes["removed"])
+    assert weaker == []
+    assert stayed > 50 and refused < 100
+
+
+def test_a_food_that_is_not_known_any_more_is_named(book):
+    recipe = book.new({"display": "2 tbsp peanut butter", "food": "peanut butter"})
+    got = book.put(recipe, line("2 EL Erdnussbutter"))
+    assert got["ingredientChanges"]["removed"] == [
+        "food 'peanut butter' of '2 tbsp peanut butter', because myMeal does not know "
+        "what food '2 EL Erdnussbutter' is"]
 
 
 def test_an_id_settles_it(book):
@@ -343,7 +510,8 @@ def test_what_the_editor_sends_is_not_looked_at(book, monkeypatch):
     for edit in ({}, {"note": ""}, {"food": "tofu"}, {"line": " (local)"}, {"quantity": "7"}):
         sent = editor(book.client, "loaded", book.rows(recipe["id"]), edit=edit)["payload"]
         same = [dict(row) for row in sent]
-        assert ingredient_rows.merge([PEANUTS], sent, None) == (same, None)
+        assert ingredient_rows.merge(
+            [PEANUTS, {"display": "x", "refRecipeId": "y"}], sent, None, None) == (same, None)
         got = book.put(recipe, *sent)
         assert "ingredientChanges" not in got
         # As a new recipe with the same rows, which there is nothing to keep for.
@@ -355,16 +523,39 @@ def test_a_complete_row_among_lines_is_not_looked_at_either(book):
     sauce = book.new(line("100 g peanuts"), name="Peanut sauce")
     recipe = book.new(PEANUTS, PLAIN, line("1 batch sauce", refRecipeId=sauce["id"]), SALT)
     whole = {"food": "", "note": "", "qualifier": "", "section": ""}
-    book.put(recipe, line("5 cups rice", **whole), line("6 cups rice", **whole),
+    got = book.put(recipe, line("5 cups rice", **whole), line("6 cups rice", **whole),
              line("7 cups rice", **whole), line("1 batch sauce", **whole), line("2 tsp salt"))
     rows = book.rows(recipe["id"])
-    assert [beside(r)[2:] for r in rows] == [("", None)] * 5
+    # (It does not say that the link is gone, so that is kept, and told.)
+    assert [beside(r)[2:] for r in rows] == [("", None)] * 3 + [("", "Peanut sauce"), ("", None)]
     assert beside(rows[4])[0] == "salt"
+    assert got["ingredientChanges"]["kept"] == [
+        "link to the recipe 'Peanut sauce' on '1 batch sauce'"]
+    whole["refRecipeId"] = None
+    got = book.put(recipe, line("1 batch sauce", **whole))
+    assert got["ingredients"][0]["refRecipe"] is None
+
+
+def test_a_row_that_leaves_out_its_part_stays_in_it(book):
+    recipe = book.new({**PEANUTS, "section": "Top"})
+    got = book.put(recipe, line("2 cups rice", note="", qualifier="", food="rice"))
+    assert got["ingredients"][0]["section"] == "Top"
+
+
+def test_a_row_need_not_speak_of_links_where_there_is_none():
+    row = line("2 cups milk", note="", qualifier="", section="", food="")
+    assert ingredient_rows.merge([OAT], [row], None, None) == ([row], None)
+
+
+@pytest.mark.parametrize("one", ["food", "foodId", "refRecipeId"])
+def test_a_food_may_be_said_in_any_of_its_forms(one):
+    row = line("2 cups milk", note="", qualifier="", section="", **{one: "x"})
+    assert ingredient_rows.merge([OAT], [row], None, None) == ([row], None)
 
 
 @pytest.mark.parametrize("old", [None, [], ["1 cup rice", None]])
 def test_an_experiment_that_held_no_rows_has_nothing_to_keep(old):
-    assert ingredient_rows.merge(old, [line("1 cup rice")], None) == (
+    assert ingredient_rows.merge(old, [line("1 cup rice")], None, None) == (
         [line("1 cup rice")], None)
 
 
@@ -387,7 +578,7 @@ def test_only_what_the_line_does_not_say_is_told(book):
 
 @pytest.mark.parametrize("sent", [[], None, "rice", ["1 cup rice"], [None]])
 def test_what_is_no_list_of_rows_is_passed_on(sent):
-    assert ingredient_rows.merge([PEANUTS], sent, None) == (sent, None)
+    assert ingredient_rows.merge([PEANUTS], sent, None, None) == (sent, None)
 
 
 def test_no_more_is_read_than_can_be_stored(book):
@@ -429,6 +620,10 @@ def test_an_assistant_is_told_when_it_is_not_clear(book, mcp):
     said = mcp("update_recipe", recipe["id"], ingredients=["5 cups rice"])
     assert "Nothing was saved" in said and "with peanuts" in said
     assert len(book.rows(recipe["id"])) == 2
+    said = mcp("update_recipe", recipe["id"],
+               ingredients=[follow(said, "5 cups rice", note="with peanuts")])
+    assert "Updated" in said
+    assert book.panel(recipe["id"]) == {"peanuts": "contains"}
 
 
 def test_an_assistant_can_remove_a_note(book, mcp):
