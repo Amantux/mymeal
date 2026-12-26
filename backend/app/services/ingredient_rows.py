@@ -23,7 +23,9 @@ from . import food_resolve, units
 _FIELDS = ("note", "qualifier", "section")
 _FOODS = ("food", "foodId", "refRecipeId")
 #: What `recipes._set_ingredients` stores of a line.
-_LONGEST = 500
+_LONGEST = 1000
+#: ...and how many of them. (Not worth reading more than can be kept.)
+_MOST = 200
 #: Count makings of a linked recipe, and are no part of its name.
 _BATCHES = frozenset({"batch", "unit", "portion", "serving", "recipe"})
 _JOINS = frozenset({"and", "or", "with", "without"})
@@ -209,8 +211,6 @@ def _names_another(old: _Old, new: _New, is_food: Callable[[str], bool]) -> bool
     """Whether the new text clearly says another food than the old one did."""
     if not new.food or new.food in (old.food, _food_of(_said(old.row, "food"))):
         return False
-    if old.food and _says(new.text, old.food) and not _says(new.food, old.food):
-        return False                          # "rice" and "rice with peanuts"
     return food_resolve.is_known(new.food) or is_food(new.food)
 
 
@@ -231,7 +231,7 @@ def _filled(old: _Old, new: _New, is_food, kept: list, removed: list) -> dict:
     elif _said(row, "food"):
         another = _food_of(_said(row, "food")) != _food_of(_said(was, "food"))
     else:
-        another = not same and _names_another(old, new, is_food)
+        another = _names_another(old, new, is_food)
 
     def keep(field, belongs_to_food):
         if field in row or (field == "food" and food_sent) or not was.get(field):
@@ -243,8 +243,8 @@ def _filled(old: _Old, new: _New, is_food, kept: list, removed: list) -> dict:
                                "the line names another food now")
             return
         # What the old line said itself, the new line says or does not.
-        if not aside and not same and not (
-                new.food == old.food if field == "food" else _says(text, was[field])):
+        if not aside and not (
+                _food_of(text) == old.food if field == "food" else _says(text, was[field])):
             return
         row[field] = was[field]
         if aside:
@@ -275,7 +275,7 @@ def merge(old: list, new, is_food: Callable[[str], bool]) -> Merged:
     olds = [_Old(at, row) for at, row in enumerate(
         row for row in old or [] if isinstance(row, dict))]
     ids = {str(row.row["id"]) for row in olds if row.row.get("id")}
-    news = [_New(at, row) for at, row in enumerate(new)]
+    news = [_New(at, row) for at, row in enumerate(new[:_MOST])]
     # (A row with neither line nor id has nothing to be recognised by.)
     known = [n for n in news if n.text or str(n.row.get("id") or "") in ids]
     if not olds or all(n.complete for n in known):

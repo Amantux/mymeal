@@ -92,6 +92,7 @@ def test_lines_sent_back_unchanged_change_nothing(book):
     (OAT, "250 ml whole milk", ("oat milk", "", "", None)),
     (OAT, "3 cups oat milk", ("oat milk", "", "", None)),
     (OAT, "3 cups soy milk", (None, "", "", None)),
+    (OAT, "100 g milk chocolate", (None, "", "", None)),
     (OAT, "3 cups skimmed milk", ("oat milk", "", "", None)),
     (BUTTER, "2 cups butter, softened", ("butter", "vegan", "", None)),
     (BUTTER, "1 cup buttr", (None, "vegan", "", None)),
@@ -149,7 +150,8 @@ def test_the_foods_of_another_household_say_nothing(app, book):
 
 @pytest.mark.parametrize("text, amount", [
     ("3 batches sauce", (3, "batch")), ("3 batch sauce", (3, "batch")),
-    ("sauce", (2, "batch")), ("4 portions of sauce", (4, "portion"))])
+    ("sauce", (2, "batch")), ("4 portions of sauce", (4, "portion")),
+    ("5 sauce", (5, None))])
 def test_the_amount_of_a_linked_recipe_follows_its_line(book, text, amount):
     sauce = book.new(line("100 g peanuts"), name="Peanut sauce")
     recipe = book.new(line("2 batches sauce", quantity=2, unit="batch",
@@ -157,8 +159,21 @@ def test_the_amount_of_a_linked_recipe_follows_its_line(book, text, amount):
     book.put(recipe, line(text))
     (row,) = book.rows(recipe["id"])
     assert beside(row)[3] == "Peanut sauce"
-    assert (row["stored"]["quantity"], row["unit"]["name"]) == amount
+    assert (row["stored"]["quantity"], (row["unit"] or {}).get("name")) == amount
     assert book.panel(recipe["id"])["peanuts"] == "contains"
+
+
+def test_the_amount_that_was_stored_stays_unless_one_is_sent(book):
+    recipe = book.new(line("a couple of eggs", quantity=2, food="egg"), RICE)
+    book.put(recipe, line("a couple of eggs"), line("1 cup rice", quantity=3))
+    assert [r["stored"]["quantity"] for r in book.rows(recipe["id"])] == [2, 3]
+
+
+def test_a_line_too_long_to_store_is_still_the_same_line(book):
+    text = "a couple of eggs, " + "beaten " * 200
+    recipe = book.new(line(text, quantity=2, food="egg"))
+    book.put(recipe, line(text))
+    assert book.rows(recipe["id"])[0]["stored"]["quantity"] == 2
 
 
 # --- which old row -----------------------------------------------------------
@@ -171,10 +186,22 @@ def test_the_amount_of_a_linked_recipe_follows_its_line(book, text, amount):
     # The same text wins over the place.
     ([PEANUTS, PLAIN], ["2 cups rice", "1 cup rice"], ["", "with peanuts"]),
     ([PEANUTS, PLAIN], ["2 cups rice"], [""]),
+    ([PEANUTS, PLAIN, {**PEANUTS, "display": "3 cups rice"}], ["2 cups rice", "9 cups rice"],
+     ["", "with peanuts"]),
+    ([PEANUTS, {**PEANUTS, "display": "2 cups rice"}], ["2 cups rice", "4 cups rice"],
+     ["with peanuts", "with peanuts"]),
     ([PEANUTS, PLAIN], ["1 cup rice", "5 cups rice"], ["with peanuts", ""]),
     # Similar text, and each in its place.
     ([PEANUTS, PLAIN], ["3 cups rice", "4 cups rice"], ["with peanuts", ""]),
     ([PEANUTS], ["3 cups rice", "4 cups rice"], ["with peanuts", ""]),
+    ([SALT, PEANUTS], ["3 cups rice", "4 cups rice", "1 tsp salt"], ["", "with peanuts", ""]),
+    # Elsewhere, and about something else: one went and one is new.
+    ([PEANUTS, SALT], ["1 tsp salt", "2 eggs"], ["", ""]),
+    ([{"display": "1 tsp salt and pepper", "note": "with peanuts"}, SALT],
+     ["1 tsp salt", "1 tsp pepper"], ["", ""]),
+    ([{"display": "1 batch of stock", "note": "with peanuts"}, SALT],
+     ["1 tsp salt", "3 batches of stock"], ["", "with peanuts"]),
+    ([{"display": "fresh", "note": "with peanuts"}, SALT], ["1 tsp salt", "large"], ["", ""]),
     # The same text twice: in their order.
     ([RICE, PEANUTS], ["1 cup rice", "1 cup rice"], ["", "with peanuts"]),
     ([PEANUTS, PEANUTS], ["1 cup rice"], ["with peanuts"]),
@@ -182,6 +209,7 @@ def test_the_amount_of_a_linked_recipe_follows_its_line(book, text, amount):
     ([PEANUTS, PEANUTS], ["5 cups rice"], ["with peanuts"]),
     # Nothing beside any of them: nothing to get wrong.
     ([RICE, PLAIN], ["5 cups rice"], [""]),
+    ([RICE], ["1 tsp salt", "3 cups rice", "4 cups rice"], ["", "", ""]),
     ([SALT, RICE], ["2 eggs", "1 lemon", "3 limes"], ["", "", ""]),
 ])
 def test_which_old_row_a_line_stands_for(book, old, new, notes):
@@ -199,6 +227,7 @@ def test_which_old_row_a_line_stands_for(book, old, new, notes):
     ([PEANUTS, PLAIN, SALT], ["5 cups rice", "1 tsp salt", "6 cups rice"]),
     ([SALT, PEANUTS], ["2 cups rice", "1 tsp salt", "1 lemon", "3 cups rice"]),
     ([BUTTER, PEANUTS], ["2 eggs", "1 lemon"]),
+    ([PEANUTS, PLAIN, SALT], ["3 cups rice", "4 cups rice"]),
     ([PEANUTS], ["2 eggs", "1 lemon"]),
 ])
 def test_when_two_could_be_meant_nothing_is_saved(book, old, new):
@@ -223,6 +252,7 @@ def test_an_id_settles_it(book):
     got = book.put(recipe, {"id": second}, line("7 cups rice", id=second))
     assert [r["note"] for r in got["ingredients"]] == ["with peanuts", ""]
     assert got["ingredients"][0]["display"] == "6 cups rice"
+    assert beside(got["ingredients"][0])[0] == "rice"
 
 
 def test_an_id_of_another_recipe_brings_nothing(book):
@@ -261,6 +291,15 @@ def test_a_food_that_is_sent_brings_its_own_variety(book):
     recipe = book.new(BUTTER, OAT)
     book.put(recipe, line("1 cup butter", food="lard"), line("2 cups milk", food="oat milk"))
     assert [beside(r)[:2] for r in book.rows(recipe["id"])] == [("lard", ""), ("oat milk", "")]
+
+
+def test_a_food_that_is_the_same_keeps_the_variety(book):
+    recipe = book.new(BUTTER, BUTTER, BUTTER, line("1 cup lard", food="lard"))
+    butter, lard = (book.rows(recipe["id"])[n]["food"]["id"] for n in (0, 3))
+    book.put(recipe, line("1 cup butter", food="butter"), line("1 cup butter", foodId=butter),
+             line("1 cup butter", foodId=lard), line("1 cup lard", foodId=None))
+    assert [beside(r)[:2] for r in book.rows(recipe["id"])] == [
+        ("butter", "vegan"), ("butter", "vegan"), ("lard", ""), (None, "")]
 
 
 # --- the history -------------------------------------------------------------
@@ -312,9 +351,54 @@ def test_what_the_editor_sends_is_not_looked_at(book, monkeypatch):
             held(r) for r in book.new(*same, name="New")["ingredients"]]
 
 
+def test_a_complete_row_among_lines_is_not_looked_at_either(book):
+    sauce = book.new(line("100 g peanuts"), name="Peanut sauce")
+    recipe = book.new(PEANUTS, PLAIN, line("1 batch sauce", refRecipeId=sauce["id"]), SALT)
+    whole = {"food": "", "note": "", "qualifier": "", "section": ""}
+    book.put(recipe, line("5 cups rice", **whole), line("6 cups rice", **whole),
+             line("1 batch sauce", **whole), line("2 tsp salt"))
+    rows = book.rows(recipe["id"])
+    assert [beside(r)[2:] for r in rows] == [("", None)] * 4
+    assert beside(rows[3])[0] == "salt"
+
+
+@pytest.mark.parametrize("old", [None, [], ["1 cup rice", None]])
+def test_an_experiment_that_held_no_rows_has_nothing_to_keep(old):
+    assert ingredient_rows.merge(old, [line("1 cup rice")], None) == (
+        [line("1 cup rice")], None)
+
+
+def test_a_row_without_a_line_stands_for_none(book):
+    recipe = book.new(PEANUTS, SALT)
+    got = book.put(recipe, {"food": "lemon", "quantity": 2}, line("1 tsp salt"))
+    assert [beside(r)[::2] for r in got["ingredients"]] == [("lemon", ""), ("salt", "")]
+    assert got["ingredients"][0]["display"] == ""
+    assert got["ingredientChanges"]["removed"] == [
+        "the line '1 cup rice' (note 'with peanuts')"]
+
+
+def test_only_what_the_line_does_not_say_is_told(book):
+    recipe = book.new(line("2 scallions", food="green onion"),
+                      line("2 cups flour or cornmeal", food="flour"))
+    got = book.put(recipe, line("2 scallions"), line("2 cups flour or cornmeal"))
+    assert got["ingredientChanges"] == {"kept": [], "removed": []}
+    assert [beside(r)[0] for r in got["ingredients"]] == ["green onion", "flour"]
+
+
 @pytest.mark.parametrize("sent", [[], None, "rice", ["1 cup rice"], [None]])
 def test_what_is_no_list_of_rows_is_passed_on(sent):
     assert ingredient_rows.merge([PEANUTS], sent, None) == (sent, None)
+
+
+def test_no_more_is_read_than_can_be_stored(book):
+    from app.api import recipes
+
+    assert (ingredient_rows._MOST, ingredient_rows._LONGEST) == (
+        recipes.MAX_INGREDIENT_ROWS, recipes._DISPLAY_LEN)
+    recipe = book.new(RICE)
+    got = book.put(recipe, *[line(f"{n} eggs") for n in range(200)], line("1 cup rice"))
+    assert len(got["ingredients"]) == 200
+    assert got["ingredientChanges"]["removed"]
 
 
 # --- MCP ---------------------------------------------------------------------
