@@ -110,8 +110,8 @@ def test_how_many_recipes_a_full_kitchen_can_make(saved, which, kitchen, count):
 def test_cutting_any_one_ingredient_stops_its_recipe(
         saved, which, cuts, kitchen):
     """Every line of every recipe in turn: the same full kitchen with that
-    line's lot cut below what the line needs — and with it the other white
-    sugar, because "2 tsp sugar" is met by either."""
+    line's lot cut below what the line needs — and the other white sugar gone,
+    because "2 tsp sugar" is met by either."""
     wrong, tried = [], 0
     for recipe in saved[which]:
         for text, lots, cut in SETS[which][0][recipe.name]:
@@ -119,8 +119,8 @@ def test_cutting_any_one_ingredient_stops_its_recipe(
                 if lot is None:
                     continue    # nobody stocks water
                 tried += 1
-                less = {name: cut for name in (_SUGARS if lot in _SUGARS
-                                               else (lot,))}
+                less = {**dict.fromkeys(_SUGARS if lot in _SUGARS else (), 0),
+                        lot: cut}
                 if _makeable([recipe], _stock(which, less, **kitchen)):
                     wrong.append((recipe.name, text, lot))
 
