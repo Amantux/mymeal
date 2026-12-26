@@ -310,6 +310,11 @@ def test_old_edibl_end_to_end_is_name_and_presence_as_before(auth_client, edibl)
     {"display": "eggs", "quantity": "2 dozen"},
     {"display": "eggs", "quantity": "two dozen"},
     {"display": "eggs", "quantity": "500 g"},
+    {"display": "eggs", "quantity": "(plus 12) 2"},
+    {"display": "eggs", "quantity": "heaping 2"},
+    {"display": "eggs", "quantity": "12 to 2"},
+    {"display": "eggs", "quantity": "1.000"},
+    {"display": "eggs", "quantity": "2-3"},
     {"display": "eggs", "note": "a dozen"},
     {"display": "eggs", "quantity": 1, "note": "plus 11 more"},
     {"display": "eggs", "quantity": "2 dozen", "freeText": True},
@@ -344,13 +349,21 @@ def _saved_row(client, method, url, row):
 
 
 @pytest.mark.parametrize("quantity, number, note", [
-    ("2 dozen", 2, "2 dozen"),
-    ("two dozen", 0, "two dozen"),
-    ("500 g", 500, "500 g"),
-    ("2 (or 3)", 2, "2 (or 3)"),
-    ("2 or 500 g", 2, "2 or 500 g"),
+    ("2 dozen", 2, "[quantity: 2 dozen]"),
+    ("two dozen", 0, "[quantity: two dozen]"),
+    ("500 g", 500, "[quantity: 500 g]"),
+    ("2 (or 3)", 2, "[quantity: 2 (or 3)]"),
+    ("2 or 500 g", 2, "[quantity: 2 or 500 g]"),
+    ("(plus 12) 2", 2, "[quantity: (plus 12) 2]"),
+    ("heaping 2", 2, "[quantity: heaping 2]"),
+    ("12 to 2", 12, "[quantity: 12 to 2]"),
+    ("2-3", 2, "[quantity: 2-3]"),
+    ("1.000", 1, "[quantity: 1.000]"),
+    ("1. 5", 5, "[quantity: 1. 5]"),
+    ("2 optional", 2, "[quantity: 2 optional]"),
     # A number, however it is written, is the number: nothing to keep.
-    ("1 1/2", 1.5, ""), ("3", 3, ""), ("2-3", 2, ""), (3, 3, ""), ("", 0, ""),
+    ("1 1/2", 1.5, ""), ("3", 3, ""), (" 3 ", 3, ""), ("½", 0.5, ""),
+    ("1.25", 1.25, ""), ("0.125", 0.125, ""), (3, 3, ""), ("", 0, ""),
 ])
 def test_a_quantity_that_is_more_than_a_number_is_kept_in_the_note(
         auth_client, quantity, number, note):
@@ -376,9 +389,10 @@ def test_saving_the_same_quantity_again_does_not_write_it_twice(auth_client):
         "display": first["display"], "quantity": "2 dozen",
         "note": first["note"]})
 
-    assert first["note"] == "beaten, 2 Dozen"
-    assert [r["note"] for r in (sent_again, read_back, mixed)] == [
-        "beaten, 2 Dozen"] * 3
+    assert first["note"] == "beaten [quantity: 2 Dozen]"
+    assert [r["note"] for r in (sent_again, read_back)] == [
+        "beaten [quantity: 2 Dozen]"] * 2
+    assert mixed["note"] == "beaten [quantity: 2 dozen]"
     assert {r["display"] for r in (sent_again, read_back, mixed)} == {"eggs"}
 
 
@@ -390,15 +404,75 @@ def test_a_quantity_the_line_already_says_is_not_repeated(auth_client):
                            {"display": "tenderstem broccoli", "quantity": "ten"})
 
     assert (row["display"], row["note"]) == ("2 dozen eggs", "")
-    assert (inside["display"], inside["note"]) == ("tenderstem broccoli", "ten")
+    assert (inside["display"], inside["note"]) == (
+        "tenderstem broccoli", "[quantity: ten]")
 
 
-def test_a_full_note_and_a_full_line_lose_nothing_to_a_quantity(auth_client):
-    line_, note = "e" * 1000, "n" * 512
-    _, row = _saved_row(auth_client, "post", "/api/v1/recipes",
-                        {"display": line_, "quantity": "2 dozen", "note": note})
+_NOTED = "beaten [quantity: 2 dozen]"
 
-    assert (row["display"], row["note"]) == (line_, note)
+
+@pytest.mark.parametrize("sent, quantity, note", [
+    # a new amount replaces what an earlier save wrote
+    ({"quantity": 3}, 3, "beaten"),
+    ({"quantity": "3"}, 3, "beaten"),
+    ({"quantity": "a few"}, 0, "beaten [quantity: a few]"),
+    # nobody touched it: the number it was read as, a blank, or no field
+    ({"quantity": 2}, 2, _NOTED),
+    ({"quantity": 0}, 0, _NOTED),
+    ({"quantity": ""}, 0, _NOTED),
+    ({}, 0, _NOTED),
+    # the author took it out of the note
+    ({"quantity": 2, "note": "beaten"}, 2, "beaten"),
+])
+def test_a_new_quantity_replaces_the_one_kept_in_the_note(
+        auth_client, sent, quantity, note):
+    rid, first = _saved_row(auth_client, "post", "/api/v1/recipes", {
+        "display": "eggs", "quantity": "2 dozen", "note": "beaten"})
+    assert first["note"] == _NOTED
+
+    _, row = _saved_row(auth_client, "put", f"/api/v1/recipes/{rid}",
+                        {"display": "eggs", "note": first["note"], **sent})
+
+    assert (row["display"], row["quantity"] or 0, row["note"]) == (
+        "eggs", quantity, note)
+
+
+def test_a_replaced_quantity_leaves_the_line_the_editor_composed(auth_client):
+    """The editor writes the note into the line, so the line has it too."""
+    rid, _ = _saved_row(auth_client, "post", "/api/v1/recipes", {
+        "display": "eggs", "quantity": "2 dozen"})
+
+    _, row = _saved_row(auth_client, "put", f"/api/v1/recipes/{rid}", {
+        "display": "3 eggs, [quantity: 2 dozen]", "quantity": 3,
+        "food": "eggs", "note": "[quantity: 2 dozen]"})
+
+    assert (row["display"], row["quantity"], row["note"]) == ("3 eggs", 3, "")
+
+
+def test_a_quantity_with_no_room_for_it_refuses_the_save(auth_client):
+    """It used to be cut off, and the row then asked for eggs and no amount."""
+    room = 512 - len(" [quantity: 2 dozen]")
+    rid, _ = _saved_row(auth_client, "post", "/api/v1/recipes",
+                        {"display": "1 egg"})
+    url = f"/api/v1/recipes/{rid}"
+    _, fits = _saved_row(auth_client, "put", url, {
+        "display": "eggs", "quantity": "2 dozen", "note": "n" * room})
+    assert fits["note"] == "n" * room + " [quantity: 2 dozen]"
+
+    for row in ({"display": "eggs", "quantity": "2 dozen", "note": "m" * (room + 1)},
+                {"display": "eggs", "quantity": "x" * 600}):
+        refused = auth_client.put(url, json={
+            "name": "Changed", "ingredients": [{"display": "1 egg"}, row]})
+        assert refused.status_code == 422
+        assert "Ingredient 2" in refused.get_json()["error"]
+        assert auth_client.post("/api/v1/recipes", json={
+            "name": "New", "ingredients": [row]}).status_code == 422
+
+    # Nothing of a refused save is kept.
+    after = auth_client.get(url).get_json()
+    assert (after["name"], [i["note"] for i in after["ingredients"]]) == (
+        "Omelette", [fits["note"]])
+    assert auth_client.get("/api/v1/recipes").get_json()["total"] == 1
 
 
 def test_plain_rows_from_the_same_client_are_still_compared(auth_client, edibl):
