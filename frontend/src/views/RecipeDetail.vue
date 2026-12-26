@@ -813,8 +813,10 @@ const containsSummary = computed(() => {
   }
   // The labels are NAMED rather than counted: "Contains milk" is what a reader
   // needs at a glance, where "2 flagged" would make them open the panel to find
-  // out which. Allergens and diets are two halves with words of their own, each
-  // led by its own worst state, and the worst of the two gives the colour.
+  // out which. EVERY allergen is named, also one that "may" be there beside one
+  // that is: the one left out is the one somebody reacts to. Diets have words of
+  // their own, led by their worst state, and may be cut short. The worst state
+  // of all gives the colour.
   const TONE_ORDER = ['bad', 'warn', 'unscreened']
   const worstOf = (rows) => TONE_ORDER.find((t) => rows.some((r) => safetyTone(r.state) === t))
   const lead = (rows) => {
@@ -823,7 +825,6 @@ const containsSummary = computed(() => {
   }
   const cut = (all, n, join) => all.slice(0, n).join(join)
     + (all.length > n ? ` +${all.length - n} more` : '')
-  const allergens = lead(loudRows(safety.value.allergens))
   const diets = lead((safety.value.diets || []).filter((d) => !QUIET_STATES.includes(d.state)))
   const tone = worstOf(loud) || 'unscreened'
   // With nothing found, eighteen unscreened names say less than which lines
@@ -835,9 +836,10 @@ const containsSummary = computed(() => {
     }
   }
   const parts = []
-  if (allergens.length && safetyTone(allergens[0].state) !== 'unscreened') {
-    parts.push(`${SAFETY_WORD[allergens[0].state]} ${
-      cut(allergens.flatMap((r) => r.labels).map(lowerFirst), 3, ', ')}`)
+  for (const state of ['contains', 'may_contain']) {
+    const names = (safety.value.allergens || [])
+      .filter((a) => a.state === state).map((a) => lowerFirst(a.label)).sort()
+    if (names.length) parts.push(`${SAFETY_WORD[state]} ${names.join(', ')}`)
   }
   if (diets.length && safetyTone(diets[0].state) !== 'unscreened') {
     parts.push(upperFirst(cut(

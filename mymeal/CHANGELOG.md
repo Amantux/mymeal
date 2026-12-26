@@ -4,6 +4,14 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
+## 1.2.76
+
+- The closed "What this contains" panel names every allergen that was found, and
+  also those that may be there: "Contains wheat · May contain milk · Not
+  gluten-free".
+- A note that another app keeps beside an ingredient, such as "cooked in milk"
+  beside "1 cup rice", now counts for allergens and diets.
+
 ## 1.2.75
 
 - **Allergy fix.** An ingredient written in another alphabet, such as "牛奶" or
