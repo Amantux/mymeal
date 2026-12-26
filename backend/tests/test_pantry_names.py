@@ -217,6 +217,25 @@ def test_a_handful_is_no_more_than_a_bunch():
     ("Violife Mozzarella", "Violife", "Violife Mozzarella"),
     ("Good Hemp Milk", "Good Hemp", "Good Hemp Milk"),
     ("Splenda Sugar", "Splenda", "Splenda Sugar"),
+    ("Naked Glory Mince", "Naked Glory", "Naked Glory Mince"),
+    ("Becel Butter", "Becel", "Becel Butter"),
+    ("Swerve Sugar", "Swerve", "Swerve Sugar"),
+    ("Milkadamia Milk", "Milkadamia", "Milkadamia Milk"),
+    ("LoSalt Salt", "LoSalt", "LoSalt Salt"),
+    ("Lo Salt Salt", "Lo Salt", "Lo Salt Salt"),
+    # that maker under a longer name
+    ("Violife Foods Mozzarella", "Violife Foods", "Violife Foods Mozzarella"),
+    ("Alpro Soya Milk", "Alpro Soya", "Alpro Soya Milk"),
+    ("Provamel Bio Milk", "Provamel Bio", "Provamel Bio Milk"),
+    ("The Meatless Farm Co Mince", "The Meatless Farm Co",
+     "The Meatless Farm Co Mince"),
+    # ...which it opens with, in whole words
+    ("Silkie Butter", "Silkie", "Butter"),
+    ("Old Silk Butter", "Old Silk", "Butter"),
+    # a plant that the milk is made of
+    ("Sproud Soya Milk", "Sproud Soya", "Sproud Soya Milk"),
+    ("Bonsoy Soy Milk", "Bonsoy Soy", "Bonsoy Soy Milk"),
+    ("Glebe Farm Oat Milk", "Glebe Farm Oat", "Glebe Farm Oat Milk"),
     # a pattern in a brand is text
     ("Smith (a+)+ Butter", "Smith (a+)+", "Butter"),
 ])
@@ -242,6 +261,7 @@ def test_a_branded_lot_is_the_food_its_name_says_without_the_brand(
     ("Barilla Spaghetti No. 5", "Spaghetti"),
     ("Chickpeas in Water", "Chickpeas"), ("Tuna in Spring Water", "Tuna"),
     ("Tuna in Olive Oil", "Tuna in Olive Oil"),
+    ("Tuna in Oil", "Tuna in Oil"),
     ("Beans in Tomato Sauce", "Beans in Tomato Sauce"),
 ])
 def test_the_tail_of_a_label_comes_off(name, food):

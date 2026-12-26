@@ -135,7 +135,8 @@ def grades_of(name: str) -> frozenset[str]:
 # --- brands -------------------------------------------------------------------
 
 #: Makers of things named after what they imitate. Without the brand, "Violife
-#: Mozzarella" is mozzarella.
+#: Mozzarella" is mozzarella. A brand that opens with one is that maker too:
+#: "Violife Foods".
 _IMITATORS = frozenset({
     "violife", "quorn", "beyond meat", "beyond", "impossible", "gardein",
     "linda mccartney", "linda mccartneys", "vivera", "heura", "tofurky",
@@ -150,7 +151,8 @@ _IMITATORS = frozenset({
     "earth balance", "country crock", "stork",
     "vitalite", "pure", "clover", "benecol", "elmlea",
     "i cant believe its not butter", "splenda", "canderel", "truvia", "hermesetas",
-    "nesquik",
+    "nesquik", "naked glory", "becel", "swerve", "milkadamia", "losalt",
+    "lo salt",
 })
 #: Words that say what the food is, or is not, whoever wrote them in the brand.
 _NOT_A_BRAND = frozenset({
@@ -158,6 +160,7 @@ _NOT_A_BRAND = frozenset({
     "free", "diet", "light", "lite", "low", "reduced", "fat", "sugar", "zero",
     "smoked", "sweetened", "unsweetened", "imitation", "alternative",
     "substitute", "style", "flavoured", "flavored", "flavour", "flavor",
+    "soya", "soy", "oat",
 })
 _QUOTES = str.maketrans({"’": "'", "‘": "'", "`": "'"})
 
@@ -174,7 +177,9 @@ def without_brand(name: str, brand) -> str:
         return name
     told = " ".join(brand.translate(_QUOTES).split())
     words = food_resolve.normalize_text(told.replace("'", "")).split()
-    if not words or " ".join(words) in _IMITATORS or _NOT_A_BRAND & set(words):
+    if not words or _NOT_A_BRAND & set(words) or any(
+            " ".join(words[:end + 1]) in _IMITATORS
+            for end in range(len(words))):
         return name
     left = re.sub(rf"(?<!\w){re.escape(told)}(?:'s)?(?!\w)", " ",
                   " ".join(name.translate(_QUOTES).split()),
