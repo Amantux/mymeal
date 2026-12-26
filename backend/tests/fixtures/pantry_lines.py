@@ -287,6 +287,7 @@ TWO_MEASURES = [
     ("200g/70oz butter", [("Butter", 9000, "g")], UNKNOWN),
     ("200g/7oz/2 cups butter", [("Butter", 9000, "g")], UNKNOWN),
     ("200-250g/7-9oz butter", [("Butter", 9000, "g")], UNKNOWN),
+    ("200-210g/7oz butter", [("Butter", 9000, "g")], UNKNOWN),
     ("200g/7oz butter, plus 50g/2oz to serve", [("Butter", 9000, "g")],
      UNKNOWN),
     ("200g/7oz butter and 2 eggs", [("Butter", 9000, "g")], ABSENT),
@@ -311,6 +312,8 @@ TWO_MEASURES = [
     ("1 1/2 cups (500 g) flour", [("Flour", 9000, "g")], UNKNOWN),
     ("1 cup (60 g) flour", [("Flour", 9000, "g")], UNKNOWN),
     ("1 cup (120 g) flour (200 g)", [("Flour", 9000, "g")], UNKNOWN),
+    ("1 cup (100 g) brown sugar (200 g)", [("Brown sugar", 9000, "g")],
+     UNKNOWN),
     # a spoonful of salt is counted as the heaviest there is, whatever it says
     ("1 tsp (3 g) kosher salt", [("Salt", 750, "g")], ENOUGH),
     ("1 tsp (3 g) kosher salt", [("Salt", 4, "g")], UNKNOWN),
@@ -331,6 +334,7 @@ TWO_MEASURES = [
     ("1 carrot (100g), peeled", [("Carrots", 99, "g")], SHORT),
     ("1 carrot (100g/3½oz)", [("Carrots", 100, "g")], ENOUGH),
     ("2 carrots (200g)", [("Carrots", 2, "count")], UNKNOWN),
+    ("1 lemon (60 ml)", [("Lemons", 90, "ml")], UNKNOWN),
     ("2 carrots (200g each)", [("Carrots", 9000, "g")], UNKNOWN),
     ("2 carrots (plus 200g)", [("Carrots", 9000, "g")], UNKNOWN),
     ("2 carrots, 200g butter", [("Carrots", 9000, "g")], UNKNOWN),
@@ -362,6 +366,50 @@ FAT = [
     ("500g beef mince (less than 5% fat)", [("Beef mince", 9000, "g")],
      UNKNOWN),
     ("500g beef mince (50%)", [("Beef mince", 9000, "g")], UNKNOWN),
+]
+
+# --------------------------------------------------------------------------
+# What is done to it. Whole clauses that are known, and no others: anything
+# else in one may be another food, or more of this one.
+# --------------------------------------------------------------------------
+_MUCH = [("Butter", 9000, "g")]
+PREPARED = [
+    ("200 g butter, melted and slightly cooled", [("Butter", 200, "g")],
+     ENOUGH),
+    ("200 g butter, melted and slightly cooled", [("Butter", 199, "g")],
+     SHORT),
+    ("200 ml milk, warmed, plus more as needed", [("Milk", 200, "ml")],
+     ENOUGH),
+    ("200 g spinach, washed and dried", [("Spinach", 200, "g")], ENOUGH),
+    ("200 g spinach, washed and patted dry", [("Spinach", 200, "g")],
+     ENOUGH),
+    ("200 g prawns, patted dry", [("Prawns", 200, "g")], ENOUGH),
+    ("200 g prawns, peeled and deveined, tails left on",
+     [("Prawns", 200, "g")], ENOUGH),
+    ("200 g rice, rinsed until the water runs clear", [("Rice", 200, "g")],
+     ENOUGH),
+    ("200 g mushrooms (wiped clean and sliced)", [("Mushrooms", 200, "g")],
+     ENOUGH),
+    ("200 g chicken breasts, trimmed of excess fat, cut in half",
+     [("Chicken breasts", 200, "g")], ENOUGH),
+    # a food that is dried is still another one
+    ("200 g mushrooms, dried", [("Mushrooms", 200, "g")], UNKNOWN),
+    ("200 g mushrooms, washed and dried", [("Dried mushrooms", 200, "g")],
+     UNKNOWN),
+    # something goes in it
+    ("200 g butter, mixed with 2 tbsp cream", _MUCH, UNKNOWN),
+    ("200 g butter, mixed with cream", _MUCH, UNKNOWN),
+    ("200 g butter, melted with cream", _MUCH, UNKNOWN),
+    ("200 g butter, warmed with cream", _MUCH, UNKNOWN),
+    ("200 g butter, warmed and cream", _MUCH, UNKNOWN),
+    ("200 g butter, trimmed of excess fat and cream", _MUCH, UNKNOWN),
+    ("200 g butter, sifted twice with cocoa", _MUCH, UNKNOWN),
+    ("200 g butter, beaten with a pinch of salt", _MUCH, UNKNOWN),
+    ("200 g butter, plus more cream as needed", _MUCH, UNKNOWN),
+    ("200 g butter, plus 50 g more as needed", _MUCH, UNKNOWN),
+    # the words of a clause are a food elsewhere
+    ("200 g chicken skins trimmed", [("Chicken", 9000, "g")], UNKNOWN),
+    ("200 g ox tails, trimmed", [("Ox", 9000, "g")], ABSENT),
 ]
 
 #: A pinch, and "plus extra for": some of it on hand is all they ask for.

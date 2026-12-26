@@ -73,7 +73,8 @@ def _verdict(recipe, stock):
 
 _LINES = (corpus.AMOUNT_NOT_AT_THE_FRONT + corpus.SECOND_AMOUNT
           + corpus.FRACTIONS_AND_RANGES + corpus.PLAIN_AMOUNTS
-          + corpus.PACK_SIZES + corpus.TWO_MEASURES + corpus.FAT + corpus.SOME_OF_IT + corpus.PIECES
+          + corpus.PACK_SIZES + corpus.TWO_MEASURES + corpus.FAT + corpus.PREPARED
+          + corpus.SOME_OF_IT + corpus.PIECES
           + corpus.PAIRS + corpus.SPOONFULS + corpus.VARIETIES)
 
 
@@ -308,6 +309,71 @@ def test_a_second_amount_put_anywhere_in_a_line_is_seen(line, stock):
                 if _verdict(_row(written), stock)[1] == "enough":
                     wrong.append(written)
 
+    assert wrong == []
+
+
+def test_a_lot_that_gives_its_fat_counts_by_the_food_it_is_keyed_to():
+    from app.services import food_reference
+    key, version = food_reference.food_identity("beef mince")
+    (mince,) = _stock([("Beef mince 5% fat", 600, "g")])
+    mince["foodIdentity"] = {"foodKey": key, "datasetVersion": version}
+
+    def says(line):
+        (got,) = inventory.rank_recipes([_row(line)], [mince])
+        return got["ingredients"][0]["quantity"]
+
+    assert says("500 g beef mince") == "enough"
+    assert says("500 g beef mince (20% fat)") == "unknown"
+
+
+#: Said of a food, each decides who may eat it. An ordinary lot is not it.
+_FOR_SOME = ("vegan", "vegetarian", "dairy-free", "gluten-free", "nut-free",
+             "lactose-free", "egg-free", "plant-based", "halal", "kosher",
+             "soya", "sugar-free", "free from")
+#: Lines that a full kitchen covers without the word.
+_READ = (
+    "200g/7oz {0} butter {1}, melted and slightly cooled {2}",
+    "1 lb 2 oz {0} butter {1}, at room temperature {2}",
+    "1 cup (227 g/8 oz) {0} butter {1}, warmed {2}",
+    "2 {0} chicken breasts {1}, about 400g {2}",
+    "2 x 400g/14oz tins {0} chickpeas {1}, drained and rinsed twice {2}",
+    "500g {0} beef mince {1} (5% fat {2})",
+    "600ml/1 pint {0} milk {1} (2% fat), plus more as needed {2}",
+    "200 g {0} prawns {1}, washed and dried, tails left on {2}",
+    "300 g {0} chicken breasts {1}, trimmed of excess fat {2} and cut in half",
+    "200 g {0} flour {1}, sifted twice {2}",
+)
+
+
+@pytest.mark.parametrize("line", _READ)
+def test_no_measure_or_preparation_hides_who_may_eat_it(line):
+    """The word before the food, behind it, and in what is said of the measure
+    or the preparation, bare and in every kind of clause."""
+    stock = _stock([("Butter", 9000, "g"), ("Chicken breasts", 9000, "g"),
+                    ("Chickpeas", 9000, "g"), ("Beef mince", 9000, "g"),
+                    ("Milk", 9000, "ml"), ("Prawns", 9000, "g"),
+                    ("Flour", 9000, "g")])
+
+    def makes(written, note=""):
+        (got,) = inventory.rank_recipes([_row(written, note=note)], stock)
+        return got["canMake"]
+    plain = " ".join(line.format("", "", "").split()).replace(" ,", ",")
+    assert makes(plain)
+
+    wrong, tried = [], 0
+    for word in _FOR_SOME:
+        for where in range(3):
+            for form in ("{}", "({})", ", {}", "and {}", ", {},"):
+                said = ["", "", ""]
+                said[where] = form.format(word)
+                written = " ".join(line.format(*said).split())
+                tried += 1
+                if makes(written):
+                    wrong.append(written)
+        if makes(plain, word):
+            wrong.append((plain, word))
+
+    assert tried == len(_FOR_SOME) * 15
     assert wrong == []
 
 

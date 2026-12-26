@@ -4,6 +4,22 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
+## 1.2.81
+
+- **"What can I cook" reads more of the ways recipes write amounts**, so more
+  recipes count as something you can make:
+  - an amount given twice: "200g/7oz chocolate", "1 cup (90 g/3 oz) oats", "2 x
+    400g/14oz tins". If the two are not the same amount, myMeal says that it
+    cannot tell;
+  - pounds and ounces: "1 lb 2 oz chicken";
+  - a weight beside a number: "2 carrots, about 200g";
+  - a percentage of fat: "beef mince (5% fat)". If what you have says another
+    percentage, myMeal says that it cannot tell;
+  - more words about preparation: "melted and slightly cooled", "washed and
+    dried", "tails left on".
+- When a recipe gives a weight beside a cup, "1 cup (110 g) oats", that weight is
+  what counts.
+
 ## 1.2.75
 
 - **Allergy fix.** An ingredient written in another alphabet, such as "牛奶" or

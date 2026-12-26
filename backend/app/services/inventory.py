@@ -254,7 +254,7 @@ def _food_text(ing) -> str:
     """
     display = (getattr(ing, "display", "") or "").strip()
     if display:
-        text = (_read(display)["rest"] or display).strip()
+        text = _done_to_it(_read(display)["rest"] or display).strip()
         return pantry_names.without_fat(text).strip() or text
     food = getattr(ing, "food", None)
     return (getattr(food, "name", "") or "").strip()
@@ -306,7 +306,7 @@ _PREPARATION = frozenset({
     "picked", "sieved", "shelled", "skinned", "scrubbed", "stoned", "hulled",
     "stemmed", "whisked", "separated", "snipped", "julienned", "shaved",
     "crumbled", "flaked", "deveined", "defrosted", "thawed", "slit",
-    "lengthways", "lengthwise", "crossways", "crosswise", "diagonally",
+    "slightly", "lengthways", "lengthwise", "crossways", "crosswise", "diagonally",
     "finely", "roughly", "coarsely", "thinly", "thickly", "lightly",
     "freshly", "well", "very",
     "fresh", "ripe", "raw", "cooked", "dried", "ground", "melted", "softened",
@@ -345,7 +345,7 @@ _GRADE_RE = re.compile(
 #: may be left out, how it is cut. Matched against the words of the line with
 #: its punctuation gone, so "salt to taste" reads as "salt, to taste" does.
 _ASIDE_RE = re.compile(
-    r"\b(?:(?:or )?to taste|as needed|optional|(?:at )?room temperature"
+    r"\b(?:(?:or )?to taste|(?:plus (?:extra|more) )?as needed|optional|(?:at )?room temperature"
     # "plus extra for frying": more of what the line is about, wanted for a
     # purpose that needs only that there be some. Never "plus 50 g for...".
     r"|(?:plus (?:extra|more) )?to (?:serve|garnish|drizzle|fry|grease|dust|finish|season|decorate)"
@@ -361,6 +361,22 @@ _CUT_TO_SIZE_RE = re.compile(
     r"\b(?:cut|sliced|chopped) into (?:about )?\d+(?:[.-]\d+)?[ -]?"
     r"(?:cm|mm|inch|in)[ -](?:thick )?"
     r"(?:pieces|chunks|cubes|slices|lengths|strips|rounds)\b", re.IGNORECASE)
+
+#: What is done to the food in more words than one, and those words mean
+#: something else anywhere but here: "tails" is a food, "dried" another one.
+#: Whole clauses only, from one comma, bracket or "and" to the next, and every
+#: word of them is written here, so that nothing else can be in one: "mixed
+#: with 2 tbsp cream" and "with vegan butter, melted" are not.
+_DONE_TO_IT_RE = re.compile(
+    r"(?P<before>^|[,;(]|\band\b)\s*(?:"
+    r"(?:washed|rinsed) and (?:patted )?dried|patted dry"
+    r"|rinsed until (?:the )?water runs clear|(?:sifted|washed|rinsed) twice"
+    r"|wiped(?: clean)?|warmed|trimmed of (?:any |all )?(?:excess |visible )?fat"
+    r"|(?:tails|heads|shells) (?:left )?(?:on|off|removed)"
+    r"|(?:seeds|stems|stalks|stones|cores?|skins?|ends|leaves) "
+    r"(?:removed|discarded|trimmed|picked)"
+    r"|(?:cut|sliced|torn) in half|thawed if frozen"
+    r")\s*(?=$|[,;)]|\band\b)", re.IGNORECASE)
 
 #: A food the lexicon does not list can still be vouched for — by a lot of
 #: exactly that name, or by foodcore. Not when its name holds one of these:
@@ -514,9 +530,14 @@ _CLAUSE_RE = re.compile(r"\(([^()]*)\)|,([^,()]*)(?=[,(]|$)")
 #: A British pint. ``units`` has the American one, 473 ml.
 _BRITISH_PINT_ML = 568.26
 #: How much heavier than USDA's a recipe's own cup may be and still be a cup
-#: of that food. The weights printed beside 27 foods USDA also has a cup of ran
-#: from 0.87 to 1.11 of USDA's; flour and oats are often filled heavier.
+#: of that food. The usual weights of a cup of 26 foods USDA also has ran from
+#: 0.87 to 1.11 of USDA's; flour and oats are often filled heavier.
 _HEAVIER_CUP = 1.3
+
+
+def _done_to_it(text: str) -> str:
+    """`text` with each clause of ``_DONE_TO_IT_RE`` as the word "chopped"."""
+    return _DONE_TO_IT_RE.sub(r"\g<before> chopped ", text)
 
 
 def _words(text: str) -> tuple[str, ...] | None:
@@ -743,7 +764,8 @@ def _unexplained(text: str, qty: float | None = None, unit: str | None = None,
         text = _BRACKET_RE.sub(bracket, text)
     elif qty is not None and sizes is not None:
         text = _CLAUSE_RE.sub(weighed, text)
-    text = pantry_names.without_fat(_CUT_TO_SIZE_RE.sub("chopped", text))
+    text = pantry_names.without_fat(
+        _CUT_TO_SIZE_RE.sub("chopped", _done_to_it(text)))
     words = _words(text)
     if words is None:
         return None
@@ -1078,8 +1100,8 @@ def _tap_water(ing) -> str | None:
 def _line_words(ing) -> frozenset[str]:
     """Every word written on a row, whatever it is there for."""
     food = getattr(ing, "food", None)
-    return _letters(" ".join([getattr(ing, "display", "") or "",
-                              *_beside_the_line(ing),
+    return _letters(" ".join([_done_to_it(getattr(ing, "display", "") or ""),
+                              *map(_done_to_it, _beside_the_line(ing)),
                               getattr(food, "name", "") or ""]))
 
 
@@ -1588,7 +1610,7 @@ def rank_recipes(recipes: list, on_hand: list[dict],
         named_states = (food_reference.declared_states(text)
                         - pantry_names.plain(text).dropped)
         states = named_states | food_reference.declared_states(
-            " ".join(_beside_the_line(ing)))
+            " ".join(map(_done_to_it, _beside_the_line(ing))))
 
         def states_of(name):
             return (food_reference.declared_states(name)
