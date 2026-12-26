@@ -797,11 +797,9 @@ const containsSummary = computed(() => {
   }
   const loud = [...loudRows(safety.value.allergens), ...loudRows(safety.value.diets)]
   const unread = unreadable.value.length
-  if (!loud.length) {
-    return unread
-      ? { tone: 'unscreened', text: `${unread} ingredient${unread === 1 ? '' : 's'} unreadable` }
-      // Not "no allergens". This states the ACT, not a clearance.
-      : { tone: 'quiet', text: 'Screened, nothing flagged' }
+  if (!loud.length && !unread) {
+    // Not "no allergens". This states the ACT, not a clearance.
+    return { tone: 'quiet', text: 'Screened, nothing flagged' }
   }
   // Worst tone wins the chip's colour, and the labels are NAMED rather than
   // counted: "Contains milk" is what a reader needs at a glance, where
@@ -816,11 +814,16 @@ const containsSummary = computed(() => {
   const TONE_ORDER = ['bad', 'warn', 'unscreened', 'quiet']
   const worst = TONE_ORDER.find((t) => loud.some((r) => safetyTone(r.state) === t))
   const lead = loud.filter((r) => safetyTone(r.state) === worst)
+  // With nothing found, eighteen unscreened names say less than which lines
+  // were not read, and why there are eighteen.
+  if (unread && (!lead.length || worst === 'unscreened')) {
+    return { tone: 'unscreened', text: `${unreadCount.value} not fully read` }
+  }
   if (!lead.length) return { tone: 'unscreened', text: 'Screened — see detail' }
   const all = lead.flatMap((r) => r.labels)
   const labels = all.slice(0, 3)
   const word = SAFETY_WORD[lead[0].state] || lead[0].state
-  const tail = unread ? ` · ${unread} unreadable` : ''
+  const tail = unread ? ` · ${unread} not fully read` : ''
   return {
     tone: worst,
     text: `${word} ${labels.join(', ')}${all.length > labels.length ? ` +${all.length - labels.length}` : ''}${tail}`,
@@ -846,6 +849,11 @@ const advisoryDiets = computed(() =>
 // Lines the engine could not fully read, with its reason for each.
 const unreadable = computed(() =>
   (safety.value?.coverage || []).filter((c) => (c.unscreened || []).length))
+
+const unreadCount = computed(() => {
+  const total = safety.value?.screenedLines
+  return `${unreadable.value.length} of ${total} ingredient${total === 1 ? '' : 's'}`
+})
 
 // The scope statement. Every number in it is reported by the server; none of
 // it is this component's opinion about how trustworthy the panel is.
@@ -1567,8 +1575,7 @@ const imageSrc = computed(() =>
                the reader might take at face value. -->
           <div v-if="!safety.fullyScreened" class="sf-notice">
             <strong>
-              {{ unreadable.length }} of {{ safety.screenedLines }} ingredient{{ safety.screenedLines === 1 ? '' : 's' }}
-              could not be read.
+              {{ unreadCount }} could not be fully read.
             </strong>
             Nothing below rules out an allergen in {{ unreadable.length === 1 ? 'it' : 'them' }} — check the label yourself.
             <ul class="sf-reasons">
@@ -1597,7 +1604,7 @@ const imageSrc = computed(() =>
                      which is the part a cook would act on. -->
                 <span v-if="row.extra" class="muted sf-why sf-note">{{ row.extra }}</span>
                 <span v-else-if="!row.why && row.state === 'unknown'" class="muted sf-why">
-                  no rule could be applied to {{ unreadable.length === 1 ? 'the unreadable ingredient' : 'the unreadable ingredients' }} above
+                  not ruled out: {{ unreadable.length === 1 ? 'an ingredient' : 'the ingredients' }} listed above could not be fully read
                 </span>
               </dd>
             </template>
@@ -1640,7 +1647,7 @@ const imageSrc = computed(() =>
                      stood alone with no qualifier at all, and on a phone it can
                      sit a screen and a half below the notice that explains it. -->
                 <span v-else-if="row.state === 'unknown'" class="muted sf-why">
-                  no rule could be applied to {{ unreadable.length === 1 ? 'the unreadable ingredient' : 'the unreadable ingredients' }} above
+                  not ruled out: {{ unreadable.length === 1 ? 'an ingredient' : 'the ingredients' }} listed above could not be fully read
                 </span>
               </dd>
             </template>

@@ -653,3 +653,79 @@ def test_a_component_subrecipe_is_screened_by_its_real_contents(auth_client,
     assert data["screenedLines"] == 4
     assert len(data["coverage"]) == 4
     assert sum("Peanut Stock →" in c["ingredient"] for c in data["coverage"]) == 2
+
+
+# --- lines foodcore cannot read, or can read only part of -------------------
+#
+# foodcore 0.2.4 and 0.3.0 dropped letters outside the Latin alphabet, so "牛奶"
+# was an empty line: fully screened, no milk found, fit for every diet.
+
+#: lines -> (allergens found, diets ruled out). Everything else is `unknown`.
+NOT_FULLY_READ = [
+    (["牛奶"], set(), set()),
+    (["молоко"], set(), set()),
+    (["1 cup rice", "牛奶"], set(), {"paleo", "whole30"}),   # the rice
+    (["milk 牛奶"], {"milk"}, None),
+    (["chicken slice"], set(), {"vegan", "vegetarian", "pescatarian"}),
+    (["🥜 butter"], {"milk"}, None),
+]
+
+
+@pytest.mark.parametrize("lines, found, ruled_out", NOT_FULLY_READ)
+def test_a_line_that_was_not_read_clears_nothing(auth_client, lines, found,
+                                                 ruled_out):
+    recipe = _make_recipe(auth_client, "Not read", lines)
+    body = _safety(auth_client, recipe["id"])
+
+    assert body["fullyScreened"] is False
+    assert [c["ingredient"] for c in body["coverage"] if c["unscreened"]] \
+        == lines[-1:]
+    assert {a["key"]: a["state"] for a in body["allergens"]} == {
+        a["key"]: "contains" if a["key"] in found else "unknown"
+        for a in body["allergens"]}
+    states = {d["key"]: d["state"] for d in body["diets"]}
+    assert states and "no_conflict_identified" not in states.values()
+    assert not any(d["certified"] for d in body["diets"])
+    if ruled_out is not None:
+        assert {k for k, v in states.items() if v == "incompatible"} == ruled_out
+
+    # What the recipe list filters on.
+    bulk = auth_client.get("/api/v1/recipes/safety-tags").get_json()
+    tags = bulk["recipes"][recipe["id"]]
+    assert tags["fullyScreened"] is False and tags["unreadable"] == 1
+    assert tags["compatibleDiets"] == []
+    assert len(tags["contains"]) == len(found) and tags["mayContain"] == []
+    assert len(tags["contains"]) + len(tags["unknown"]) == len(body["allergens"])
+
+
+def test_a_line_that_was_read_still_says_what_was_found(auth_client):
+    """"Free range" says how the hens live, and hides nothing."""
+    body = _safety(auth_client, _make_recipe(
+        auth_client, "Eggs", ["eggs, free range"])["id"])
+
+    assert body["fullyScreened"] is True
+    assert {a["key"] for a in body["allergens"] if a["state"] == "contains"} \
+        == {"egg"}
+    assert _by_key(body["diets"], "vegan")["state"] == "incompatible"
+
+
+def test_the_other_ways_to_a_recipe_say_nothing_about_allergens(auth_client):
+    """The MCP server and Home Assistant hand on the recipe and the "what can I
+    cook" rows. Neither carries a verdict, so neither can carry a false one; a
+    verdict added to them has to bring its unread lines with it."""
+    recipe = _make_recipe(auth_client, "Not read", ["1 cup rice", "牛奶"])
+    shown = auth_client.get(f"/api/v1/recipes/{recipe['id']}").get_json()
+
+    found = set()
+
+    def keys(value):
+        if isinstance(value, dict):
+            for key, inner in value.items():
+                found.add(key.lower())
+                keys(inner)
+        elif isinstance(value, list):
+            for inner in value:
+                keys(inner)
+    keys(shown)
+    assert not {k for k in found if any(
+        word in k for word in ("allergen", "diet", "safe", "screen"))}

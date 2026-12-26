@@ -569,8 +569,45 @@ describe('diet advisories', () => {
 
     // With nothing flagged, "screened, nothing flagged" would be a half-truth
     // while a line went unread — so the unread count takes the lead instead.
-    expect(chip(w).text()).toContain('unreadable')
+    expect(chip(w).text()).toBe('1 of 2 ingredients not fully read')
     expect(chip(w).classes()).toContain('sf-tone-unscreened')
+  })
+
+  test('many undecided allergens say how many ingredients were not read', async () => {
+    const w = await mountWith({
+      ...SCREENED, fullyScreened: false, screenedLines: 5,
+      allergens: ['Egg', 'Fish', 'Milk', 'Peanuts', 'Soy']
+        .map((l) => allergen(l.toLowerCase(), l, 'unknown')),
+      diets: [allergen('vegan', 'Vegan', 'unknown')],
+      coverage: [
+        { ingredient: '牛奶', recognised: [], unscreened: ['unrecognised: 牛奶'] },
+        { ingredient: 'milk 牛奶', recognised: ['milk'], unscreened: ['unrecognised: 牛奶'] },
+        { ingredient: '1 cup rice', recognised: ['rice'], unscreened: [] },
+      ],
+    })
+
+    expect(chip(w).text()).toBe('2 of 5 ingredients not fully read')
+    expect(chip(w).classes()).toContain('sf-tone-unscreened')
+
+    await w.get('.sf-toggle').trigger('click')
+    const notice = w.find('.sf-notice').text()
+    expect(notice).toContain('2 of 5 ingredients could not be fully read.')
+    expect(w.findAll('.sf-notice .sf-line').map((l) => l.text()))
+      .toEqual(['牛奶', 'milk 牛奶'])
+    // Neither an allergen nor a diet is in the quiet, "nothing found" line.
+    expect(w.findAll('.sf-quiet')).toHaveLength(0)
+  })
+
+  test('a finding still leads, with the lines that were not read beside it', async () => {
+    const w = await mountWith({
+      ...SCREENED, fullyScreened: false, screenedLines: 1,
+      allergens: [allergen('milk', 'Milk', 'contains'), allergen('egg', 'Egg', 'unknown')],
+      coverage: [{ ingredient: '🥜 butter', recognised: ['butter'],
+                   unscreened: ['unrecognised: 🥜'] }],
+    })
+
+    expect(chip(w).text()).toBe('Contains Milk · 1 not fully read')
+    expect(chip(w).classes()).toContain('sf-tone-bad')
   })
 
   test('an unscreened-only verdict summarises without crashing', async () => {
