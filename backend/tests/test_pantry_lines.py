@@ -343,6 +343,53 @@ def test_a_full_pack_is_enough_for_an_amount_printed_twice(printed):
                 assert got["ingredients"][0]["quantity"] == "enough", (line, pack)
 
 
+#: As British books print them: the pack is the grams, and one of 25 g is not an
+#: ounce. And as American packs do: the pack is the ounces.
+_METRIC = """25/1 50/2 75/3 85/3 100/4 100/3½ 115/4 125/4½ 140/5 150/5½ 175/6 200/7
+    225/8 250/9 275/10 300/10½ 300/11 350/12 375/13 400/14 450/16 500/18 600/21 700/25
+    750/26 900/32 1000/36""".split()
+_POUNDS = {"16": "1lb", "18": "1lb 2oz", "21": "1lb 5oz", "25": "1lb 9oz", "26": "1lb 10oz",
+           "32": "2lb", "36": "2lb 4oz"}
+_AMERICAN = """4/113 4/115 5/142 6/170 8/225 8/226 8/227 10/283 10/285 12/340 16/450
+    16/454 14/400 15/425 28/794 28/800""".split()
+
+
+def _says_of(line, grams):
+    (got,) = inventory.rank_recipes([_row(line)], _stock([("Butter", grams, "g")]))
+    return got["ingredients"][0]["quantity"]
+
+
+@pytest.mark.parametrize("printed", _METRIC)
+def test_a_metric_pack_is_never_short(printed):
+    grams, ounces = printed.split("/")
+    ounces = _POUNDS.get(ounces, f"{ounces}oz")
+    spaced = ounces.replace("oz", " oz").replace("lb", " lb")
+    apart = printed in ("25/1", "50/2", "75/3", "100/4")         # 13% each
+    for line in (f"{grams}g/{ounces} butter", f"{grams} g ({spaced}) butter"):
+        assert _says_of(line, float(grams)) == ("unknown" if apart else "enough"), line
+        assert _says_of(line, float(grams) * 1.14) == "enough", line
+        assert _says_of(line, float(grams) * 0.9) == "short", line
+
+
+@pytest.mark.parametrize("printed", _AMERICAN)
+def test_an_american_pack_is_enough(printed):
+    ounces, grams = printed.split("/")
+    for line in (f"{ounces} oz ({grams} g) butter", f"{ounces} oz/{grams}g butter",
+                 f"{ounces}-ounce ({grams}g) butter"):
+        assert _says_of(line, float(ounces) * 28.3495) == "enough", line
+
+
+def test_what_two_measures_took_is_not_short_for_the_next_line():
+    """A line that may have taken more than it needs leaves the rest unsure."""
+    def second(line, grams):
+        (got,) = inventory.rank_recipes(
+            [_row(line).add("20 g butter")], _stock([("Butter", grams, "g")]))
+        return [i["quantity"] for i in got["ingredients"]]
+    assert second("4 oz/125g butter", 140) == ["enough", "unknown"]
+    assert second("4 oz/125g butter", 145) == ["enough", "enough"]
+    assert second("4 oz/113g butter", 125) == ["enough", "short"]
+
+
 def test_a_lot_that_gives_its_fat_counts_by_the_food_it_is_keyed_to():
     from app.services import food_reference
 

@@ -231,7 +231,9 @@ What follows from it:
   a density some food could have. **Up to 6% apart, the smaller is compared**:
   that is only how conversions are printed, and a full pack by either measure
   has to do for "8 oz (227 g)", "1 oz (30 g)" and "1 cup (250 ml)". **Further
-  apart, the larger**: "4 oz/125g butter" needs 125 g. (A pint
+  apart, a lot has to cover the larger to be enough**: 125 g for "4 oz/125g
+  butter". One that covers only the smaller is `unknown`, not short: the 25 g
+  pack for "25 g/1 oz" is what that line means. (A pint
   is 473 ml or 568; the millilitres beside it may say either.)
 - *A weight beside a cup is what that cook's cup weighs*, and is used instead of
   FoodCore's: "1 cup (110 g) oats" needs 110 g. It has to be between 0.85 and 1.3

@@ -586,7 +586,7 @@ def _measured(text: str) -> dict:
     plain = _HYPHEN_RE.sub(" ", text)
     parsed = _pounds_and_ounces(plain)
     was = units.parse_line(text)
-    parsed.update(was=(was["qty"], was["unit"]), per_ml=None)
+    parsed.update(was=(was["qty"], was["unit"]), per_ml=None, least=1.0)
     for slash in _SLASH_RE.finditer(plain):
         first = _pounds_and_ounces(plain[:slash.start()])
         again = _pounds_and_ounces(plain[slash.end():])
@@ -594,8 +594,8 @@ def _measured(text: str) -> dict:
             continue
         one, two = (first["qty"], first["unit"]), (again["qty"], again["unit"])
         if _same_amount(*one, *two):
-            qty, unit = _asked(one, two)
-            parsed.update(again, qty=qty, unit=unit, prefix=first["prefix"],
+            qty, unit, least = _asked(one, two)
+            parsed.update(again, qty=qty, unit=unit, least=least, prefix=first["prefix"],
                           per_ml=_weight_of_a_ml(*one, *two))
         break
     return parsed
@@ -641,18 +641,20 @@ def _same_amount(qty: float, unit: str, qty2: float, unit2: str) -> bool:
                 (qty, unit, unit2, amount2), (qty2, unit2, unit, amount))))
 
 
-def _asked(one: tuple[float, str], two: tuple[float, str]) -> tuple[float, str]:
+def _asked(one: tuple[float, str], two: tuple[float, str]) -> tuple[float, str, float]:
     """How much an amount given in two measures asks for, in the unit of the
     first, which a lot may be counted in: the smaller of the two when they
-    differ by no more than a rounding, else the larger, "4 oz/125g". The first
-    beside another kind."""
+    differ by no more than a rounding, else the larger, "4 oz/125g", and which
+    part of that the smaller is (``_Need.least``). The first beside another
+    kind."""
     (dim, amount), (dim2, amount2) = (
         units.base_amount(*one), units.base_amount(*two))
     if dim != dim2:
-        return one
+        return (*one, 1.0)
     low, high = sorted((amount, amount2))
-    wanted = low if high <= low * (1 + _ROUNDED) else high
-    return (one[0] * wanted / amount, one[1])
+    if high <= low * (1 + _ROUNDED):
+        high = low
+    return one[0] * high / amount, one[1], low / high
 
 
 def _weight_of_a_ml(qty: float, unit: str, qty2: float,
@@ -817,6 +819,9 @@ class _Need(NamedTuple):
     #: `qty` may be more than the line really asks for. Covering it is proof;
     #: falling short of it is not.
     at_most: bool = False
+    #: The part of `qty` below which it is not enough by either measure of a line
+    #: that gives two, "25 g/1 oz". From there to `qty`, nobody can tell.
+    least: float = 1.0
     #: A cup of it PACKED, which is another weight than a cup of it.
     packed: bool = False
     #: Grams per millilitre of the food, by the line's own account of it.
@@ -933,6 +938,7 @@ def _need(ing, mult: float) -> _Need:
             words = None if more is None else words + more
     stated = bool(raw) or unit is not None or written is not None
     qty = stored or None
+    least = parsed["least"]
     if written is not None:
         high = parsed["range_hi"]
         also = None
@@ -951,7 +957,8 @@ def _need(ing, mult: float) -> _Need:
             qty = None
         for found, _ in again:
             if qty:
-                qty, unit = _asked((qty, unit), found)
+                qty, unit, part = _asked((qty, unit), found)
+                least = min(least, part)
     elif words and (stored in (None, 0.0) if unit is None else
                     unit in _PINCHES and stored in (None, 0.0, 1.0)):
         left = _PINCH_RE.sub("", " ".join(words), count=1)
@@ -991,7 +998,7 @@ def _need(ing, mult: float) -> _Need:
     if packed:
         words = tuple(w for w in words if w not in ("packed", "firmly"))
     return _Need(stated, qty if qty and qty > 0 else None, unit, words,
-                 at_most or (packed and not weights), packed,
+                 at_most or (packed and not weights), least, packed,
                  max(weights, default=None))
 
 
@@ -1392,6 +1399,12 @@ def _assess(need: _Need, lots: list[tuple], claimed: dict[int, float],
             owed -= take
     if rough:
         loose.update(pos for pos, _, _ in available)
+    unsettled = [pos for pos, _, _ in available if pos in loose]
+    if need.least < 1.0:
+        # (What it took may be more than it needed.)
+        loose.update(pos for pos, _, _ in available)
+        if have >= need_qty * need.least * (1.0 - _SAME_AMOUNT):
+            unsettled = unsettled or [available[0][0]]
     if have >= need_qty * (1.0 - _SAME_AMOUNT):
         return "enough", None, 0.0, None
     # Some of it could not be counted, or was counted for less than it is, so
@@ -1402,9 +1415,8 @@ def _assess(need: _Need, lots: list[tuple], claimed: dict[int, float],
         return "unknown", None, 0.0, (
             unsure.get(pos) or ("cannot_compare" if amount
                                 else "no_amount_in_edibl"), pos)
-    rough = [pos for pos, _, _ in available if pos in loose]
-    if rough:
-        return "unknown", None, 0.0, ("may_be_short", rough[0])
+    if unsettled:
+        return "unknown", None, 0.0, ("may_be_short", unsettled[0])
     missing = need_qty - have
     return "short", max(round(missing, 3), 0.001), missing / need_qty, None
 

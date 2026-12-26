@@ -284,12 +284,19 @@ TWO_MEASURES = [
     ("about 200g/7oz butter", [("Butter", 200, "g")], ENOUGH),
     # further apart than a rounding, the larger of the two counts
     ("50g/2oz butter", [("Butter", 57, "g")], ENOUGH),
-    ("50g/2oz butter", [("Butter", 56, "g")], SHORT),
+    ("50g/2oz butter", [("Butter", 56, "g")], UNKNOWN),
     ("4 oz/125g butter", [("Butter", 125, "g")], ENOUGH),
-    ("4 oz/125g butter", [("Butter", 124, "g")], SHORT),
-    ("4 oz (125 g) butter", [("Butter", 124, "g")], SHORT),
-    ("4 oz butter, or 125 g", [("Butter", 124, "g")], SHORT),
-    ("1 lb (500 g) butter", [("Butter", 454, "g")], SHORT),
+    # (Enough by the ounces, and not by the grams.)
+    ("4 oz/125g butter", [("Butter", 124, "g")], UNKNOWN),
+    ("4 oz/125g butter", [("Butter", 114, "g")], UNKNOWN),
+    ("4 oz/125g butter", [("Butter", 113, "g")], SHORT),
+    ("125g/4 oz butter", [("Butter", 113, "g")], SHORT),
+    ("25g/1oz butter", [("Butter", 24, "g")], SHORT),
+    ("25 g (1 oz) butter", [("Butter", 29, "g")], ENOUGH),
+    ("4 oz (125 g) butter", [("Butter", 124, "g")], UNKNOWN),
+    ("4 oz butter, or 125 g", [("Butter", 124, "g")], UNKNOWN),
+    ("1 lb (500 g) butter", [("Butter", 454, "g")], UNKNOWN),
+    ("1 lb (500 g) butter", [("Butter", 453, "g")], SHORT),
     ("1 lb (500 g) butter", [("Butter", 500, "g")], ENOUGH),
     ("40g/1½oz butter", [("Butter", 39, "g")], SHORT),
     ("600g/1lb 5oz butter", [("Butter", 600, "g")], ENOUGH),
@@ -304,7 +311,8 @@ TWO_MEASURES = [
     ("200g/7oz butter and 2 eggs", [("Butter", 9000, "g")], ABSENT),
     # a pint is 568 ml or 473
     ("600ml/1 pint milk", [("Milk", 600, "ml")], ENOUGH),
-    ("1 pint/600ml milk", [("Milk", 500, "ml")], SHORT),
+    # (An American pint is 473 ml, and which one is meant nobody says.)
+    ("1 pint/600ml milk", [("Milk", 500, "ml")], UNKNOWN),
     ("500ml/1 pint milk", [("Milk", 500, "ml")], ENOUGH),
     ("900ml/1 pint milk", [("Milk", 9000, "ml")], UNKNOWN),
     # a weight beside a cup is what this cook's cup weighs

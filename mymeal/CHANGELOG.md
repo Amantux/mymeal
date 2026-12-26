@@ -19,7 +19,8 @@ whether to hit Update — not for developers reading a diff.
     dried", "tails left on".
 - When an amount is given twice, a full pack by either measure is enough: "1 lb
   (450 g)", "8 oz (227 g)". If the two are further apart than a rounding, the
-  larger one counts: "4 oz/125g butter" needs 125 g.
+  larger one has to be there: 125 g for "4 oz/125g butter". With only the
+  smaller one, myMeal says that it cannot tell.
 - When a recipe gives a weight beside a cup, "1 cup (110 g) oats", that weight is
   what counts.
 
