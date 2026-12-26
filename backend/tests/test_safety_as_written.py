@@ -59,6 +59,10 @@ ROUTES = {
     "pasted JSON-LD": _by_import(lambda lines: json.dumps({
         "@type": "Recipe", "name": "R", "recipeIngredient": lines,
         "recipeInstructions": ["Bake."]})),
+    # How a browser hands over plain text that is copied: the spaces show.
+    "pasted page, spaces shown": _by_import(lambda lines: "\n".join(
+        ['<div style="white-space:pre-wrap">Cake', "", "Ingredients", *lines,
+         "", _METHOD, "</div>"])),
 }
 
 
@@ -78,6 +82,17 @@ def test_a_line_is_screened_as_it_was_written(auth_client, route):
         got[as_sent] = (*(_by_key(body["allergens"], key)["state"]
                           for key in ("milk", "wheat", "egg")), body["fullyScreened"])
     assert got == AS_WRITTEN
+
+
+def test_a_page_keeps_a_gap_made_of_hard_spaces_and_no_other(auth_client):
+    """Spaces and new lines in the markup are not on the page. Hard ones are."""
+    page = ("<h2>Cake</h2><h3>Ingredients</h3><ul><li>rice&nbsp;&nbsp;milk</li>"
+            "<li><span>rice</span>\n   <span>milk</span></li><li>rice\tmilk</li>"
+            "<li>2 eggs</li></ul><h3>Method</h3><ol><li>Heat the oven.</li>"
+            "<li>Bake.</li></ol>")
+    body = auth_client.post("/api/v1/ai/import", json={"text": page}).get_json()
+    assert [i["stored"]["display"] for i in body["ingredients"]] == [
+        "rice  milk", "rice milk", "rice milk", "2 eggs"]
 
 
 def test_a_verdict_is_never_kept_so_an_update_screens_again(auth_client, monkeypatch):

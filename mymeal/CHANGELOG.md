@@ -16,6 +16,8 @@ whether to hit Update — not for developers reading a diff.
 - **Fewer ordinary lines are "not fully read".** Notes such as "at room
   temperature", "plus extra to serve" and "drained and rinsed" are now understood.
 - You do not have to do anything: every recipe is checked again when you open it.
+- A recipe pasted from another program keeps a tab or a wide gap between two words,
+  so that two foods in one line are seen as two.
 
 ## 1.2.75
 
