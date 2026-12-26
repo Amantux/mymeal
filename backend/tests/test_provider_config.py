@@ -357,3 +357,28 @@ def test_the_curated_message_is_what_a_real_request_actually_raises(noauth_app, 
     msg = str(ei.value)
     assert "API key" in msg
     assert "HTTPStatusError" not in msg and "/api/chat" not in msg
+
+
+def test_every_provider_shows_its_own_saved_values(noauth_app):
+    """The form fills its boxes from these when a provider is chosen (#120)."""
+    c = noauth_app.test_client()
+    _put(c, {"provider": "ollama", "baseUrl": "http://192.168.1.9:11434", "model": "qwen3"})
+    _put(c, {"provider": "openai", "model": "gpt-4o-mini", "apiKey": "sk-must-not-leak-123"})
+    body = _put(c, {"provider": "claude"}).get_json()
+    seen = body["connections"]
+    assert set(seen) == {"claude", "openai", "ollama", "ollama_cloud"}
+    assert seen["claude"] == {k: body[k] for k in ("baseUrl", "model", "apiKeySet", "modelNotice")}
+    assert seen["ollama"] == {"baseUrl": "http://192.168.1.9:11434", "model": "qwen3",
+                              "apiKeySet": False, "modelNotice": None}
+    assert (seen["openai"]["model"], seen["openai"]["apiKeySet"]) == ("gpt-4o-mini", True)
+    assert seen["openai"]["modelNotice"]["use"] == "gpt-6-luna"
+    assert "sk-must-not-leak-123" not in json.dumps(body)
+
+
+def test_choosing_a_provider_alone_changes_nothing_of_it(noauth_app):
+    c = noauth_app.test_client()
+    saved = _put(c, {"provider": "openai", "baseUrl": "http://192.168.1.20:4000/v1",
+                     "model": "my-model"}).get_json()
+    for other in ("claude", ""):
+        _put(c, {"provider": other})
+        assert _put(c, {"provider": "openai"}).get_json() == saved

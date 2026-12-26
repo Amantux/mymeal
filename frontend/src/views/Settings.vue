@@ -11,6 +11,8 @@ const saving = ref(false)
 const providers = ref([])          // status list (name/available/active)
 const models = ref([])             // model-picker options for the active provider
 const savedAi = ref({})            // the last answer, to tell what was edited
+// What is in effect for the provider in the form: saved, or a default.
+const shown = computed(() => ({ provider: form.provider, ...savedAi.value.connections?.[form.provider] }))
 const modelsError = ref('')        // why the picker is empty, when it is
 const loadingModels = ref(false)
 const discovering = ref(false)
@@ -36,9 +38,8 @@ const needsHost = computed(() => form.provider === 'ollama')
 // Ollama also accepts a key, but it's OPTIONAL (Ollama Cloud / a secured instance).
 const allowsKey = computed(() => needsKey.value || form.provider === 'ollama')
 
-// When the USER switches provider, clear the per-provider fields so a prior
-// provider's host/model/key don't visually carry over (the backend stores
-// per-provider, but the form shows one active view). `suppress` guards the
+// When the USER switches provider, show that provider's own values: Save sends what
+// is in the boxes, so blank ones would delete them (#120). `suppress` guards the
 // hydration assignment in load() — Vue flushes watchers asynchronously, so a
 // plain `loading` flag wouldn't cover it.
 const suppress = ref(false)
@@ -47,13 +48,16 @@ const suppress = ref(false)
 const canList = computed(() => ['ollama', 'ollama_cloud', 'openai'].includes(form.provider))
 watch(() => form.provider, () => {
   if (suppress.value) return
-  form.baseUrl = ''
-  form.model = ''
-  form.apiKey = ''
-  apiKeySet.value = false
+  showSaved()
   models.value = []
   scheduleListModels()   // selecting Ollama probes the default host right away
 })
+function showSaved() {
+  form.baseUrl = shown.value.baseUrl || ''
+  form.model = shown.value.model || ''
+  form.apiKey = ''
+  apiKeySet.value = !!shown.value.apiKeySet
+}
 // Re-probe (debounced) as the host is typed, so the available models appear
 // without hunting for a button — the whole point of the Ollama setup.
 watch(() => form.baseUrl, scheduleListModels)
@@ -88,11 +92,8 @@ async function load() {
   try {
     const [s, p] = await Promise.all([api.get('/ai/settings'), api.get('/ai/providers')])
     form.provider = s.provider || ''
-    form.baseUrl = s.baseUrl || ''
-    form.model = s.model || ''
     savedAi.value = s
-    form.apiKey = ''
-    apiKeySet.value = !!s.apiKeySet
+    showSaved()
     providers.value = p.providers
     try {
       const e = await api.get('/edibl/config')
@@ -388,7 +389,12 @@ onUnmounted(() => { stopCategorize(); stopCluster() })
 async function save() {
   saving.value = true
   try {
-    const payload = { provider: form.provider, baseUrl: form.baseUrl, model: form.model }
+    const payload = { provider: form.provider }
+    // Only what was changed, or a default would be saved as this person's choice. A new
+    // server takes the model along: the default depends on the server.
+    const moved = form.baseUrl !== (shown.value.baseUrl || '')
+    if (moved) payload.baseUrl = form.baseUrl
+    if (moved || form.model !== (shown.value.model || '')) payload.model = form.model
     if (form.apiKey) payload.apiKey = form.apiKey   // only send when changing it
     await api.put('/ai/settings', payload)
     ui.toast('AI provider saved')
@@ -432,7 +438,7 @@ async function loadModels() {
 async function clearKey() {
   saving.value = true
   try {
-    await api.put('/ai/settings', { provider: form.provider, clearApiKey: true })
+    savedAi.value = await api.put('/ai/settings', { provider: form.provider, clearApiKey: true })
     form.apiKey = ''
     apiKeySet.value = false
     ui.toast('API key cleared')
@@ -665,7 +671,8 @@ async function findOllama() {
           />
           <span class="help">
             Stored on this server only; never shown again or sent to the browser.
-            <button v-if="apiKeySet" type="button" class="linkish" @click="clearKey">Clear saved key</button>
+            <!-- Clearing also makes the provider the active one, so only for that one. -->
+            <button v-if="apiKeySet && form.provider === savedAi.provider" type="button" class="linkish" @click="clearKey">Clear saved key</button>
           </span>
         </label>
 
@@ -687,8 +694,8 @@ async function findOllama() {
             No models found at that host yet — check it's running, or type the model name.
           </span>
         </label>
-        <ModelNotice v-if="sameServer(form, savedAi)" v-model="form.model"
-          :notice="savedAi.modelNotice" :saved="savedAi.model" />
+        <ModelNotice v-if="sameServer(form, shown)" v-model="form.model"
+          :notice="shown.modelNotice" :saved="shown.model" />
       </template>
 
       <div class="row" style="margin-top:8px">

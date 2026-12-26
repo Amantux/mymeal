@@ -240,10 +240,15 @@ def settings_view(base, gid: str | None) -> dict:
     """Redacted, UI-facing view of the effective AI config. No secret values."""
     eff = effective_settings(base, gid)
     over = _all(gid) if gid else {}
-    view = _active_view(eff)
-    return {"provider": eff.AI_PROVIDER, **view,
-            "modelNotice": (shutdown_notice(view["model"], view["baseUrl"])
-                            if eff.AI_PROVIDER == "openai" else None),
+
+    def view(eff):
+        out = _active_view(eff)
+        return {**out, "modelNotice": (shutdown_notice(out["model"], out["baseUrl"])
+                                       if eff.AI_PROVIDER == "openai" else None)}
+    return {"provider": eff.AI_PROVIDER, **view(eff),
+            # Every provider's own values, for the form to show when one is chosen.
+            "connections": {p: view(effective_settings(base, gid, provider=p))
+                            for p in VALID_PROVIDERS if p},
             "validProviders": list(VALID_PROVIDERS),
             "source": {"provider": "saved" if over.get(KEY_PROVIDER)
                        else ("env" if base.AI_PROVIDER else "unset")}}
