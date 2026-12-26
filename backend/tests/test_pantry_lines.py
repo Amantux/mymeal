@@ -314,16 +314,16 @@ def test_a_second_amount_put_anywhere_in_a_line_is_seen(line, stock):
 
 def test_a_lot_that_gives_its_fat_counts_by_the_food_it_is_keyed_to():
     from app.services import food_reference
-    key, version = food_reference.food_identity("beef mince")
-    (mince,) = _stock([("Beef mince 5% fat", 600, "g")])
-    mince["foodIdentity"] = {"foodKey": key, "datasetVersion": version}
+    key, version = food_reference.food_identity("milk")
+    (milk,) = _stock([("Milk 3.5%", 600, "ml")])
+    milk["foodIdentity"] = {"foodKey": key, "datasetVersion": version}
 
     def says(line):
-        (got,) = inventory.rank_recipes([_row(line)], [mince])
+        (got,) = inventory.rank_recipes([_row(line)], [milk])
         return got["ingredients"][0]["quantity"]
 
-    assert says("500 g beef mince") == "enough"
-    assert says("500 g beef mince (20% fat)") == "unknown"
+    assert says("500 ml milk") == "enough"
+    assert says("500 ml milk (2% fat)") == "unknown"
 
 
 #: Said of a food, each decides who may eat it. An ordinary lot is not it.
