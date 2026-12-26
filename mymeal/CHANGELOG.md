@@ -4,6 +4,14 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
+## 1.2.83
+
+- **A change made elsewhere right after you open myMeal now shows up.** What the
+  assistant, Home Assistant or another device changed in the first 12 seconds
+  stayed invisible until something else changed or you loaded the page again.
+- Renaming, merging or deleting a food now refreshes the pages that are open
+  elsewhere, so a recipe there gets its new allergen and diet answer.
+
 ## 1.2.78
 
 - The closed "What this contains" panel names every allergen that was found, and
