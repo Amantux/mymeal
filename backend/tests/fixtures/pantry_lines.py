@@ -337,6 +337,33 @@ TWO_MEASURES = [
     ("2 carrots (200g), 50g", [("Carrots", 9000, "g")], UNKNOWN),
 ]
 
+# --------------------------------------------------------------------------
+# How much fat is in it. The same food, unless the lot says another figure.
+# --------------------------------------------------------------------------
+_LEAN = [("Beef mince 5% fat", 600, "g")]
+FAT = [
+    ("500g beef mince (5% fat)", [("Beef mince", 500, "g")], ENOUGH),
+    ("500g beef mince (5% fat)", [("Beef mince", 499, "g")], SHORT),
+    ("500g beef mince, 5% fat", [("Beef mince", 500, "g")], ENOUGH),
+    ("500g 5% fat beef mince", [("Beef mince", 500, "g")], ENOUGH),
+    ("500g beef mince (5% fat)", _LEAN, ENOUGH),
+    ("500g beef mince (20% fat)", _LEAN, UNKNOWN),
+    ("500g beef mince", _LEAN, UNKNOWN),
+    ("500 g 80% lean ground beef", _LEAN, UNKNOWN),
+    ("500 g 95% lean ground beef", _LEAN, ENOUGH),
+    ("250 ml 2% milk", [("Milk", 250, "ml")], ENOUGH),
+    ("250 ml milk (2% fat)", [("Milk 3.5%", 250, "ml")], UNKNOWN),
+    ("250 ml milk (2% fat)", [("2% milk", 250, "ml")], ENOUGH),
+    ("250 ml milk (2% fat)", [("Skimmed milk", 250, "ml")], UNKNOWN),
+    # no other percentage is fat, and nothing else goes with it
+    ("200 g chocolate (70% cocoa)", [("Chocolate", 500, "g")], UNKNOWN),
+    ("500g beef mince (5% fat, plus 200g)", [("Beef mince", 9000, "g")],
+     UNKNOWN),
+    ("500g beef mince (less than 5% fat)", [("Beef mince", 9000, "g")],
+     UNKNOWN),
+    ("500g beef mince (50%)", [("Beef mince", 9000, "g")], UNKNOWN),
+]
+
 #: A pinch, and "plus extra for": some of it on hand is all they ask for.
 SOME_OF_IT = [
     ("a pinch of salt", [("Salt", 1, "g")], HELD),

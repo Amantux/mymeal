@@ -72,6 +72,25 @@ SOLD_DRIED = frozenset(
     food for food, words in _GRADES.items() if words == "dried")
 #: How much fat is in it. A line may not care; one that says does.
 MILK_FAT = frozenset({"whole", "full", "semi", "skimmed", "skim"})
+#: ...or in figures: "5% fat", "80% lean", "2% milk". Not other percentages:
+#: "70% cocoa" is another chocolate.
+_FAT_RE = re.compile(
+    r"(?<![\w.,])(?P<n>\d{1,2}(?:[.,]\d+)?)\s?%"
+    r"(?:\s*(?:(?:milk\s?)?fat|(?P<lean>lean))\b|(?=\s+milk\b))"
+    r"|(?<=\bmilk )(?P<of>\d(?:[.,]\d+)?)\s?%(?!\s*\w)", re.IGNORECASE)
+
+
+def without_fat(text: str) -> str:
+    """`text` without a percentage of fat, which leaves the food the food."""
+    return _FAT_RE.sub(" ", text)
+
+
+def fat_in(text: str) -> frozenset[float]:
+    """The percentages of fat that `text` gives."""
+    found = [(float((m["n"] or m["of"]).replace(",", ".")), m["lean"])
+             for m in _FAT_RE.finditer(text)]
+    return frozenset(round(100 - n if lean else n, 2) for n, lean in found)
+
 
 #: Two names for one food, whole names only.
 _SAME = {
@@ -206,5 +225,6 @@ _LABEL_TAIL_RE = re.compile(
 
 
 def shelf_name(name: str, brand=None) -> str:
-    """A lot's name as a food's name: no brand, no label tail."""
-    return _LABEL_TAIL_RE.sub("", without_brand(name, brand))
+    """A lot's name as a food's name: no brand, no fat, no label tail."""
+    name = without_fat(without_brand(name, brand)).replace("( )", " ")
+    return " ".join(_LABEL_TAIL_RE.sub("", name).split()).strip(" ,") or name

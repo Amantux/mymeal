@@ -254,7 +254,8 @@ def _food_text(ing) -> str:
     """
     display = (getattr(ing, "display", "") or "").strip()
     if display:
-        return (_read(display)["rest"] or display).strip()
+        text = (_read(display)["rest"] or display).strip()
+        return pantry_names.without_fat(text).strip() or text
     food = getattr(ing, "food", None)
     return (getattr(food, "name", "") or "").strip()
 
@@ -742,7 +743,8 @@ def _unexplained(text: str, qty: float | None = None, unit: str | None = None,
         text = _BRACKET_RE.sub(bracket, text)
     elif qty is not None and sizes is not None:
         text = _CLAUSE_RE.sub(weighed, text)
-    words = _words(_CUT_TO_SIZE_RE.sub("chopped", text))
+    text = pantry_names.without_fat(_CUT_TO_SIZE_RE.sub("chopped", text))
+    words = _words(text)
     if words is None:
         return None
     words = tuple(_ASIDE_RE.sub(f" {_ASIDE} ", " ".join(words)).split())
@@ -1627,9 +1629,11 @@ def rank_recipes(recipes: list, on_hand: list[dict],
             proven = frozenset(p for p in proven if p in keyed
                                or variety(p) <= said)
             key = _plain_key(named[1])
+            fat = pantry_names.fat_in(" ".join(
+                [getattr(ing, "display", "") or "", *_beside_the_line(ing)]))
             if ground_pepper:
                 proven = frozenset(p for p in proven if _is_seasoning(shelf[p]))
-            elif key == "milk" and said & pantry_names.MILK_FAT:
+            elif key == "milk" and (fat or said & pantry_names.MILK_FAT):
                 proven = frozenset(p for p in proven if not (
                     _letters(shelf[p]["name"]) & pantry_names.MILK_FAT) - said)
             if key != "pepper" and key not in _GROUND_PEPPERS \
@@ -1643,6 +1647,14 @@ def rank_recipes(recipes: list, on_hand: list[dict],
                     unground |= {p for p in proven if bool(said & _SEEDS)
                                  != bool(_letters(shelf[p]["name"]) & _SEEDS)}
                 proven -= unground
+
+            # 20% fat is not the 5% this line means. A line that gives none
+            # takes such a lot only by the food it is keyed to, like any other
+            # variety.
+            proven = frozenset(
+                p for p in proven
+                if not (has := pantry_names.fat_in(on_hand[p]["name"]))
+                or has == fat or (not fat and p in by_identity))
 
         def unproven(pos):
             extra = variety(pos) - said

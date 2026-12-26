@@ -102,8 +102,8 @@ UNFILLED = {"branded": True, "brands": False}
     ("24", PLAIN, 12), ("24", KEYED, 12),
     ("24", BRANDED, 7), ("24", BRANDED_KEYED, 12),
     ("24", UNFILLED, 0),
-    ("measures", PLAIN, 2), ("measures", KEYED, 2),
-    ("measures", BRANDED, 2), ("measures", BRANDED_KEYED, 2),
+    ("measures", PLAIN, 3), ("measures", KEYED, 3),
+    ("measures", BRANDED, 3), ("measures", BRANDED_KEYED, 3),
 ])
 def test_how_many_recipes_a_full_kitchen_can_make(saved, which, kitchen, count):
     stock = _stock(which, **kitchen)
