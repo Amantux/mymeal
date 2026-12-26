@@ -4,6 +4,20 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
+## 1.2.85
+- **The recipe editor keeps what a line does not say.** When you change a line
+  that the editor shows as one text, its stored food stays: "oat milk" behind
+  "250 ml whole milk", or gluten free pasta behind "200 g dried pasta". The
+  editor used to read the food from the new text alone. It goes only when the
+  line names another food, like olive oil instead of butter, and then the page
+  tells you.
+- **You see it, and one tap takes it out.** Below such a line stands what is
+  kept beside it, and why. "What this contains" reads the line, the variety and
+  the note, but not the stored food. If a food matters for an allergy, write it
+  in the line.
+- **"Tidy up with AI" keeps it too.** It sorts what the line says. A food,
+  variety or note that the line does not say stays with it.
+
 ## 1.2.83
 - **Changing a recipe through an assistant or Home Assistant no longer loses
   what stood beside a line.** Every ingredient used to be saved again from its

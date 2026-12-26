@@ -10,7 +10,7 @@ import { ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { api } from '../api'
 import { useUI } from '../stores/ui'
 import {
-  amountOf, besideLine, isRewritten, parsedRows, readingOf, rowToDisplay,
+  amountOf, besideLine, isRewritten, parsedRows, readingOf, rowToDisplay, saysMoreThan,
 } from '../utils/ingredientEdit'
 import ComboBox from './ComboBox.vue'
 
@@ -47,7 +47,7 @@ function blank() {
   // that cannot be split into the fields is edited as text: `asWritten`.
   return { quantity: '', unit: '', food: '', note: '', qualifier: '', section: '', loaded: null,
            sourceText: '', refRecipeId: '', refRecipeName: '',
-           freeText: false, asWritten: false, display: '' }
+           freeText: false, asWritten: false, display: '', out: [] }
 }
 const rows = ref(props.modelValue.length ? props.modelValue.map((r) => ({ ...blank(), ...r })) : [blank()])
 
@@ -133,11 +133,19 @@ function toggleFreeText(r) {
   // in ("…, ground"), so clearing it loses nothing and keeps the promise that a
   // free-text row is one line: an invisible note would otherwise keep rendering
   // on the recipe page with no way to edit it.
-  // A note the line does not say is folded in here for the same reason.
+  // What the line does not say is folded in for the same reason, a food and a
+  // variety too: "oat milk" behind "2 cups milk".
   const line = rowToDisplay(r)
-  const apart = r.note && !line.toLowerCase().includes(r.note.trim().toLowerCase())
-  Object.assign(r, { display: apart ? `${line}, ${r.note.trim()}` : line,
+  const beside = ['food', 'qualifier', 'note'].filter((f) => !r.out.includes(f)).map((f) => (r[f] || '').trim())
+    .filter((text) => saysMoreThan(line, text))
+  Object.assign(r, { display: [line, ...beside].join(', '), out: [],
                      note: '', asWritten: false, loaded: null, freeText: true })
+}
+
+// Take what stands beside a line out of its row, or put it back.
+const AS_ITS = { food: 'as its food', qualifier: 'as its variety', note: 'as its note' }
+function toggleOut(r, field) {
+  r.out = r.out.includes(field) ? r.out.filter((f) => f !== field) : [...r.out, field]
 }
 
 // --- Keyboard flow -----------------------------------------------------------
@@ -561,11 +569,10 @@ onBeforeUnmount(() => {
       <p v-if="r.asWritten" :id="`as-written-${i}`" class="src">
         <span class="src-txt">
           Kept as written, because it doesn't split into the boxes. Edit the line itself.
-          <template v-if="!r.refRecipeId && !/^\W*\d/.test(r.display)">To use the boxes, start the line with the amount.</template>
+          <template v-if="!r.refRecipeId && !/^\W*\d/.test(r.display)">To use the boxes, start the line with the amount.{{ ' ' }}</template>
           <template v-if="isRewritten(r)">myMeal reads it again when you save.</template>
           <template v-else-if="r.refRecipeId">It links to {{ r.refRecipeName }}.</template>
           <template v-else-if="readingOf(r)">myMeal reads it as “{{ readingOf(r) }}”.</template>
-          <template v-if="besideLine(r)">“{{ besideLine(r) }}” beside it is kept too.</template>
         </span>
       </p>
       <!-- The line has words that no box holds. They stay, so show them. -->
@@ -575,6 +582,19 @@ onBeforeUnmount(() => {
       <p v-else-if="r.sourceText" class="src">
         <span class="src-txt">{{ r.sourceText }}</span>
         <button type="button" class="src-hide" @click="r.sourceText = ''">Hide original</button>
+      </p>
+      <!-- What the row holds and its line does not say. It may be why somebody
+           can or cannot eat this, so it never goes unseen. The allergen list
+           reads the variety and the note, but not the food (#116). -->
+      <p v-for="b in r.asWritten ? besideLine(r) : []" :key="b.field" class="link-hint kept">
+        <span class="lh-txt" aria-live="polite">
+          <template v-if="b.out"><s>{{ b.text }}</s> goes when you save.</template>
+          <template v-else><strong>{{ b.text }}</strong> is kept {{ AS_ITS[b.field] }}, because the line doesn't say it.
+            {{ b.field === 'food' ? 'The allergen list reads only the line: write it there if it matters.' : 'It can matter for an allergy.' }}
+            <template v-if="b.field !== 'note' && isRewritten(r)">It goes only if the line now names another food.</template></template>
+        </span>
+        <button type="button" class="lh-dis" :aria-label="b.out ? `Keep ${b.text}` : `Take out ${b.text}`"
+                @click="toggleOut(r, b.field)">{{ b.out ? 'Keep it' : 'Take it out' }}</button>
       </p>
       </div>
     </template>
@@ -669,6 +689,8 @@ onBeforeUnmount(() => {
   font: inherit; color: var(--muted); cursor: pointer; text-decoration: underline;
 }
 .lh-dis:hover { color: var(--text); }
+/* A finger's height, without moving the lines apart. */
+.kept .lh-dis { padding: 12px 0; margin: -12px 0; }
 /* The link control picks up the accent only when the row IS linked, so the
    button reads as state rather than as a second always-on action. */
 .link-btn.on { color: var(--accent-text); }

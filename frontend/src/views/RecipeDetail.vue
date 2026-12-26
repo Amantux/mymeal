@@ -5,7 +5,7 @@ import { api, apiUrl, mediaUrl } from '../api'
 import { useUI } from '../stores/ui'
 import IngredientRows from '../components/IngredientRows.vue'
 import StepRows from '../components/StepRows.vue'
-import { isFilled, readRows, rowToDisplay, rowToPayload, settleRows, tidiedRow } from '../utils/ingredientEdit'
+import { droppedFrom, isFilled, readRows, rowToDisplay, rowToPayload, settleRows, tidiedRow } from '../utils/ingredientEdit'
 
 const route = useRoute()
 const router = useRouter()
@@ -459,10 +459,11 @@ const filledRows = () => editIngredients.value.filter(isFilled)
 
 // Rows are built, and turned back into lines, by utils/ingredientEdit.js and
 // nowhere else: a row built by hand here loses whatever it forgets to carry.
-const parseLines = async (lines) => (await api.post('/recipes/parse', { lines })).ingredients
+const parseLines = async (lines, was) => (await api.post('/recipes/parse', { lines, was })).ingredients
 
 async function tidyIngredients() {
-  const src = filledRows()
+  // Settled first: a line edited into another food must not get its old one back.
+  const src = await settleRows(filledRows(), parseLines)
   // Free-text rows are held OUT of the tidy and spliced back untouched.
   // Restructuring them is exactly what their author opted out of, and Tidy
   // replaces the whole list — so including them would be a third way to
@@ -490,7 +491,7 @@ async function tidyIngredients() {
       out[pair.idx] = tidiedRow(pair.r, r)
     })
     editIngredients.value = out
-    ui.toast('Tidied ingredients')
+    ui.toast(['Tidied ingredients', droppedFrom(src)].filter(Boolean).join('. '))
   } catch (e) {
     ui.error(e.message || 'Could not tidy ingredients')
   } finally {
@@ -599,7 +600,7 @@ async function save() {
       editingVersionId.value = null
       editing.value = false
       await loadVersions()
-      ui.toast('Experiment saved')
+      ui.toast(['Experiment saved', droppedFrom(rows)].filter(Boolean).join('. '))
     } else {
       recipe.value = await api.put(`/recipes/${recipe.value.id}`, payload)
       editing.value = false
@@ -609,7 +610,7 @@ async function save() {
       // identified" sitting under a freshly-added jar of peanut butter is the
       // worst thing this panel can do, and it is silent.
       await loadSafety()
-      ui.toast('Saved')
+      ui.toast(['Saved', droppedFrom(rows)].filter(Boolean).join('. '))
     }
   } catch (e) {
     ui.error(e.message)

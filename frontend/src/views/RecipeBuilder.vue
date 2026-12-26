@@ -13,7 +13,7 @@ import { useUI } from '../stores/ui'
 // drifted — it dropped `qualifier` and `section` — which is the drift the
 // module exists to prevent.
 import {
-  isFilled, parsedRows, rowToDisplay, rowToPayload, settleRows, tidiedRow,
+  droppedFrom, isFilled, parsedRows, rowToDisplay, rowToPayload, settleRows, tidiedRow,
 } from '../utils/ingredientEdit'
 import IngredientRows from '../components/IngredientRows.vue'
 import StepRows from '../components/StepRows.vue'
@@ -52,7 +52,7 @@ const structuring = ref(false)
 const saving = ref(false)
 
 const filledRows = () => ingredients.value.filter(isFilled)
-const parseLines = async (lines) => (await api.post('/recipes/parse', { lines })).ingredients
+const parseLines = async (lines, was) => (await api.post('/recipes/parse', { lines, was })).ingredients
 
 async function draft() {
   if (!idea.value.trim() || drafting.value) return
@@ -88,7 +88,8 @@ async function structure() {
   // refRecipeId, so passing one through here UNLINKS the sub-recipe and turns it
   // into a plain food. That predates this change, but it is the same bug class
   // and these are the lines that decide it.
-  const src = filledRows()
+  // Settled first: a line edited into another food must not get its old one back.
+  const src = await settleRows(filledRows(), parseLines)
   const pairs = src
     .map((r, idx) => ({ r, idx, line: rowToDisplay(r) }))
     .filter((p) => !p.r.freeText && !p.r.refRecipeId && p.line)
@@ -104,7 +105,8 @@ async function structure() {
       out[pairs[k].idx] = tidiedRow(pairs[k].r, r)
     })
     ingredients.value = out
-    ui.toast(`Structured ${res.ingredients.length} ingredient${res.ingredients.length === 1 ? '' : 's'}`)
+    ui.toast([`Structured ${res.ingredients.length} ingredient${res.ingredients.length === 1 ? '' : 's'}`,
+              droppedFrom(src)].filter(Boolean).join('. '))
   } catch (e) {
     ui.error(e.message)
   } finally {
@@ -134,7 +136,7 @@ async function save() {
         .map((s, position) => ({ ...s, position })),
       tags: form.value.tags.split(',').map((t) => t.trim()).filter(Boolean),
     })
-    ui.toast('Recipe created')
+    ui.toast(['Recipe created', droppedFrom(rows)].filter(Boolean).join('. '))
     router.push(`/recipes/${r.id}`)
   } catch (e) {
     ui.error(e.message)
