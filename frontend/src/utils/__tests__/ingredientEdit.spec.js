@@ -305,14 +305,15 @@ describe('a line that cannot be split', () => {
   it('asks about the food with the line and food from before', async () => {
     const parse = vi.fn(reads('whole milk'))
     await settleRows([{ ...ingredientToRow(oat), display: '300 ml whole milk' }], parse)
-    expect(parse).toHaveBeenCalledWith(['300 ml whole milk'], [{ display: '250 ml whole milk', food: 'oat milk' }])
+    expect(parse).toHaveBeenCalledWith(['300 ml whole milk'], [{ display: '250 ml whole milk', food: 'oat milk', qualifier: '', note: 'with almonds' }])
   })
 
   it('lets the food and variety go when the line names another food, and says so', async () => {
     const row = { ...ingredientToRow({ ...oat, qualifier: 'barista' }), display: '2 tbsp olive oil' }
-    const [settled] = await settleRows([row], reads('olive oil', { otherFood: true }))
+    const [settled] = await settleRows([row], reads('olive oil', {
+      stays: { food: '', qualifier: '', note: 'with almonds' }, gone: ['oat milk', 'barista'] }))
     expect(rowToPayload(settled, 0)).toMatchObject({ food: 'olive oil', qualifier: '', note: 'with almonds' })
-    expect(droppedFrom([settled])).toBe('“oat milk” and “barista” went, because “2 tbsp olive oil” names another food.')
+    expect(droppedFrom([settled])).toBe('“oat milk” and “barista” went, because the line now says “2 tbsp olive oil”.')
   })
 
   it('takes out what somebody took out, and nothing else', async () => {

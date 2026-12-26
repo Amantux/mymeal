@@ -369,25 +369,25 @@ function foodOf(p, line) {
 // Rows for lines the parser has just read: a paste, a draft.
 export const parsedRows = (parsed) => parsed.map((p) => parsedRow(p, said(p.display), {}))
 
-// A row as the parser read its line. `was` is what the row held before.
+// A row as the parser read its line. `was` is what the row held before. What of
+// that stays beside another line, the server says.
 function parsedRow(p, line, was) {
-  const note = was.note && (!was.loaded || kept(was, 'note')
-    || line.toLowerCase().includes(was.note.toLowerCase())) ? was.note : ''
+  const own = (field) => (p.stays ? said(p.stays[field]) : kept(was, field))
+  const note = own('note') || (was.note && !kept(was, 'note') && (!was.loaded
+    || line.toLowerCase().includes(was.note.toLowerCase())) ? was.note : '')
   const lifted = p.note && !note.includes(p.note) ? p.note : ''
-  const own = [kept(was, 'food'), kept(was, 'qualifier')]
-  const [food, qualifier] = p.otherFood ? ['', ''] : own
   const row = ingredientToRow({
-    ...p, food: food || foodOf(p, line), display: line, section: was.section,
-    qualifier: qualifier || p.qualifier || '',
+    ...p, food: own('food') || foodOf(p, line), display: line, section: was.section,
+    qualifier: own('qualifier') || p.qualifier || '',
     note: [note, lifted].filter(Boolean).join(', '),
     refRecipe: was.refRecipeId ? { id: was.refRecipeId, name: was.refRecipeName } : undefined,
   })
-  return p.otherFood ? { ...row, dropped: own.filter(Boolean) } : row
+  return p.gone?.length ? { ...row, dropped: p.gone } : row
 }
 
-// What went with the food of its line when the rows were settled, in words.
+// What went when the rows were settled, in words.
 export const droppedFrom = (rows) => rows.filter((r) => r.dropped?.length).map(
-  (r) => `${r.dropped.map((t) => `“${t}”`).join(' and ')} went, because “${rowToDisplay(r)}” names another food.`)
+  (r) => `${r.dropped.map((t) => `“${t}”`).join(' and ')} went, because the line now says “${rowToDisplay(r)}”.`)
   .join(' ')
 
 // Rows for a whole recipe. A line with no food is one an importer could not
@@ -411,7 +411,8 @@ async function reread(rows, parse, which) {
   const out = rows.slice()
   try {
     const parsed = await parse(at.map((k) => said(rows[k].display)), at.map((k) => (
-      { display: rows[k].loaded?.line || '', food: said(rows[k].food) })))
+      { display: rows[k].loaded?.line || '', food: kept(rows[k], 'food'),
+        qualifier: kept(rows[k], 'qualifier'), note: kept(rows[k], 'note') })))
     parsed.forEach((p, n) => {
       if (at[n] !== undefined) out[at[n]] = parsedRow(p, said(rows[at[n]].display), rows[at[n]])
     })
@@ -478,6 +479,6 @@ export function rowToPayload(r, position) {
     note: held(r, 'note'),
     qualifier: field('qualifier'), section: r.section || '', position,
     freeText,
-    refRecipeId: r.refRecipeId || undefined,
+    refRecipeId: r.refRecipeId || null,   // said, also when there is none: that unlinks
   }
 }

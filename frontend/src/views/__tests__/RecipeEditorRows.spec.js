@@ -108,7 +108,7 @@ describe('a recipe opened in the editor', () => {
     await press(w, 'Save')
     expect(sent().map((i) => i.display)).toEqual([`${LINE}, cold`, 'eggs, four'])
     expect(api.post).toHaveBeenCalledWith('/recipes/parse', {
-      lines: ['eggs, four'], was: [{ display: 'eggs, three', food: '' }] })
+      lines: ['eggs, four'], was: [{ display: 'eggs, three', food: '', qualifier: '', note: '' }] })
   })
 
   test('is tidied without losing its line', async () => {
@@ -121,6 +121,7 @@ describe('a recipe opened in the editor', () => {
 })
 
 describe('what a line does not say', () => {
+  const went = (...gone) => ({ stays: { food: '', qualifier: '', note: '' }, gone })
   const oat = { ...live, display: '250 ml whole milk', quantity: 250, unit: { name: 'ml' },
                 food: { name: 'oat milk' }, note: '', section: '' }
   beforeEach(() => {
@@ -134,7 +135,7 @@ describe('what a line does not say', () => {
     const w = await open(RecipeDetail)
     await press(w, 'Edit')
     expect(w.get('.kept').text()).toContain("oat milk is kept as its food, because the line doesn't say it.")
-    expect(w.get('.kept').text()).toContain('The allergen list reads only the line')
+    expect(w.get('.kept').text()).toContain('The allergen list does not read it')
     await w.get('.ftxt').setValue('300 ml whole milk')
     expect(w.get('.kept').text()).toContain('It goes only if the line now names another food.')
     await press(w, 'Save')
@@ -162,21 +163,21 @@ describe('what a line does not say', () => {
   test('goes with another food, and the page says so', async () => {
     const post = api.post.getMockImplementation()
     api.post.mockImplementation(async (path, body) => (path === '/recipes/parse'
-      ? { ingredients: body.lines.map((display) => ({ display, quantity: 2, unit: 'tbsp', food: 'olive oil', note: '', otherFood: true })) }
+      ? { ingredients: body.lines.map((display) => ({ display, quantity: 2, unit: 'tbsp', food: 'olive oil', note: '', ...went('oat milk') })) }
       : post(path, body)))
     const w = await open(RecipeDetail)
     await press(w, 'Edit')
     await w.get('.ftxt').setValue('2 tbsp olive oil')
     await press(w, 'Save')
     expect(sent()).toMatchObject([{ food: 'olive oil' }])
-    expect(toasts()).toEqual(['Saved. “oat milk” went, because “2 tbsp olive oil” names another food.'])
+    expect(toasts()).toEqual(['Saved. “oat milk” went, because the line now says “2 tbsp olive oil”.'])
   })
 
   test('stays through Tidy, unless the line was edited into another food', async () => {
     const post = api.post.getMockImplementation()
     api.post.mockImplementation(async (path, body) => {
       const as = (food, more) => ({ ingredients: body.lines.map((display) => ({ display, quantity: 2, unit: 'tbsp', food, note: '', ...more })) })
-      if (path === '/recipes/parse') return as('olive oil', { otherFood: true })
+      if (path === '/recipes/parse') return as('olive oil', went('oat milk'))
       if (path === '/ai/parse-ingredients') return as(body.lines[0].includes('oil') ? 'olive oil' : 'milk')
       return post(path, body)
     })
@@ -214,7 +215,7 @@ describe('what a line does not say', () => {
         return { ingredients: body.lines.map((display) => ({ display, quantity: 3, unit: '', food: display.includes('oil') ? 'olive oil' : 'duck egg', note: '' })) }
       }
       if (path === '/recipes/parse' && body.was) {
-        return { ingredients: body.lines.map((display) => ({ display, quantity: 2, unit: 'tbsp', food: 'olive oil', note: '', otherFood: true })) }
+        return { ingredients: body.lines.map((display) => ({ display, quantity: 2, unit: 'tbsp', food: 'olive oil', note: '', ...went('duck egg') })) }
       }
       return post(path, body)
     })
@@ -231,7 +232,7 @@ describe('what a line does not say', () => {
     if (how === 'saved') await press(w, 'Save recipe')
     else await tidy()
     expect(api.post).toHaveBeenCalledWith('/recipes/parse',
-      { lines: ['olive oil, a splash'], was: [{ display: 'eggs, three', food: 'duck egg' }] })
+      { lines: ['olive oil, a splash'], was: [{ display: 'eggs, three', food: 'duck egg', qualifier: '', note: '' }] })
     expect(toasts().at(-1)).toContain('“duck egg” went, because')
   })
 

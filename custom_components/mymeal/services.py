@@ -238,9 +238,17 @@ async def async_register(hass: HomeAssistant) -> None:
     def _recipe_fields(call: ServiceCall) -> dict:
         return {k: call.data[k] for k in _EDITABLE if k in call.data}
 
+    # A line, or an object for a line that says what stands beside it. Without
+    # that nobody could remove a note from here, nor answer when myMeal asks
+    # which line was meant.
+    _INGREDIENT = vol.Any(
+        vol.Schema({vol.Required("display"): cv.string,
+                    **{vol.Optional(field): cv.string for field in (
+                        "note", "qualifier", "food", "refRecipeId", "section")}}),
+        cv.string)
     _RECIPE_EDIT_SCHEMA = {
         vol.Optional("name"): cv.string,
-        vol.Optional("ingredients"): vol.All(cv.ensure_list, [cv.string]),
+        vol.Optional("ingredients"): vol.All(cv.ensure_list, [_INGREDIENT]),
         vol.Optional("steps"): vol.All(cv.ensure_list, [cv.string]),
         vol.Optional("servings"): vol.All(int, vol.Range(min=1, max=100)),
     }

@@ -585,12 +585,12 @@ onBeforeUnmount(() => {
       </p>
       <!-- What the row holds and its line does not say. It may be why somebody
            can or cannot eat this, so it never goes unseen. The allergen list
-           reads the variety and the note, but not the food (#116). -->
+           reads the note, but not the food nor the variety (#116). -->
       <p v-for="b in r.asWritten ? besideLine(r) : []" :key="b.field" class="link-hint kept">
         <span class="lh-txt" aria-live="polite">
           <template v-if="b.out"><s>{{ b.text }}</s> goes when you save.</template>
           <template v-else><strong>{{ b.text }}</strong> is kept {{ AS_ITS[b.field] }}, because the line doesn't say it.
-            {{ b.field === 'food' ? 'The allergen list reads only the line: write it there if it matters.' : 'It can matter for an allergy.' }}
+            {{ b.field === 'note' ? 'It can matter for an allergy.' : 'The allergen list does not read it: if it matters, write it in the line.' }}
             <template v-if="b.field !== 'note' && isRewritten(r)">It goes only if the line now names another food.</template></template>
         </span>
         <button type="button" class="lh-dis" :aria-label="b.out ? `Keep ${b.text}` : `Take out ${b.text}`"

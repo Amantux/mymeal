@@ -68,6 +68,22 @@ def test_another_food_takes_the_old_one_with_it(book, row, text, food, note):
     assert now[2].endswith(note) and "vegan" not in str(now)
 
 
+@pytest.mark.parametrize("note, stays", [
+    ("dairy-free", ""), ("dairy-free, with peanuts", "with peanuts"),
+    # Not refused, as an edit by line is: the person sees it.
+    ("dairy-free with peanuts", "dairy-free with peanuts"),
+])
+def test_a_claim_about_the_old_food_goes_here_too(book, note, stays):
+    recipe = book.new({"display": "milk, 250 ml", "quantity": 250, "unit": "ml",
+                       "food": "milk", "note": note, "qualifier": "vegan"})
+    (after,) = save(book, recipe, edit={"text": "cheddar, 200 g"})
+    assert (after["note"], after["qualifier"]) == (stays, "")
+    assert book.panel(recipe["id"])["milk"] == "contains"
+
+    (after,) = save(book, book.new({**RICE, "note": note}), edit={"text": "rice, 2 cups"})
+    assert after["note"] == note
+
+
 def test_what_is_taken_out_is_gone_and_the_panel_knows(book):
     recipe = book.new({"display": "1 cup smooth spread", "quantity": 1, "unit": "cup",
                        "food": "peanut butter"})
@@ -103,13 +119,13 @@ def test_tidy_keeps_what_it_was_not_shown(book, row, proposal, kept):
 def test_the_parse_answers_only_what_it_is_asked(book):
     def parse(**body):
         got = book.client.post("/api/v1/recipes/parse", json=body).get_json()
-        return [r.get("otherFood") for r in got["ingredients"]]
+        return [r.get("gone") for r in got["ingredients"]]
 
     was = {"display": "1 cup butter", "food": "butter"}
     assert parse(lines=["2 tbsp olive oil"]) == [None]
     assert parse(lines=["2 tbsp olive oil", "2 cups butter", "2 eggs"], was=[was, was]) == [
-        True, False, None]
-    assert parse(lines=["", "2 tbsp olive oil"], was=[None, was]) == [True]
+        ["butter"], [], None]
+    assert parse(lines=["", "2 tbsp olive oil"], was=[None, was]) == [["butter"]]
     for odd in ("butter", ["butter"], [None], [{"display": 5, "food": ["x"]}], {"a": 1}):
         assert len(parse(lines=["2 tbsp olive oil"], was=odd)) == 1
 
@@ -118,8 +134,8 @@ def test_a_food_is_known_from_the_own_household_only(app, book):
     was = {"display": "1 cup butter", "food": "butter"}
     ask = {"lines": ["2 cups zorblax"], "was": [was]}
     def other(c):
-        return c.post("/api/v1/recipes/parse", json=ask).get_json()["ingredients"][0]["otherFood"]
-    assert other(book.client) is False
+        return c.post("/api/v1/recipes/parse", json=ask).get_json()["ingredients"][0]["gone"]
+    assert other(book.client) == []
     book.new({"display": "1 cup zorblax", "food": "zorblax"})
-    assert other(book.client) is True
-    assert other(_other_client(app)) is False
+    assert other(book.client) == ["butter"]
+    assert other(_other_client(app)) == []
