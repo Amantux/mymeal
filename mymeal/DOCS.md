@@ -138,6 +138,12 @@ provider status but does not edit it):
   `gpt-4o-mini`, as before. OpenAI shuts `gpt-4o-mini`, `gpt-4o`, `gpt-4.1` and
   `gpt-4.1-mini` down on 14 January 2027.
 
+  **Does your own gateway pass requests on to OpenAI?** myMeal cannot see that, so it shows no
+  warning. A blank model or a saved `gpt-4o-mini` stops working there on 14 January 2027 too.
+  Before that date, set the model to one that your gateway offers. If you choose `gpt-6-luna`,
+  chat may be refused unless the gateway adds `reasoning_effort: none`, because chat uses
+  tools. That last point comes from OpenAI's documentation; we have not tried it.
+
 Recipe import tries the page's embedded structured data **first** and only falls
 back to the AI when a site doesn't publish any — so most imports cost nothing
 even with a paid provider configured.
