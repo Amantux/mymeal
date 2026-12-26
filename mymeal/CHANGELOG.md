@@ -4,7 +4,7 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
-## 1.2.78
+## 1.2.79
 
 - **Allergy fix.** "Vegan butter" in a recipe went on the shopping list as
   "butter", "soya milk" as "milk", and both were added up with the ordinary one.
@@ -18,6 +18,44 @@ whether to hit Update — not for developers reading a diff.
   sausages are no longer listed as rice, thyme and sausage, and "salt and
   pepper" is no longer listed as pepper alone.
 - The Shopping page puts a space between the amount and the food again.
+
+## 1.2.78
+
+- The closed "What this contains" panel names every allergen that was found, and
+  also those that may be there: "Contains wheat · May contain milk · Not
+  gluten-free".
+- A note that another app keeps beside an ingredient, such as "cooked in milk"
+  beside "1 cup rice", now counts for allergens and diets.
+- So does a note typed in myMeal's own editor, or imported from Tandoor or
+  Mealie. "1 cup rice" with the note "milk" was read as rice milk, and "200 g
+  butter" with the note "beans" as butter beans; both now say they contain milk.
+- A note such as "not gluten-free" or "serve with vegan mayo" no longer turns
+  "contains" into "may contain". Only a note that is the claim itself does, such
+  as "gluten-free" or "certified vegan".
+
+## 1.2.77
+
+- **Allergy fix: "200 grams flour" is wheat flour.** It was read as "gram flour",
+  which is made of chickpeas, so a recipe could show no wheat and no gluten.
+  "Gram flour" and "200 g gram flour" are still chickpea flour.
+- **Two foods on one line are no longer read as a third.** "Rice, milk" was read as
+  rice milk and "butter, beans" as butter beans, both without milk. Such a line now
+  says that it was not fully read, and rules nothing out. Put each food on a line of
+  its own to get an answer.
+- **Fewer ordinary lines are "not fully read".** Notes such as "at room
+  temperature", "plus extra to serve" and "drained and rinsed" are now understood.
+- You do not have to do anything: every recipe is checked again when you open it.
+- A recipe pasted from another program keeps a tab or a wide gap between two words,
+  so that two foods in one line are seen as two.
+- An ingredient sent by another program as just a food, "rice, milk", was saved as
+  rice. The whole line is now kept.
+
+## 1.2.76
+
+- **The Shopping page shows your lists again.** Since October it said "No shopping
+  lists" when you opened it, even when there were some. Nothing was lost: what you
+  added is still on them. If you pressed "New list" to get them back, you may have
+  a few empty lists to delete.
 
 ## 1.2.75
 
