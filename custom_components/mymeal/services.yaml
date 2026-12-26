@@ -120,8 +120,9 @@ update_recipe:
   description: >-
     Change a saved recipe. Only the fields you supply are touched — but note
     that supplying Ingredients or Steps REPLACES that whole list, so send the
-    full list, not just the lines you changed. Every edit is snapshotted to the
-    recipe's version history first, so it can be restored.
+    full list, not just the lines you changed. What a line held beside its text
+    (a note, a linked recipe) is kept, and the response names it. Every edit is
+    snapshotted to the recipe's version history first, so it can be restored.
   fields:
     name_or_id:
       name: Recipe

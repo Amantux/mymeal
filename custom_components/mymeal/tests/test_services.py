@@ -113,6 +113,41 @@ async def test_update_recipe_with_an_explicit_empty_list_still_clears(
     assert _bodies(aioclient_mock, "put")[0] == {"ingredients": []}
 
 
+async def test_update_recipe_says_what_was_kept_beside_the_lines(hass, aioclient_mock):
+    """The API keeps what a bare line does not mention: this sends the lines
+    alone, and hands on what the API says it kept and removed."""
+    aioclient_mock.get(RESOLVE, json={"confidence": "high", "recipe": RECIPE})
+    aioclient_mock.put(f"{RECIPES}/r1", json={"id": "r1", "name": "Soup", "ingredientChanges": {
+        "kept": ["note 'with peanuts' on '1 cup rice'"], "removed": []}})
+    await _setup(hass)
+
+    result = await hass.services.async_call(
+        DOMAIN, "update_recipe",
+        {"name_or_id": "r1", "ingredients": ["1 cup rice"]},
+        blocking=True, return_response=True,
+    )
+
+    assert _bodies(aioclient_mock, "put")[0] == {"ingredients": [{"display": "1 cup rice"}]}
+    assert result["status"] == "ok"
+    assert result["kept"] == ["note 'with peanuts' on '1 cup rice'"]
+    assert "removed" not in result
+
+
+async def test_update_recipe_hands_on_why_nothing_was_saved(hass, aioclient_mock):
+    aioclient_mock.get(RESOLVE, json={"confidence": "high", "recipe": RECIPE})
+    aioclient_mock.put(f"{RECIPES}/r1", status=422, json={
+        "error": "Nothing was saved: it is not clear."})
+    await _setup(hass)
+
+    result = await hass.services.async_call(
+        DOMAIN, "update_recipe",
+        {"name_or_id": "r1", "ingredients": ["5 cups rice"]},
+        blocking=True, return_response=True,
+    )
+
+    assert result == {"status": "error", "error": "Nothing was saved: it is not clear."}
+
+
 # --- delete_recipe requires confirmation ---------------------------------
 
 async def test_delete_recipe_without_confirm_deletes_nothing(hass, aioclient_mock):
