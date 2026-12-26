@@ -34,7 +34,7 @@ from test_pantry_lines import _LINES, _stock
 
 from app.extensions import db
 from app.models import RecipeIngredient
-from app.services import inventory, units
+from app.services import inventory, pantry_names, units
 
 _API = "/api/v1/recipes"
 
@@ -70,7 +70,9 @@ def _cases():
               for row in LOADED]
     cases += [(line, "flour", [("Flour", 1, "g")]) for line in VOLUMES]
     known = len(cases)
-    cases += [(line, stock[0][0].lower(), stock) for line, stock, _ in _LINES]
+    # (No catalog links "milk (3.5% fat)" to the fat-free milk on the shelf.)
+    cases += [(line, None if "% fat" in line else stock[0][0].lower(), stock)
+              for line, stock, _ in _LINES]
     cases += [(line, None, [(line.split(",")[0].capitalize(), 1, "g")])
               for line, _, _ in pantry_lines.NO_AMOUNT]
     for recipes, kitchen in (
@@ -286,8 +288,8 @@ def _may_gain(edit, row, gained, line):
     if edit == "food":      # another food's rules; the box held no amount
         return True
     if edit == "note":      # "or 900 g", "dried": typed over, by hand
-        # (Thyme that is chopped is fresh, which is what is on the shelf.)
-        return bool(row["note"]) or line == "20 g thyme"
+        # (Thyme or tuna that is chopped is fresh, which may be on the shelf.)
+        return bool(row["note"]) or pantry_names.may_be_dried(row["food"])
     return False
 
 

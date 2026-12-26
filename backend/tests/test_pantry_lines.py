@@ -315,16 +315,20 @@ def test_a_second_amount_put_anywhere_in_a_line_is_seen(line, stock):
 
 def test_a_lot_that_gives_its_fat_counts_by_the_food_it_is_keyed_to():
     from app.services import food_reference
-    key, version = food_reference.food_identity("salted butter")
-    (butter,) = _stock([("Salted butter 80% fat", 600, "g")])
-    butter["foodIdentity"] = {"foodKey": key, "datasetVersion": version}
 
-    def says(line):
-        (got,) = inventory.rank_recipes([_row(line)], [butter])
+    def says(line, lot, food):
+        key, version = food_reference.food_identity(food)
+        (item,) = _stock([(lot, 600, "ml" if "ml" in line else "g")])
+        item["foodIdentity"] = {"foodKey": key, "datasetVersion": version}
+        (got,) = inventory.rank_recipes([_row(line)], [item])
         return got["ingredients"][0]["quantity"]
 
-    assert says("500 g salted butter") == "enough"
-    assert says("500 g salted butter (60% fat)") == "unknown"
+    butter = "Salted butter 80% fat", "salted butter"
+    assert says("500 g salted butter", *butter) == "enough"
+    assert says("500 g salted butter (60% fat)", *butter) == "unknown"
+    # (foodcore has whole milk for any "milk", so that key says nothing.)
+    assert says("250 ml whole milk", "2% milk", "milk") == "unknown"
+    assert says("250 ml whole milk", "Milk 3.5%", "milk") == "enough"
 
 
 #: Said of a food, each decides who may eat it. An ordinary lot is not it.

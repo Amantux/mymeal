@@ -216,8 +216,8 @@ def another_form(line: str, said: frozenset[str], lot: str,
     and by no other, unless what is done to it shows that it is fresh."""
     if "freshly" in said and said & _ONLY_FRESH:
         said |= {"fresh"}
-    if "fresh" in said and said & _DRY and ("or" in said or "/" in line):
-        return False            # "dried thyme, or fresh": either will do
+    if "fresh" in said and said & _DRY and "/" in line:
+        return False            # "fresh/dried thyme": either will do
     wants, has = _form(line, said), _form(lot, held, _KEPT_FRESH)
     if wants is None and has == "fresh" and said & _ONLY_FRESH:
         return False
