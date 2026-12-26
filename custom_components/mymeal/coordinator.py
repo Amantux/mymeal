@@ -228,7 +228,9 @@ class MyMealDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if "servings" in fields:
             body["servings"] = fields["servings"]
         if "ingredients" in fields:
-            body["ingredients"] = [{"display": str(x)} for x in fields["ingredients"]]
+            body["ingredients"] = [
+                x if isinstance(x, dict) else {"display": str(x)}
+                for x in fields["ingredients"]]
         if "steps" in fields:
             body["steps"] = [{"text": str(x)} for x in fields["steps"]]
         return body

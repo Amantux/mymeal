@@ -11,8 +11,12 @@ whether to hit Update — not for developers reading a diff.
   recipe or "oat milk" behind a line that says "milk" was gone, and "What this
   contains" could go from "contains peanuts" to nothing found. Now it is kept,
   and the answer says what was kept and what was removed.
+- What was said about one food does not move to another. "Dairy-free" on milk
+  goes when the line becomes cheddar; "with peanuts" stays. The answer names both.
 - When a line cannot be matched with certainty to the one it replaces, nothing
-  is saved, and the answer names the lines.
+  is saved, and the answer says what to send instead. Home Assistant's "Update
+  recipe" can send that too: write a line as an object, like
+  `{"display": "1 cup rice", "note": ""}`.
 - **If you have changed ingredients that way, please look at those recipes.**
   Each one keeps its last 20 edits under its version history. Restoring the
   version from before the change brings the notes and links back.
