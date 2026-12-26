@@ -142,7 +142,7 @@ def _nutrition_job(job: Job) -> dict:
     recipe so progress + partial results survive a worker kill."""
     import json as _json
 
-    from .ai.base import ProviderError
+    from .ai.base import ModelNotFound, ProviderError
     from .ai.nutrition import nutrition_for_recipe
     from .ai.registry import provider_for_group, resolve_job_provider
     from ..models import Recipe
@@ -174,6 +174,8 @@ def _nutrition_job(job: Job) -> dict:
         lines = [ing.display for ing in recipe.ingredients]
         try:
             nutrition = nutrition_for_recipe(lines, recipe.servings, provider)
+        except ModelNotFound as exc:   # so for every recipe: go on without a model
+            nutrition, provider, _provider_error = None, None, str(exc)
         except ProviderError:
             nutrition = None
         if nutrition:

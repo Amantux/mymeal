@@ -27,12 +27,34 @@ from typing import NoReturn
 # record we write. One definition, two consumers.
 from ...logsafe import SECRETISH as _SECRETISH
 from ...logsafe import scrub as _scrub
+from .openai_models import SHUTDOWN_DATE
 
 _LOGGER = logging.getLogger("mymeal")
 
 
 class ProviderError(RuntimeError):
     """Raised when a provider is misconfigured or the upstream call fails."""
+
+
+class ModelNotFound(ProviderError):
+    """The server answered that it has no such model. Every other call would get the same
+    answer, so a job stops instead of skipping the item. ``str()`` is for the person."""
+
+
+def _says_no_such_model(exc: BaseException) -> bool:
+    """OpenAI: code "model_not_found". Anthropic and Ollama: a 404 about a "model"."""
+    response = getattr(exc, "response", None)
+    if getattr(response, "status_code", None) not in (400, 403, 404):
+        return False
+    try:
+        error = response.json().get("error")
+    except (ValueError, AttributeError, RuntimeError):   # RuntimeError: a body not read
+        return False
+    if isinstance(error, dict):
+        if error.get("code") == "model_not_found":
+            return True
+        error = error.get("message")
+    return response.status_code == 404 and "model" in str(error or "").lower()
 
 
 # Anything that looks like a credential in upstream error text. Providers echo
@@ -96,6 +118,19 @@ class AIProvider(ABC):
 
     #: short stable id, e.g. "claude" | "openai" | "ollama"
     name: str = "base"
+
+    model: str = ""
+    #: where the person changes ``model``; a job with its own preference says so
+    model_setting: str = "Settings → AI provider → Model"
+
+    def _failed(self, label: str, exc: BaseException, shut_down=False, use="") -> NoReturn:
+        """Raise the ``ProviderError`` for a failed call. ``use``: the model to suggest."""
+        if not _says_no_such_model(exc):
+            raise_provider_error(label, exc)
+        why = (f"OpenAI's shutdown date for it is {SHUTDOWN_DATE}." if shut_down
+               else "It may be shut down, mistyped or not open to your key.")
+        raise ModelNotFound(f"{label} has no model “{self.model}”. {why} Choose "
+                            f"{use or 'another model'} in {self.model_setting}.") from exc
 
     @abstractmethod
     def available(self) -> bool:

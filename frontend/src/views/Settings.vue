@@ -9,6 +9,7 @@ const loading = ref(true)
 const saving = ref(false)
 const providers = ref([])          // status list (name/available/active)
 const models = ref([])             // model-picker options for the active provider
+const modelNotice = ref('')        // the saved model is being shut down
 const modelsError = ref('')        // why the picker is empty, when it is
 const loadingModels = ref(false)
 const discovering = ref(false)
@@ -88,6 +89,7 @@ async function load() {
     form.provider = s.provider || ''
     form.baseUrl = s.baseUrl || ''
     form.model = s.model || ''
+    modelNotice.value = s.modelNotice || ''
     form.apiKey = ''
     apiKeySet.value = !!s.apiKeySet
     providers.value = p.providers
@@ -671,6 +673,7 @@ async function findOllama() {
           <datalist id="model-options">
             <option v-for="m in models" :key="m" :value="m" />
           </datalist>
+          <span v-if="modelNotice" class="help err">{{ modelNotice }}</span>
           <span v-if="models.length" class="help">{{ models.length }} models available — pick from the list.</span>
           <span v-else-if="loadingModels" class="help">Looking for available models…</span>
           <span v-else-if="modelsError" class="help err">{{ modelsError }}</span>
@@ -722,6 +725,7 @@ async function findOllama() {
         <button type="button" class="secondary sm" :disabled="jobModelsLoading[area.k]"
                 @click="listJobModels(area.k)">{{ jobModelsLoading[area.k] ? '…' : 'List' }}</button>
       </div>
+      <span v-if="jobAi[area.k].modelNotice" class="help err">{{ jobAi[area.k].modelNotice }}</span>
       <!-- Its own server + key. Blank = the same one chat uses. -->
       <div v-if="jobAi[area.k].provider" class="row job-row" style="gap:8px;margin-top:6px">
         <input v-model="jobAi[area.k].baseUrl" style="flex:2"

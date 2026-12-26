@@ -19,6 +19,7 @@ from types import SimpleNamespace
 
 from ...extensions import db
 from ...models import Setting
+from .openai_models import shutdown_notice
 
 _LOGGER = logging.getLogger("mymeal")
 
@@ -131,9 +132,19 @@ def job_override(gid: str | None, kind: str) -> dict:
 
 def get_job_prefs(gid: str | None) -> dict:
     """UI view. Never includes the API key value — only whether one is stored."""
+    from .settings_access import resolved
     over = _all(gid) if gid else {}
+    eff = effective_settings(resolved(), gid)
+
+    def notice(area):
+        if (over.get(f"{area}_provider") or eff.AI_PROVIDER) != "openai":
+            return ""
+        return shutdown_notice(over.get(f"{area}_model"),
+                               over.get(f"{area}_base_url") or eff.OPENAI_BASE_URL)
+
     return {area: {"provider": over.get(f"{area}_provider", ""),
                    "model": over.get(f"{area}_model", ""),
+                   "modelNotice": notice(area),
                    "baseUrl": over.get(f"{area}_base_url", ""),
                    "apiKeySet": bool(over.get(f"{area}_api_key", ""))}
             for area in JOB_AREAS}
@@ -221,7 +232,10 @@ def settings_view(base, gid: str | None) -> dict:
     """Redacted, UI-facing view of the effective AI config. No secret values."""
     eff = effective_settings(base, gid)
     over = _all(gid) if gid else {}
-    return {"provider": eff.AI_PROVIDER, **_active_view(eff),
+    view = _active_view(eff)
+    return {"provider": eff.AI_PROVIDER, **view,
+            "modelNotice": (shutdown_notice(view["model"], view["baseUrl"])
+                            if eff.AI_PROVIDER == "openai" else ""),
             "validProviders": list(VALID_PROVIDERS),
             "source": {"provider": "saved" if over.get(KEY_PROVIDER)
                        else ("env" if base.AI_PROVIDER else "unset")}}

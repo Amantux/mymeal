@@ -285,7 +285,7 @@ FIELDS: tuple[Field, ...] = (
           ha_option="claude_model"),
     Field("OPENAI_API_KEY", as_str, "", "API key for the openai provider.",
           secret=True, supports_file=True, ha_option="openai_api_key"),
-    Field("OPENAI_MODEL", as_str, "gpt-4o-mini", "Model for the openai provider.",
+    Field("OPENAI_MODEL", as_str, "gpt-6-luna", "Model for the openai provider.",
           ha_option="openai_model"),
     Field("OPENAI_BASE_URL", as_str, "",
           "Override the OpenAI API base URL (for compatible gateways / local SLM "
