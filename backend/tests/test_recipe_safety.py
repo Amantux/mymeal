@@ -729,3 +729,74 @@ def test_the_other_ways_to_a_recipe_say_nothing_about_allergens(auth_client):
     keys(shown)
     assert not {k for k in found if any(
         word in k for word in ("allergen", "diet", "safe", "screen"))}
+
+
+# --- a note that is kept beside the line ------------------------------------
+
+def _with_note(auth_client, display, note, **row):
+    res = auth_client.post("/api/v1/recipes", json={
+        "name": "Noted", "ingredients": [{"display": display, "note": note, **row}]})
+    assert res.status_code == 201
+    return _safety(auth_client, res.get_json()["id"]), res.get_json()["id"]
+
+
+@pytest.mark.parametrize("display, note, key, state", [
+    ("1 cup rice", "cooked in milk", "milk", "contains"),
+    ("1 cup rice", "may contain traces of milk", "milk", "may_contain"),
+    ("1 cup rice", "牛奶", "milk", "unknown"),
+    ("1 cup rice", "rinsed", "milk", "no_known_ingredient_identified"),
+    ("1 cup coconut milk", "milk", "milk", "contains"),
+    ("2 eggs", "nuts optional", "egg", "contains"),
+    ("2 eggs", "optional", "egg", "may_contain"),
+])
+def test_a_note_is_screened_with_its_line(auth_client, display, note, key, state):
+    body, recipe_id = _with_note(auth_client, display, note)
+
+    assert _by_key(body["allergens"], key)["state"] == state
+    assert body["screenedLines"] == 1
+    assert body["coverage"][0]["ingredient"] == f"{display}, {note}"
+    assert body["fullyScreened"] is (state != "unknown")
+
+    tags = auth_client.get(
+        "/api/v1/recipes/safety-tags").get_json()["recipes"][recipe_id]
+    label = _by_key(body["allergens"], key)["label"]
+    for name, value in (("contains", "contains"), ("mayContain", "may_contain"),
+                        ("unknown", "unknown")):
+        assert (label in tags[name]) is (state == value)
+
+
+def test_a_note_with_milk_rules_out_the_diets_too(auth_client):
+    body, _ = _with_note(auth_client, "1 cup rice", "cooked in milk")
+
+    assert _by_key(body["diets"], "vegan")["state"] == "incompatible"
+    assert _by_key(body["diets"], "dairy_free")["state"] == "incompatible"
+
+
+@pytest.mark.parametrize("display, note", [
+    ("1 cup rice, cooked in milk", "cooked in milk"),
+    ("1 cup rice (cooked in milk)", "Cooked in  milk."),
+    ("1 cup rice cooked in milk", "cooked in milk"),
+    ("2 cups flour, sifted", "sifted"),
+    ("2 cups flour (sifted), level", "sifted"),
+    ("牛奶, 冷", "冷"),
+    ("1 cup rice", "  "),
+])
+def test_a_note_the_line_already_says_is_not_screened_twice(
+        auth_client, display, note):
+    body, _ = _with_note(auth_client, display, note)
+
+    assert [c["ingredient"] for c in body["coverage"]] == [display]
+
+
+@pytest.mark.parametrize("note, state, full", [
+    ("served with milk", "contains", True), ("牛奶", "unknown", False)])
+def test_a_note_on_a_linked_recipe_is_screened(auth_client, note, state, full):
+    salt = _make_recipe(auth_client, "Salt mix", ["1 tsp salt"])
+    body, _ = _with_note(auth_client, "1 batch salt mix", note,
+                         refRecipeId=salt["id"])
+
+    assert _by_key(body["allergens"], "milk")["state"] == state
+    assert body["fullyScreened"] is full
+    assert [c["ingredient"] for c in body["coverage"]] == [
+        "1 batch salt mix", "1 batch salt mix → 1 tsp salt",
+        f"1 batch salt mix → {note}"]
