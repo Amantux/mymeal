@@ -258,7 +258,7 @@ _QTY_RE = re.compile(
     # Optional range ("2-3", "2 to 3"). The low end stays authoritative for the
     # structured quantity; the high end is captured so display text can keep it
     # instead of silently dropping the "-3".
-    r"(?:\s*(?P<sep>-|–|to)\s*(?P<qty_hi>" + _NUM + r"))?"
+    r"(?:(?P<sep>\s*(?:-|–|to)\s*)(?P<qty_hi>" + _NUM + r"))?"
     r"\s*(?P<rest>.*)$",
     re.IGNORECASE,
 )
@@ -268,6 +268,10 @@ _QTY_RE = re.compile(
 _WHOLE_RE = re.compile(r"\d+")
 _PROPER_FRACTION_RE = re.compile(
     r"\d+/\d+|[" + "".join(_UNICODE_FRACTIONS) + r"]")
+# A length straight after the number: "4-1/2 inch thick pork chops" is four
+# chops half an inch thick as readily as it is four and a half inches.
+_LENGTH_RE = re.compile(
+    r"-?\s*(?:inch(?:es)?\b|in\.|cm\b|mm\b|centimet|millimet|[\"”″])", re.IGNORECASE)
 
 
 def _is_mixed_number(m) -> bool:
@@ -280,10 +284,15 @@ def _is_mixed_number(m) -> bool:
     weighed as 1 cup. So: a hyphen or dash (never the word "to"), a whole
     number of at least 1 before it, and after it a fraction smaller than 1.
     "1-2 cups", "1/2-3/4 cup" and "1-1 1/2 cups" are still ranges.
+
+    And the hyphen has to TOUCH both: "2 - 1/2 lb steaks" is two steaks of half
+    a pound, not two and a half pounds. Nor is it one number when a length
+    follows ("4-1/2 inch thick pork chops").
     """
     low, high = m.group("qty"), m.group("qty_hi")
     if m.group("sep") not in ("-", "–") or not _WHOLE_RE.fullmatch(low) \
-            or not _PROPER_FRACTION_RE.fullmatch(high) or int(low) < 1:
+            or not _PROPER_FRACTION_RE.fullmatch(high) or int(low) < 1 \
+            or _LENGTH_RE.match(m.group("rest")):
         return False
     fraction = _parse_number(high)
     return fraction is not None and 0 < fraction < 1
@@ -299,6 +308,18 @@ def _is_mixed_number(m) -> bool:
 #   - a hyphen/dash can begin a compound or a negative, so likewise.
 #   N. must be followed by space, or "1.5 cups" reads as list item 1.
 _LIST_MARKER_RE = re.compile(r"^\s*(?:[•▪▢‣◦·]\s*|[-–—*]\s+|\d+[.)]\s+)")
+
+
+def is_plain_number(text: str) -> bool:
+    """Whether `text` is one number and nothing else: "2", "1.5", "1 1/2", "½".
+
+    Not "2-3", "about 2" or "2 dozen" — and not "1.000", which is one in
+    London and a thousand in Lisbon.
+    """
+    token = _normalize_numerals(text.strip())
+    return (re.fullmatch(_NUM, token) is not None
+            and re.fullmatch(r"[1-9]\d{0,2}\.\d{3}", token) is None
+            and _parse_number(token) is not None)
 
 
 def strip_list_marker(s: str) -> str:

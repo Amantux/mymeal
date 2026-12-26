@@ -358,7 +358,6 @@ def test_scale_line_keeps_both_ends_of_a_range(line, factor, expected):
     ("2-1/2 lb potatoes", 2.5, "lb", "potatoes"),
     ("1-½ cups milk", 1.5, "cup", "milk"),
     ("1–½ cups milk", 1.5, "cup", "milk"),          # en dash
-    ("1 - 1/2 cups milk", 1.5, "cup", "milk"),
     ("10-1/4 oz can soup", 10.25, "oz", "can soup"),
 ])
 def test_a_hyphenated_mixed_number_is_one_number_not_a_range(line, qty, unit, rest):
@@ -380,6 +379,21 @@ def test_a_hyphenated_mixed_number_is_one_number_not_a_range(line, qty, unit, re
     ("1-3/2 cups milk", 1.0, 1.5),          # not a PROPER fraction
     ("0-1/2 cup milk", 0.0, 0.5),           # "nothing and a half" is a range
     ("1-0.5 cups milk", 1.0, 0.5),          # a decimal is not a fraction of it
+    # The hyphen has to touch both: these are two half-pound steaks.
+    ("2 - 1/2 lb steaks", 2.0, 0.5),
+    ("1 - 1/2 cups milk", 1.0, 0.5),
+    ("1 – ½ cups milk", 1.0, 0.5),
+    ("1 -1/2 cups milk", 1.0, 0.5),
+    ("1- 1/2 cups milk", 1.0, 0.5),
+    # ...and a length behind it is the size of each, not part of how many.
+    ("4 - 1/2 inch thick pork chops", 4.0, 0.5),
+    ("4-1/2 inch thick pork chops", 4.0, 0.5),
+    ("4-1/2-inch pork chops", 4.0, 0.5),
+    ("4-1/2 inches of ginger", 4.0, 0.5),
+    ("4-½ in. chops", 4.0, 0.5),
+    ("4-1/2 cm slices beef", 4.0, 0.5),
+    ("4-1/2cm slices beef", 4.0, 0.5),
+    ('4-1/2" chops', 4.0, 0.5),
 ])
 def test_what_is_still_a_range(line, qty, hi):
     got = units.parse_line(line)
