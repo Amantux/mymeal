@@ -16,7 +16,7 @@ from .components import (  # noqa: F401 — re-exported for callers/tests
 )
 from .inventory import asks_only_for_tap_water, named_beyond_water
 from .tap_water import is_tap_water, is_water_for_more
-from .safety_words import asked_for
+from .safety_words import asked_for, line_in_full
 from .units import parse_line
 
 
@@ -48,6 +48,9 @@ def build_from_entries(pairs) -> list[dict]:
             # renders doubled ("6 6 bone-in…"). A structured food already has a
             # clean name. Group by that name so "6 X" and "3 X" consolidate.
             water = named_beyond_water(ing)
+            full = line_in_full(ing)
+            if is_water_for_more(full) or water and is_tap_water(text):
+                water = full
             text = water or text
             if ing.food and not water:
                 name = ing.food.name

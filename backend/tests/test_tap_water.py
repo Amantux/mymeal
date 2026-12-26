@@ -10,7 +10,7 @@ from test_pantry_match import _Recipe, count, grams, lot, ml
 
 from app.extensions import db
 from app.models import Recipe, ShoppingListItem
-from app.services import inventory
+from app.services import inventory, safety_words
 from app.services.ai import agent
 
 
@@ -476,3 +476,68 @@ def test_a_water_that_is_bought_keeps_who_may_have_it(app, row):
 
         assert "vegan" in listed[0]["display"] and listed[0]["foodId"] is None
         assert "vegan" in plan_ingredients._ingredient_name(ing)
+
+
+_PASTA = "water to cook pasta"
+
+
+@pytest.mark.parametrize("row, food, word, listed", [
+    ({"display": _PASTA, "note": "gluten-free"}, None, "gluten-free",
+     "water to cook pasta, gluten-free"),
+    ({"display": "500 ml water to boil 200 g pasta", "note": "gluten-free"},
+     None, "gluten-free", "water to boil 200 g pasta, gluten-free"),
+    ({"display": "water to thin 50 g butter", "note": "vegan"}, None, "vegan",
+     "water to thin 50 g butter, vegan"),
+    ({"display": _PASTA, "qualifier": "gluten-free"}, "pasta", "gluten-free",
+     "water to cook pasta, gluten-free"),
+    # (A food's name is saved without its hyphen.)
+    ({"display": _PASTA}, "gluten-free pasta", "gluten free",
+     "water to cook pasta, gluten free pasta"),
+    # ...and what else the same words were lost from
+    ({"display": "2 cups water, for cooking, vegan pasta"}, "pasta", "vegan",
+     "water, for cooking, vegan pasta"),
+    ({"display": "water"}, "gluten-free pasta", "gluten free",
+     "water, gluten free pasta"),
+    ({"display": "1 cup butter"}, "vegan butter", "vegan", "vegan butter"),
+    ({"display": "2 cups milk"}, "oat milk", "oat", "milk (oat milk)"),
+    ({"display": "water, sugar"}, None, "sugar", "water, sugar"),
+    ({"display": "1 cup water, vegan butter"}, None, "vegan",
+     "water, vegan butter"),
+])
+def test_the_list_the_plan_and_the_pantry_all_say_who_may_have_it(
+        auth_client, app, row, food, word, listed):
+    recipe = auth_client.post("/api/v1/recipes", json={
+        "name": "R", "ingredients": [
+            {**row, **({"food": food} if food else {})}]}).get_json()
+    today = date.today().isoformat()
+    auth_client.post("/api/v1/mealplans", json={
+        "date": today, "recipeId": recipe["id"], "meal": "dinner"})
+
+    (item,) = auth_client.post(
+        f"/api/v1/shopping-lists/{_new_list(auth_client)}/from-recipes",
+        json={"recipeIds": [recipe["id"]]}).get_json()["items"]
+    (told,) = auth_client.get("/api/v1/plan/ingredients").get_json()["items"]
+    with app.app_context():
+        (got,) = inventory.rank_recipes(
+            [db.session.get(Recipe, recipe["id"])], [])
+
+    assert item["display"] == listed
+    assert word in told["name"]
+    assert word in got["missing"][0] and word in got["ingredients"][0]["ingredient"]
+
+
+def test_a_food_the_line_already_names_is_not_said_again():
+    for line, food in (("3 eggs", "egg"), ("1 cup plain flour", "plain flour"),
+                       ("1 cup vegan butter", "vegan butter"),
+                       ("1 tsp bicarb", "baking soda"), (_PASTA, "pasta")):
+        (got,) = _suggest(line, food=SimpleNamespace(
+            name=food, aliases=""))["ingredients"]
+        assert got["ingredient"] == line
+
+
+def test_a_row_and_its_food_still_fit_on_a_list():
+    row = SimpleNamespace(display="water to cook " + "very " * 45 + "nice pasta",
+                          note="", qualifier="",
+                          food=SimpleNamespace(name="gluten-free pasta", aliases=""))
+    got = safety_words.line_in_full(row)
+    assert len(got) <= 255 and "gluten-free" in got

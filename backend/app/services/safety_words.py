@@ -245,7 +245,9 @@ def _asked(line: str, food: str, aliases: tuple[str, ...], beside: tuple[str, ..
     if len(front) > 1 and any(map(food_resolve.is_known, front)):
         # "Rice, water, salt" is three things.
         front, back = [], [part for part, _ in parts if part in front + back]
-    if prose:
+    # "Water, sugar" is no sugar water.
+    if prose or plain == "water" and any(
+            food_resolve.is_known(food_resolve.match_key(part)) for part in front):
         name = ", ".join([line, *(
             p for p in beside if p in front + back and p not in behind)])
     else:
@@ -279,11 +281,27 @@ def asked_for(ing, *, prose: bool = False) -> Asked:
                   tuple(filter(None, (qualifier, note))), prose)
 
 
+@lru_cache(maxsize=4096)
+def _with_its_food(full: str, line: str, name: str) -> str:
+    plain, about = _read(name)
+    if _read(units.parse_line(line)["rest"])[0] != plain:
+        about = _kept(_words(name), "")
+    if not {_one(w) for w in about} - {_one(w) for w in _words(full)}:
+        return full
+    full = ", ".join(filter(None, (full, name)))
+    if len(full) > _LONGEST:
+        full = _shortened(name[:_LONGEST // 2], [full])
+    return full
+
+
 def line_in_full(ing) -> str:
     """The row's line as written, and behind it what a box beside it says that
-    is not known to be harmless: "1 cup butter, vegan". What is copied from
-    here to a shopping list has only this to go by."""
+    is not known to be harmless: "1 cup butter, vegan". So is its food, when
+    that is another one or has such a word: "1 cup butter, vegan butter". What
+    is copied from here to a shopping list has only this to go by."""
     line = getattr(ing, "display", None) or ""
-    if not (getattr(ing, "note", None) or getattr(ing, "qualifier", None)):
-        return line
-    return asked_for(ing, prose=True).name or line
+    full = line
+    if getattr(ing, "note", None) or getattr(ing, "qualifier", None):
+        full = asked_for(ing, prose=True).name or line
+    name = getattr(getattr(ing, "food", None), "name", None) or ""
+    return _with_its_food(full, line, name) if name else full

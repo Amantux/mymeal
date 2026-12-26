@@ -22,7 +22,11 @@ whether to hit Update — not for developers reading a diff.
   rice".
 - "1 bottle of water" is listed as "water", not as "of water".
 - "What can I cook" names a missing ingredient in full, also when "vegan" stands
-  only in its note, so that the assistant does not put plain butter on your list.
+  only in its note or in the food you chose for it, so that the assistant does not
+  put plain butter on your list.
+- "Water to cook pasta" with "gluten-free" beside it keeps that word on the
+  shopping list and in what Edibl is told. "Water, sugar" is no longer listed as
+  "sugar water".
 
 ## 1.2.79
 

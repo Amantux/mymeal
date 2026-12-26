@@ -15,17 +15,18 @@ from datetime import date, timedelta
 
 from .components import iter_leaf_ingredients
 from .inventory import asks_only_for_tap_water, named_beyond_water
-from .safety_words import asked_for
+from .safety_words import asked_for, line_in_full
 from .tap_water import is_tap_water, is_water_for_more
 
 
 def _ingredient_name(ing) -> str:
     """Prefer the canonical food name; fall back to the free-text display."""
     line = (ing.display or "").strip()
+    own, full = named_beyond_water(ing), line_in_full(ing)
     # Water with something to buy behind it has no plain name: the line whole.
-    own = line if is_water_for_more(line) else named_beyond_water(ing)
-    if not own or not is_water_for_more(line) and not is_tap_water(
-            line or ing.food.name):
+    if is_water_for_more(full) or own and is_tap_water(line):
+        own = full
+    elif not own or not is_tap_water(line or ing.food.name):
         own = asked_for(ing).name or own
     if own:
         return own
