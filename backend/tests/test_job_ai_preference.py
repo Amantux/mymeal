@@ -57,7 +57,7 @@ def test_job_settings_endpoint_roundtrip_and_validation(auth_client):
         "enrich": {"provider": "ollama", "model": "m1"}, "organize": {}})
     assert r.status_code == 200
     assert r.get_json()["enrich"] == {"provider": "ollama", "model": "m1",
-                                      "baseUrl": "", "apiKeySet": False, "modelNotice": ""}
+                                      "baseUrl": "", "apiKeySet": False, "modelNotice": None}
     assert auth_client.get("/api/v1/ai/job-settings").get_json()["enrich"]["provider"] == "ollama"
     assert auth_client.put("/api/v1/ai/job-settings",
                            json={"enrich": {"provider": "bogus"}}).status_code == 422

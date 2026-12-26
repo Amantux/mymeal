@@ -11,7 +11,8 @@ whether to hit Update — not for developers reading a diff.
   that day.
 - **Do you use OpenAI? Look at Settings → AI provider → Model.** myMeal keeps a saved
   model, and the old default was saved with it whenever you saved that form. If the model
-  is one of these four, a warning shows beside it: choose `gpt-6-luna` before that date.
+  is one of these four, a warning shows below it. Before that date, select
+  **Use gpt-6-luna** there, then **Save**.
 - When an AI service says it has no such model, myMeal now tells you so, and which setting
   to change.
 

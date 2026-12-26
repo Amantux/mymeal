@@ -3,13 +3,15 @@ import { ref, reactive, onMounted, onUnmounted, computed, watch, nextTick } from
 import { useJobRunner } from '../composables/useJobRunner'
 import { api } from '../api'
 import { useUI } from '../stores/ui'
+import ModelNotice from '../components/ModelNotice.vue'
 
 const ui = useUI()
 const loading = ref(true)
 const saving = ref(false)
 const providers = ref([])          // status list (name/available/active)
 const models = ref([])             // model-picker options for the active provider
-const modelNotice = ref('')        // the saved model is being shut down
+const modelNotice = ref(null)      // the saved model is being shut down
+const savedProvider = ref('')      // the provider modelNotice is about
 const modelsError = ref('')        // why the picker is empty, when it is
 const loadingModels = ref(false)
 const discovering = ref(false)
@@ -89,7 +91,8 @@ async function load() {
     form.provider = s.provider || ''
     form.baseUrl = s.baseUrl || ''
     form.model = s.model || ''
-    modelNotice.value = s.modelNotice || ''
+    modelNotice.value = s.modelNotice
+    savedProvider.value = form.provider
     form.apiKey = ''
     apiKeySet.value = !!s.apiKeySet
     providers.value = p.providers
@@ -673,7 +676,6 @@ async function findOllama() {
           <datalist id="model-options">
             <option v-for="m in models" :key="m" :value="m" />
           </datalist>
-          <span v-if="modelNotice" class="help err">{{ modelNotice }}</span>
           <span v-if="models.length" class="help">{{ models.length }} models available — pick from the list.</span>
           <span v-else-if="loadingModels" class="help">Looking for available models…</span>
           <span v-else-if="modelsError" class="help err">{{ modelsError }}</span>
@@ -681,6 +683,7 @@ async function findOllama() {
             No models found at that host yet — check it's running, or type the model name.
           </span>
         </label>
+        <ModelNotice v-if="form.provider === savedProvider" v-model="form.model" :notice="modelNotice" />
       </template>
 
       <div class="row" style="margin-top:8px">
@@ -711,7 +714,8 @@ async function findOllama() {
     <div v-for="area in JOB_AREAS" :key="area.k" style="margin-bottom:14px">
       <div class="muted" style="font-size:0.85rem;font-weight:600;margin-bottom:4px">{{ area.l }}</div>
       <div class="row job-row" style="gap:8px">
-        <select v-model="jobAi[area.k].provider" style="flex:1">
+        <select v-model="jobAi[area.k].provider" style="flex:1"
+                @change="jobAi[area.k].modelNotice = null">
           <option value="">Same as chat</option>
           <option v-for="o in ['claude', 'openai', 'ollama', 'ollama_cloud']" :key="o" :value="o">{{ labels[o] }}</option>
         </select>
@@ -725,7 +729,7 @@ async function findOllama() {
         <button type="button" class="secondary sm" :disabled="jobModelsLoading[area.k]"
                 @click="listJobModels(area.k)">{{ jobModelsLoading[area.k] ? '…' : 'List' }}</button>
       </div>
-      <span v-if="jobAi[area.k].modelNotice" class="help err">{{ jobAi[area.k].modelNotice }}</span>
+      <ModelNotice v-model="jobAi[area.k].model" :notice="jobAi[area.k].modelNotice" />
       <!-- Its own server + key. Blank = the same one chat uses. -->
       <div v-if="jobAi[area.k].provider" class="row job-row" style="gap:8px;margin-top:6px">
         <input v-model="jobAi[area.k].baseUrl" style="flex:2"
