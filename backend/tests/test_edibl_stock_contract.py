@@ -393,6 +393,14 @@ def test_a_unit_that_was_given_is_not_replaced(auth_client):
         "500 g tin tomatoes", 500, "tin")
 
 
+def test_a_free_text_line_is_given_no_unit(auth_client):
+    """It is prose: only its text is kept, whatever is sent beside it."""
+    _, row = _saved_row(auth_client, "post", "/api/v1/recipes", {
+        "display": "eggs", "quantity": "500 g", "freeText": True})
+
+    assert (row["display"], row["unit"]) == ("500 g eggs", None)
+
+
 def test_saving_the_same_quantity_again_does_not_write_it_twice(auth_client):
     sent = {"display": "eggs", "quantity": "2 Dozen", "note": "beaten"}
     rid, first = _saved_row(auth_client, "post", "/api/v1/recipes", sent)
