@@ -11,6 +11,12 @@ whether to hit Update — not for developers reading a diff.
   gluten-free".
 - A note that another app keeps beside an ingredient, such as "cooked in milk"
   beside "1 cup rice", now counts for allergens and diets.
+- So does a note typed in myMeal's own editor, or imported from Tandoor or
+  Mealie. "1 cup rice" with the note "milk" was read as rice milk, and "200 g
+  butter" with the note "beans" as butter beans; both now say they contain milk.
+- A note such as "not gluten-free" or "serve with vegan mayo" no longer turns
+  "contains" into "may contain". Only a note that is the claim itself does, such
+  as "gluten-free" or "certified vegan".
 
 ## 1.2.75
 

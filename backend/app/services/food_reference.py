@@ -1864,6 +1864,9 @@ class SafetyLine:
     #: What foodcore reads in place of `text`, when that has to differ from
     #: what a person is shown. See `noted_lines`.
     read_as: str = ""
+    #: A second reading of the line before it (of the parent, for a first
+    #: component). It counts, and is reported as part of that line.
+    again: bool = False
 
     def __post_init__(self) -> None:
         if not (self.text or "").strip():
@@ -1970,48 +1973,66 @@ def screen_lines(lines) -> RecipeSafety:
             "Allergen and dietary screening could not be completed for this "
             "recipe."
         ) from None
-    shown = dict(_labels(rows))
-    if any(read != label for read, label in shown.items()):
-        allergens = _relabelled(allergens, shown)
-        diets = _relabelled(diets, shown)
-    return RecipeSafety(allergens=allergens, diets=diets, lines=rows)
+    labels = list(_labels(rows))
+    # (A line that is written like a second reading of another keeps its name.)
+    shown = {read: label for read, label, again in reversed(labels) if again}
+    shown.update((read, label) for read, label, again in labels if not again)
+    allergens, diets = (
+        replace(screening, verdicts=tuple(
+            replace(v, evidence=tuple(
+                replace(e, ingredient=shown.get(e.ingredient, e.ingredient))
+                for e in v.evidence)) for v in screening.verdicts))
+        for screening in (allergens, diets))
+    coverage = []
+    for read, (_, label, again) in zip(allergens.coverage, labels, strict=True):
+        if again:
+            read, was = coverage.pop(), read
+            read = replace(read, **{field: tuple(dict.fromkeys(
+                (*getattr(read, field), *getattr(was, field))))
+                for field in ("recognised", "unscreened")})
+        coverage.append(replace(read, ingredient=label))
+    return RecipeSafety(
+        allergens=replace(allergens, coverage=tuple(coverage)), diets=diets,
+        lines=rows)
 
 
-def _labels(rows, read: str = "", shown: str = ""):
-    """(foodcore's label, the one to show) for every line, nested as
-    foodcore nests them: "stock → 1 onion"."""
+def _labels(rows, read: str = "", shown: str = "", parent: str = ""):
+    """(foodcore's label, the one to show, whether it is a second reading) of
+    every line, nested and in the order foodcore has them:
+    "stock → 1 onion"."""
+    line = parent
     for row in rows:
-        label = read + (row.read_as or row.text), shown + row.text
-        yield label
-        yield from _labels(row.components, *(f"{part} → " for part in label))
+        if not row.again:
+            line = shown + row.text
+        label = read + (row.read_as or row.text)
+        yield label, line, row.again
+        yield from _labels(row.components, f"{label} → ", f"{line} → ", line)
 
 
-def _relabelled(screening, shown: dict[str, str]):
-    def named(item):
-        return replace(item, ingredient=shown.get(
-            item.ingredient, item.ingredient))
+#: Of both engines, the most careful last.
+_CAREFUL = ("no_known_ingredient_identified", "no_conflict_identified",
+            "unknown", "uncertain", "may_contain", "incompatible", "contains")
+_UNKNOWN, _FINDING = 2, 3
 
-    changes = {"verdicts": tuple(
-        replace(v, evidence=tuple(map(named, v.evidence)))
-        for v in screening.verdicts)}
-    if hasattr(screening, "coverage"):
-        changes["coverage"] = tuple(map(named, screening.coverage))
-    return replace(screening, **changes)
-
-
-def _answers(line: SafetyLine) -> dict[str, int]:
-    """Every allergen and diet of one line: 0 clear, 1 not known, 2 a finding.
-    "May contain" is a finding too: "bread, gluten-free" may be believed that
-    far, and no further."""
-    safety = screen_lines([line])
-    return {key: {"no_known_ingredient_identified": 0,
-                  "no_conflict_identified": 0, "unknown": 1}.get(state.value, 2)
-            for key, state in (
-                *((v.allergen, v.state) for v in safety.allergens.verdicts),
-                *((v.diet, v.state) for v in safety.diets.verdicts))}
+#: A note that is a claim and nothing else: "gluten-free", "certified vegan".
+#: Not "not gluten-free", nor "use oil for a vegan version".
+_CLAIM = (r"(?:vegan|(?:gluten|wheat|dairy|milk|lactose|(?:tree )?nut|peanut|egg"
+          r"|soya?|fish|shellfish|sesame)[- ]free)")
+_IS_A_CLAIM_RE = re.compile(
+    rf"(?:(?:certified|labelled|labeled) )?{_CLAIM}"
+    rf"(?:(?:, | and | & |, and ){_CLAIM})*(?: certified)?", re.IGNORECASE)
 
 
-@lru_cache(maxsize=4096)
+@lru_cache(maxsize=8192)
+def _answers(text: str, optional: bool = False) -> dict[str, int]:
+    """How careful the answer is for every allergen and diet of one line."""
+    safety = screen_lines([SafetyLine(text=text, optional=optional)])
+    return {key: _CAREFUL.index(state.value) for key, state in (
+        *((v.allergen, v.state) for v in safety.allergens.verdicts),
+        *((v.diet, v.state) for v in safety.diets.verdicts))}
+
+
+@lru_cache(maxsize=8192)
 def note_names_nothing(note: str) -> bool:
     """Whether all foodcore has to say of `note` on its own is that it names no
     food: "chopped". Not of one with words it could not read."""
@@ -2019,22 +2040,81 @@ def note_names_nothing(note: str) -> bool:
     return read.unscreened == ("unrecognised: no food is named",)
 
 
-@lru_cache(maxsize=4096)
-def noted_lines(text: str, note: str, optional: bool) -> tuple[SafetyLine, ...]:
+def _said_in(note: str, text: str) -> bool:
+    """A single word counts as said only between the line's own punctuation:
+    "milk" beside "1 cup coconut milk" is another food, "sifted" beside "flour,
+    sifted" is not."""
+    edge = (r"(?<!\w)", r"(?!\w)") if " " in note else (
+        r"(?:^|[,;()\[\]–—])\s*", r"\s*(?:$|[.,;()\[\]–—])")
+    return bool(re.search(edge[0] + re.escape(note) + edge[1],
+                          " ".join(text.split()), re.IGNORECASE))
+
+
+def noted_lines(text: str, note: str, optional: bool = False,
+                components: tuple[SafetyLine, ...] = ()) -> tuple[SafetyLine, ...]:
     """The line `text` and the `note` kept beside it, as what to screen.
 
     A note may add a finding, or make one uncertain. It never clears what the
     line alone has and is never cleared by the line. Foodcore reads across a
     comma, so "butter, beans" is a bean and "1 cup rice, milk" is rice milk;
     across ", with " it does not. That is its present behaviour and no promise,
-    so the answers are compared, and whichever half lost something is screened
-    as a line of its own as well."""
-    joined = SafetyLine(text=f"{text}, {note}", optional=optional,
-                        read_as=f"{text}, with {note}")
-    answers = _answers(joined)
-    halves = [SafetyLine(text=text, optional=optional)]
-    if not note_names_nothing(note):
-        halves.append(SafetyLine(text=note, optional=optional))
-    return (joined, *(
-        half for half in halves
-        if any(answers[key] < found for key, found in _answers(half).items())))
+    so the answers are compared, and whichever half lost something is read once
+    more by itself.
+
+    The web editor writes the note into the line as well, so whether the line
+    says it decides only whether it is shown again. Such a line was typed, and
+    is read, as a whole; of the note alone only a finding is then added, for
+    "plain" is no warning beside "flour, plain". Only a note that is a claim
+    and nothing else makes "contains" a "may contain".
+
+    A line with `components` is one linked to a recipe. Foodcore does not ask
+    whether it could read such a line, so a note is a component of its own."""
+    # (Each line of a note is a note: "coconut", "milk" is not coconut milk.)
+    notes = [part for part in (
+        " ".join(line.split()).strip(" ,;.()") for line in note.splitlines())
+        if part]
+    whole = SafetyLine(text=text, optional=optional, components=components)
+    if not notes:
+        return (whole,)
+    unsaid = [part for part in notes if not _said_in(part, text)]
+    own = " ".join(text.split()).rstrip(" ,;.")
+    for part in reversed(notes):
+        if own.lower().endswith(f", {part.lower()}"):
+            own = own[:-len(part) - 2].rstrip(" ,;.") or own
+    shown = ", ".join((text, *unsaid))
+    claim = _IS_A_CLAIM_RE.fullmatch(", ".join(notes))
+    apart = ", with ".join((own, *notes))
+
+    def lost(answers, half, least):
+        found = _answers(half, optional)
+        return any(level >= least and level > answers[key] and not (
+            claim and answers[key] >= _FINDING) for key, level in found.items())
+
+    def missing(read):
+        """What reading the line as `read` loses."""
+        answers = _answers(read, optional)
+        return [half for half, least in (
+            (own, _FINDING if components or (
+                not unsaid and note_names_nothing(own)) else _UNKNOWN),
+            *((part, _FINDING if components or part not in unsaid
+               else _UNKNOWN) for part in notes
+              if not note_names_nothing(part))) if lost(answers, half, least)]
+
+    if components:
+        return (replace(whole, components=(
+            *(SafetyLine(text=text, read_as=half, optional=optional, again=True)
+              for half in missing(text) if half not in unsaid),
+            *components,
+            *(SafetyLine(text=part) for part in unsaid
+              if not note_names_nothing(part)))),)
+    read = apart
+    if not unsaid:
+        typed = _answers(text, optional)
+        # Read apart, a line must not warn of what it does not as it was typed.
+        if missing(apart) or any(
+                level == _UNKNOWN > typed[key]
+                for key, level in _answers(apart, optional).items()):
+            read = text
+    return (SafetyLine(text=shown, read_as=read, optional=optional),
+            *(SafetyLine(text=shown, read_as=half, optional=optional, again=True)
+              for half in missing(read)))

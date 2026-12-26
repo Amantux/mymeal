@@ -693,26 +693,6 @@ def _ingredient_text(ing) -> str:
     return f"{amount} {name}".strip()
 
 
-def _note_beside(ing, text: str) -> str:
-    """What a row's `note` adds to `text`, or "" when `text` already says it.
-
-    The SPA writes the note into the line. Another client can send "1 cup rice"
-    with the note "cooked in milk", and the line alone then screens as clear.
-
-    A single word counts as said only between the line's own punctuation:
-    "milk" beside "1 cup coconut milk" is another food, "sifted" beside "flour,
-    sifted" is not.
-    """
-    note = " ".join((getattr(ing, "note", "") or "").split()).strip(" ,;.()")
-    if not note:
-        return ""
-    edge = (r"(?<!\w)", r"(?!\w)") if " " in note else (
-        r"(?:^|[,;()\[\]–—])\s*", r"\s*(?:$|[.,;()\[\]–—])")
-    said = re.search(edge[0] + re.escape(note) + edge[1],
-                     " ".join(text.split()), re.IGNORECASE)
-    return "" if said else note
-
-
 def _safety_lines(recipe, seen=None, depth=0, budget=None):
     """Every ingredient row as a `SafetyLine`, components NESTED under parents.
 
@@ -729,9 +709,10 @@ def _safety_lines(recipe, seen=None, depth=0, budget=None):
     rather than copied. Beyond a cap a component is simply not expanded — it
     stays as its own line and screens as text, which is the honest answer.
 
-    EVERY ROW IS REPRESENTED. The one `continue` in this function follows an
-    `extend` that is never empty, and no other may be added: a dropped line is indistinguishable from a clean
-    line, and the whole feature exists to keep those apart.
+    EVERY ROW IS REPRESENTED. There is no `continue` in this function, and
+    there must never be one (`noted_lines` never returns nothing): a dropped
+    line is indistinguishable from a clean line, and the whole feature exists
+    to keep those apart.
     """
     from ..services import components, food_reference, units
 
@@ -749,28 +730,17 @@ def _safety_lines(recipe, seen=None, depth=0, budget=None):
                 and budget["n"] < components.MAX_COMPONENT_EXPANSIONS):
             budget["n"] += 1
             kids = tuple(_safety_lines(ref, seen | {ref_id}, depth + 1, budget))
-        note = _note_beside(ing, text)
-        # The note alone, so that "nuts optional" does not make the eggs so.
+        note = getattr(ing, "note", "") or ""
+        # `parse_line`, not `annotations`: annotations deliberately SUPPRESSES
+        # the flag when the word "optional" is still visible in the rendered
+        # text, which is right for display and wrong here — "(optional) 50 g
+        # peanuts" and "50 g peanuts, optional" would otherwise screen to
+        # different states for the same fact. The note only when that is all
+        # it says, so that "nuts optional" does not make the eggs so.
         optional = (units.parse_line(text).get("optional")
-                    or note.lower() == "optional")
-        if note and kids:
-            # foodcore does not ask whether it could read a line that has
-            # components, so an unread note must be a line of its own.
-            if not food_reference.note_names_nothing(note):
-                kids += (food_reference.SafetyLine(text=note),)
-        elif note:
-            rows.extend(food_reference.noted_lines(text, note, bool(optional)))
-            continue
-        rows.append(food_reference.SafetyLine(
-            text=text,
-            # `parse_line`, not `annotations`: annotations deliberately
-            # SUPPRESSES the flag when the word "optional" is still visible in
-            # the rendered text, which is right for display and wrong here —
-            # "(optional) 50 g peanuts" and "50 g peanuts, optional" would
-            # otherwise screen to different states for the same fact.
-            optional=bool(optional),
-            components=kids,
-        ))
+                    or note.strip(" ,;.()").lower() == "optional")
+        rows.extend(food_reference.noted_lines(
+            text, note, bool(optional), kids))
     return rows
 
 

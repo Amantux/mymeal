@@ -1,0 +1,74 @@
+{
+ "typed": [
+  {
+   "quantity": "1",
+   "unit": "cup",
+   "food": "rice",
+   "note": "milk"
+  },
+  {
+   "quantity": "200",
+   "unit": "g",
+   "food": "butter",
+   "note": "beans"
+  },
+  {
+   "quantity": "1",
+   "unit": "cup",
+   "food": "coconut milk",
+   "note": "milk, warmed"
+  },
+  {
+   "quantity": "2",
+   "unit": "cup",
+   "food": "flour",
+   "note": "sifted"
+  }
+ ],
+ "sent": [
+  {
+   "display": "1 cup rice, milk",
+   "quantity": 1,
+   "unit": "cup",
+   "food": "rice",
+   "note": "milk",
+   "qualifier": "",
+   "section": "",
+   "freeText": false,
+   "position": 0
+  },
+  {
+   "display": "200 g butter, beans",
+   "quantity": 200,
+   "unit": "g",
+   "food": "butter",
+   "note": "beans",
+   "qualifier": "",
+   "section": "",
+   "freeText": false,
+   "position": 1
+  },
+  {
+   "display": "1 cup coconut milk, milk, warmed",
+   "quantity": 1,
+   "unit": "cup",
+   "food": "coconut milk",
+   "note": "milk, warmed",
+   "qualifier": "",
+   "section": "",
+   "freeText": false,
+   "position": 2
+  },
+  {
+   "display": "2 cup flour, sifted",
+   "quantity": 2,
+   "unit": "cup",
+   "food": "flour",
+   "note": "sifted",
+   "qualifier": "",
+   "section": "",
+   "freeText": false,
+   "position": 3
+  }
+ ]
+}

@@ -13,7 +13,9 @@ verified by deleting the relevant code and watching this file go red:
     consult `Food.allergens` → `test_an_empty_food_allergens_list_is_never_a_
     clearance` fails).
 """
+import io
 import json
+import pathlib
 from dataclasses import replace
 
 import pytest
@@ -784,6 +786,154 @@ def test_a_line_keeps_its_own_allergen_beside_a_note(
     assert body["coverage"][0]["ingredient"] == f"{display}, {note}"
 
 
+def _screened(auth_client, rows):
+    """A recipe saved with `rows`: what its panel says, and the list's tags."""
+    res = auth_client.post("/api/v1/recipes",
+                           json={"name": "Sent", "ingredients": rows})
+    assert res.status_code == 201, res.get_json()
+    recipe_id = res.get_json()["id"]
+    return _safety(auth_client, recipe_id), auth_client.get(
+        "/api/v1/recipes/safety-tags").get_json()["recipes"][recipe_id]
+
+
+#: What RecipeBuilderNote.spec.js sees the real page send for notes typed into
+#: it: the note is in the line and by itself.
+_EDITOR_SENT = json.loads((pathlib.Path(__file__).parent / "fixtures"
+                           / "editor_notes.json").read_text())["sent"]
+
+
+@pytest.mark.parametrize("row, contains", [
+    pytest.param(row, contains, id=row["display"]) for row, contains in zip(
+        _EDITOR_SENT, (["Milk"], ["Milk"], ["Milk"], ["Wheat"]), strict=True)])
+def test_a_note_typed_in_the_editor_is_screened(auth_client, row, contains):
+    body, tags = _screened(auth_client, [row])
+
+    assert set(contains) <= set(tags["contains"])
+    assert [c["ingredient"] for c in body["coverage"]] == [row["display"]]
+    assert body["fullyScreened"] is True
+
+
+def test_a_note_that_is_only_part_of_what_the_line_says(auth_client):
+    body, _ = _with_note(auth_client, "1 cup coconut milk, warmed", "milk, warmed")
+
+    assert _by_key(body["allergens"], "milk")["state"] == "contains"
+
+
+@pytest.mark.parametrize("display, note", [
+    ("2 cups flour, sifted", "sifted"), ("2 cups flour, plain", "plain"),
+    ("1 onion, finely chopped", "finely chopped"),
+    ("200 g pasta, cooked", "cooked"), ("4 tomatoes, to serve", "to serve")])
+def test_a_harmless_note_said_twice_adds_no_warning(auth_client, display, note):
+    alone, _ = _with_note(auth_client, display, "")
+    body, _ = _with_note(auth_client, display, note)
+
+    for part in ("allergens", "diets", "fullyScreened", "screenedLines"):
+        assert body[part] == alone[part]
+
+
+@pytest.mark.parametrize("line", ["1 cup rice", "1 cup oats"])
+def test_each_line_of_a_note_is_a_note(auth_client, line):
+    """"coconut", then "milk", is not coconut milk."""
+    body, _ = _with_note(auth_client, line, "coconut\nmilk")
+
+    assert _by_key(body["allergens"], "milk")["state"] == "contains"
+    assert body["coverage"][0]["ingredient"] == f"{line}, coconut, milk"
+
+
+@pytest.mark.parametrize("said_in_line", [False, True])
+@pytest.mark.parametrize("display, note, key, state", [
+    # not the claim itself: the line keeps what it has
+    ("4 slices bread", "not gluten-free", "wheat", "contains"),
+    ("2 tbsp mayonnaise", "serve with vegan mayo", "egg", "contains"),
+    ("200 g butter", "use oil for a vegan version", "milk", "contains"),
+    ("1 cup milk", "or dairy-free milk", "milk", "contains"),
+    ("50 g walnuts", "omit for nut-free", "tree_nuts", "contains"),
+    # the claim, and nothing else
+    ("4 slices bread", "gluten-free", "wheat", "may_contain"),
+    ("4 slices bread", "Certified gluten free", "wheat", "may_contain"),
+    ("200 g butter", "vegan", "milk", "may_contain"),
+    ("200 g butter", "dairy-free", "milk", "may_contain"),
+    ("50 g walnuts", "nut-free", "tree_nuts", "may_contain"),
+])
+def test_only_a_note_that_is_a_claim_makes_a_finding_less_sure(
+        auth_client, display, note, key, state, said_in_line):
+    line = f"{display}, {note}" if said_in_line else display
+    body, _ = _with_note(auth_client, line, note)
+
+    assert _by_key(body["allergens"], key)["state"] == state
+
+
+def test_a_claim_does_not_name_what_the_line_left_out(auth_client):
+    body, _ = _with_note(auth_client, "1 pack", "egg-free")
+
+    assert _by_key(body["allergens"], "milk")["state"] == "unknown"
+
+
+def _by_archive(client, ingredients, parser):
+    data = ({"name": "Sent", "steps": [
+        {"instruction": "Cook.", "ingredients": ingredients}]}
+        if parser == "tandoor" else {
+            "name": "Sent", "recipeIngredient": ingredients,
+            "recipeInstructions": [{"text": "Cook."}]})
+    res = client.post("/api/v1/ai/import/archive", data={"archive": (
+        io.BytesIO(json.dumps(data).encode()), "export.json")})
+    assert res.status_code == 201, res.get_json()
+    return res.get_json()["created"][0]["id"]
+
+
+@pytest.mark.parametrize("parser, ingredient", [
+    ("tandoor", {"amount": 1.0, "unit": {"name": "cup"},
+                 "food": {"name": "rice"}, "note": "milk"}),
+    ("tandoor", {"amount": 200.0, "unit": {"name": "g"},
+                 "food": {"name": "butter"}, "note": "beans"}),
+    ("tandoor", {"amount": 1.0, "unit": {"name": "cup"},
+                 "food": {"name": "rice"}, "note": "coconut\nmilk"}),
+    ("mealie", {"display": "", "quantity": 1, "unit": {"name": "cup"},
+                "food": {"name": "rice"}, "note": "milk"}),
+    # Mealie's own line has no comma before the note
+    ("mealie", {"display": "1 cup rice milk", "quantity": 1,
+                "unit": {"name": "cup"}, "food": {"name": "rice"},
+                "note": "milk"}),
+])
+def test_a_note_from_another_app_is_screened(auth_client, parser, ingredient):
+    recipe_id = _by_archive(auth_client, [ingredient], parser)
+
+    body = _safety(auth_client, recipe_id)
+    assert _by_key(body["allergens"], "milk")["state"] == "contains"
+
+
+def test_the_assistant_and_mcp_send_a_line_with_no_note(app, auth_client,
+                                                        monkeypatch):
+    """Neither has a note of its own to lose: the line is all there is."""
+    import mcp_server
+    from app.extensions import db
+    from app.models import Recipe
+    from app.services.ai.agent import execute_tool
+
+    lines = ["1 cup rice, cooked in milk", "200 g butter, softened"]
+    sent = []
+    monkeypatch.setattr(mcp_server, "_post", lambda path, body: (
+        sent.append((path, body)), body)[1])
+    tool = mcp_server.add_recipe
+    getattr(tool, "fn", tool)(name="Sent", ingredients=lines)
+    ((path, by_mcp),) = sent
+    assert (path, by_mcp["ingredients"]) == (
+        "/recipes", [{"display": line} for line in lines])
+    body, _ = _screened(auth_client, by_mcp["ingredients"])
+    assert _by_key(body["allergens"], "milk")["state"] == "contains"
+
+    with app.app_context():
+        group = db.session.query(Recipe).first().group_id
+        made = execute_tool(group, "create_recipe", {
+            "name": "Told", "ingredients": lines, "steps": ["Cook."]})
+        db.session.commit()
+        saved = db.session.get(Recipe, made["recipeId"]).ingredients
+        assert [(i.display, i.note) for i in saved] == [
+            (line, "") for line in lines]
+    body = _safety(auth_client, made["recipeId"])
+    assert _by_key(body["allergens"], "milk")["state"] == "contains"
+
+
 _BESIDE = ["1 cup rice", "200 g butter", "2 eggs", "100 g coconut",
            "1 cup oats", "4 slices bread", "100 g cocoa", "2 tbsp soy sauce",
            "1 onion", "50 g margarine"]
@@ -821,19 +971,17 @@ def test_nor_when_foodcore_reads_across_the_joining_word(monkeypatch):
     half that lost something is a line of its own."""
     screen = fr.screen_lines
     monkeypatch.setattr(fr, "screen_lines", lambda lines: screen([
-        replace(row, read_as=row.read_as.replace(", with ", ", "))
+        replace(row, text=row.text.replace(", with ", ", "))
         if isinstance(row, fr.SafetyLine) else row
         for row in lines]))
-    fr.noted_lines.cache_clear()
+    fr._answers.cache_clear()
     try:
-        assert [[row.text for row in fr.noted_lines(*pair, False)]
+        assert [[row.read_as for row in fr.noted_lines(*pair)][1:]
                 for pair in (("1 cup rice", "milk"), ("200 g butter", "beans"),
                              ("1 cup rice", "rinsed"))] == [
-            ["1 cup rice, milk", "milk"],
-            ["200 g butter, beans", "200 g butter", "beans"],
-            ["1 cup rice, rinsed"]]
+            ["milk"], ["200 g butter", "beans"], []]
     finally:
-        fr.noted_lines.cache_clear()
+        fr._answers.cache_clear()
 
 
 def test_nobody_reads_the_joining_word(auth_client):
@@ -884,6 +1032,17 @@ def test_a_note_on_a_linked_recipe_is_screened(auth_client, note, state, full):
     assert [c["ingredient"] for c in body["coverage"]] == [
         "1 batch salt mix", "1 batch salt mix → 1 tsp salt",
         f"1 batch salt mix → {note}"]
+
+
+def test_a_note_said_in_the_line_of_a_linked_recipe_is_screened(auth_client):
+    """As the editor sends it: "rice, milk" alone is rice milk."""
+    rice = _make_recipe(auth_client, "Rice", ["200 g rice"])
+    body, _ = _with_note(auth_client, "1 batch Rice, milk", "milk",
+                         refRecipeId=rice["id"])
+
+    assert _by_key(body["allergens"], "milk")["state"] == "contains"
+    assert [c["ingredient"] for c in body["coverage"]] == [
+        "1 batch Rice, milk", "1 batch Rice, milk → 200 g rice"]
 
 
 @pytest.mark.parametrize("note", ["chopped", "optional", "to taste"])
