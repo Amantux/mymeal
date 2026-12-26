@@ -203,6 +203,8 @@ def _init_schema(app, data_dir):
                   # run; the lock only avoids redundant concurrent upgrades.
         with app.app_context():
             _run_migrations(app)
+            from .auth import rotate_known_backdoor_passwords
+            rotate_known_backdoor_passwords()
 
 
 def _run_migrations(app):
