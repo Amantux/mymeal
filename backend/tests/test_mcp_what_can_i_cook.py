@@ -74,6 +74,26 @@ def test_tap_water_is_assumed_and_not_missing(monkeypatch):
 
     assert (out["missing"], out["assumed"], out["amountNotChecked"]) == (
         ["1 tsp salt"], ["500 ml water"], [])
+    assert out["haveOnHand"] == "2/3"
+
+
+def test_water_in_place_of_something_says_so(monkeypatch):
+    said = "You have no stock, so this would be made with water."
+    (out,) = _tool(monkeypatch, [{
+        "name": "Soup", "haveCount": 1, "totalCount": 2, "canMake": True,
+        "missing": ["1 l stock or water"],
+        "ingredients": [
+            {**_line("1 l stock or water", "enough", on_hand=False),
+             "basis": "assumed", "reason": "made_with_water",
+             "reasonText": said},
+            # one that is on hand already is not counted twice
+            {**_line("1 cup water", "enough"), "basis": "assumed",
+             "reason": "tap_water_assumed",
+             "reasonText": "Tap water is assumed."}]}])
+
+    assert (out["canMake"], out["haveOnHand"], out["missing"],
+            out["assumed"]) == (
+        True, "2/2", [], [f"1 l stock or water: {said}", "1 cup water"])
 
 
 def test_everything_on_hand_and_not_enough_of_one_is_not_makeable(monkeypatch):

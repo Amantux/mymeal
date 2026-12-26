@@ -283,7 +283,8 @@ def test_the_tail_of_a_label_comes_off(name, food):
     ("5 g salt", [lot("Salt", None, "presence")], "no_amount_in_edibl",
      "You have Salt, but Edibl has no exact amount for it."),
     ("2 eggs", [grams("Eggs", 500)], "cannot_compare",
-     "You have Eggs, but myMeal can't compare its amount with this line's."),
+     "You have Eggs, but myMeal can't compare its amount with this line's. "
+     "To compare them, record it in Edibl in the same unit."),
     ("two dozen eggs", [count("Eggs", 6)], None, None),
     ("200g smoked salmon", [_lot("Salmon")], "may_not_match",
      "You have Salmon, but myMeal can't tell if it is what this line means."),
@@ -299,6 +300,17 @@ def test_a_line_that_was_not_checked_says_why(text, stock, reason, said):
         assert got["reason"] == reason
     if said:
         assert got["reasonText"] == said
+
+
+@pytest.mark.parametrize("text, name, there, same", [
+    ("2 eggs", "Eggs", grams("Eggs", 500), count("Eggs", 6)),
+    ("3 garlic cloves", "Garlic", grams("Garlic", 500), lot("Garlic", 6, "clove")),
+    ("500 g kidney beans", "Kidney beans", lot("Kidney beans", 3, "can"),
+     grams("Kidney beans", 900)),
+])
+def test_what_it_says_to_do_about_two_amounts_settles_it(text, name, there, same):
+    assert _line(text, [there])["reason"] == "cannot_compare"
+    assert _line(text, [same])["quantity"] == "enough"
 
 
 def test_a_reason_repeats_only_so_much_of_a_name():

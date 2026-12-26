@@ -87,6 +87,12 @@ def speak_suggestions(status: dict) -> str:
                        None)
             if why:
                 line += f" For {why['ingredient']}: {why['reasonText']}"
+    # A choice that only the tap meets is still the cook's to know about.
+    instead = next((i for i in top.get("ingredients", [])
+                    if i.get("reason") == "made_with_water"
+                    and i.get("reasonText")), None)
+    if instead:
+        line += f" For {instead['ingredient']}: {instead['reasonText']}"
     if len(s) > 1:
         line += f" I found {len(s)} options in total."
     return line

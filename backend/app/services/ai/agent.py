@@ -80,12 +80,15 @@ TOOLS = [
         "name": "what_can_i_cook",
         "description": "Rank the user's recipes by whether their on-hand "
         "inventory (from Edibl) can make them. canMake is true only when every "
-        "ingredient is on hand in a sufficient amount; a line whose quantity is "
+        "ingredient but tap water is on hand in a sufficient amount; a line whose quantity is "
         "'short' needs more (see shortBy) and 'unknown' means the amount could "
         "not be checked — never describe an unknown as enough. Each unknown "
-        "line has a reasonText: tell the user that reason, because it says what "
-        "would settle it. A line with basis 'assumed' is tap water: it is "
-        "listed as missing from the inventory and is not needed. A line that "
+        "line has a reasonText: tell the user that reason. Some end with what to "
+        "do about it; for the others, do not say that anything would settle "
+        "it. A line with basis 'assumed' is met by tap water: the recipe "
+        "needs it, but the user does not need to have it recorded or buy it. "
+        "When its reason is made_with_water, tell the user its reasonText. "
+        "A line that "
         "states no amount ('salt, to taste') is enough when the item is on hand "
         "(basis: no_amount_required).",
         "parameters": {"type": "object", "properties": {}},
@@ -200,6 +203,16 @@ def _resolve_recipe(gid, name_or_id):
     }
 
 
+def _without_tap_water(suggestion: dict) -> dict:
+    """A suggestion for the model to read out: water from the tap is not in
+    the pantry, and "you are missing water" is not worth saying."""
+    lines = suggestion["ingredients"]
+    missing = [i["ingredient"] for i in lines
+               if not i["onHand"] and i["basis"] != "assumed"]
+    return {**suggestion, "missing": missing, "missingCount": len(missing),
+            "haveCount": len(lines) - len(missing)}
+
+
 def execute_tool(gid: str, name: str, args: dict):
     """Run one tool against the group's data. Returns a JSON-serializable value."""
     # The model may emit a non-dict (array/scalar) as arguments — never trust it.
@@ -245,7 +258,8 @@ def execute_tool(gid: str, name: str, args: dict):
             return {"available": False, "message": inv["reason"], "suggestions": []}
         recipes = db.session.query(Recipe).filter_by(group_id=gid).all()
         return {"available": True,
-                "suggestions": rank_recipes(recipes, inv["items"])[:5]}
+                "suggestions": [_without_tap_water(s) for s in
+                                rank_recipes(recipes, inv["items"])[:5]]}
 
     if name == "whats_for_dinner":
         try:

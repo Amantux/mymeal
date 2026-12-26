@@ -1,9 +1,14 @@
 """Plain tap water is there, in any amount. No other water is, and no other
 food that shares its line."""
-import pytest
-from test_pantry_match import _Recipe, count, grams, lot
+from types import SimpleNamespace
 
+import pytest
+from test_pantry_match import _Recipe, count, grams, lot, ml
+
+from app.extensions import db
+from app.models import Recipe
 from app.services import inventory
+from app.services.ai import agent
 
 
 def _suggest(*lines, stock=(), **row):
@@ -41,6 +46,39 @@ def test_plain_water_is_assumed_in_any_amount(text):
 ])
 def test_a_choice_is_met_by_the_water(text):
     assert _suggest(text)["ingredients"][0]["basis"] == "assumed"
+
+
+@pytest.mark.parametrize("text, stock, reason, said", [
+    ("1 l stock or water", [], "made_with_water",
+     "You have no stock, so this would be made with water."),
+    ("water or milk, as needed", [], "made_with_water",
+     "You have no milk, so this would be made with water."),
+    # "You have no milk" is not said to somebody who has some
+    ("1 l milk or water", [ml("Milk", 200)], "tap_water_assumed",
+     "Tap water is assumed."),
+])
+def test_a_choice_that_only_the_tap_meets_says_so(text, stock, reason, said):
+    got = _suggest(text, stock=stock)
+
+    assert got["canMake"] is True
+    assert (got["ingredients"][0]["reason"],
+            got["ingredients"][0]["reasonText"]) == (reason, said)
+
+
+def test_the_assistant_is_not_told_that_water_is_missing(
+        auth_client, app, monkeypatch):
+    auth_client.post("/api/v1/recipes", json={"name": "Rice", "ingredients": [
+        {"display": "500 ml water"}, {"display": "200 g rice"},
+        {"display": "1 tsp salt"}]})
+    monkeypatch.setattr(agent.EdiblClient, "from_settings", classmethod(
+        lambda cls: SimpleNamespace(on_hand=lambda: {
+            "available": True, "items": [grams("Rice", 500)]})))
+    with app.app_context():
+        gid = db.session.query(Recipe).one().group_id
+        (got,) = agent.execute_tool(gid, "what_can_i_cook", {})["suggestions"]
+
+    assert (got["missing"], got["missingCount"], got["haveCount"],
+            got["totalCount"]) == (["1 tsp salt"], 1, 2, 3)
 
 
 @pytest.mark.parametrize("text", [

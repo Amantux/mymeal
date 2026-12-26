@@ -917,29 +917,31 @@ def _keys_of_food(ing, name: str) -> frozenset[str]:
     return frozenset({key, *map(_plain_key, food_resolve.aliases_of(food))})
 
 
-def _is_tap_water(ing) -> bool:
-    """Whether tap water is all this row asks for, or one side of a choice it
-    leaves open: "1 cup water or stock". The other side has to be one food the
-    lexicon lists, so that "flour and salt or water" is not taken for one."""
+def _tap_water(ing) -> str | None:
+    """"" when tap water is all this row asks for; the other food when it is
+    one side of a choice the row leaves open ("1 cup water or stock"); None
+    when it is neither. The other side has to be one food the lexicon lists,
+    so that "flour and salt or water" is not taken for one."""
     text = (getattr(ing, "display", "") or "").strip()
     if "water" not in text.lower():
-        return False
+        return None
     # The row's other fields can still say that it is another water.
     food = getattr(getattr(ing, "food", None), "name", "") or ""
     if not _letters(food) <= _letters(text) or not all(
             beside.lower() in text.lower() or tap_water.says_no_other(beside)
             for beside in _beside_the_line(ing)):
-        return False
+        return None
     if tap_water.is_tap_water(text):
-        return True
+        return ""
     sides = re.split(r",?\s+or\s+", text, flags=re.IGNORECASE)
     if len(sides) != 2 or not any(map(tap_water.is_tap_water, sides)):
-        return False
+        return None
     other = units.parse_line(sides[tap_water.is_tap_water(sides[0])])
     if other["prefix"] or other["alt"]:
-        return False
+        return None
     named = _named_food(_unexplained(other["rest"]), True)
-    return bool(named) and named[0]
+    return re.split("[,(]", other["rest"])[0].strip() \
+        if named and named[0] else None
 
 
 def _line_words(ing) -> frozenset[str]:
@@ -1231,12 +1233,15 @@ _REASONS = {
         "You have {lot}, but Edibl has no exact amount for it.",
     "cannot_compare":
         "You have {lot}, but myMeal can't compare its amount with this "
-        "line's.",
+        "line's. To compare them, record it in Edibl in the same unit.",
     "may_be_short":
         "You have {lot}, but it may not be enough.",
     # The one that is given for an ``enough``.
     "tap_water_assumed":
         "Tap water is assumed.",
+    # ...and for a choice whose other side is not on hand.
+    "made_with_water":
+        "You have no {lot}, so this would be made with water.",
 }
 #: How much of a lot's name a sentence repeats.
 _LOT_NAME_LEN = 80
@@ -1572,12 +1577,16 @@ def rank_recipes(recipes: list, on_hand: list[dict],
                 verdict = _both(verdict, [
                     judge(half, _need(half, 1.0), claimed, loose)
                     for half in halves])
-            if verdict.state != "enough" and _is_tap_water(ing):
+            other = None if verdict.state == "enough" else _tap_water(ing)
+            if other is not None:
                 # Whether a lot is on hand is left as it was: the presence
                 # fields are about the pantry, and this is not in it.
                 verdict = verdict._replace(
                     state="enough", basis="assumed", short_by=None,
-                    fraction=0.0, reason=_reason("tap_water_assumed", None))
+                    fraction=0.0, reason=_reason(
+                        "made_with_water" if other and not judge(
+                            _half(other), _need(_half(other), 1.0), {}, set()
+                        ).on_hand else "tap_water_assumed", {"name": other}))
             judged.append((ing, verdict))
         judged += [(ing, judge(ing, _UNKNOWABLE, claimed, loose)._replace(
             state="unknown", basis=None, short_by=None, fraction=0.0,

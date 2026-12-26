@@ -278,6 +278,21 @@ def test_speech_does_not_count_tap_water_as_missing():
                     "There isn't enough of 1 of them.")
 
 
+def test_speech_says_when_water_stands_in_for_something():
+    water = {"ingredient": "1 l stock or water", "onHand": False,
+             "quantity": "enough", "basis": "assumed",
+             "reason": "made_with_water", "reasonText":
+             "You have no stock, so this would be made with water."}
+    plain = {**water, "ingredient": "1 cup water",
+             "reason": "tap_water_assumed", "reasonText": "Tap water is assumed."}
+
+    assert _spoken(canMake=True, ingredients=[plain, water]) == (
+        "You can make Pancakes with what you have. For 1 l stock or water: "
+        "You have no stock, so this would be made with water.")
+    assert _spoken(canMake=True, ingredients=[plain]) == (
+        "You can make Pancakes with what you have.")
+
+
 def test_speech_says_why_it_could_not_check():
     said = _spoken(canMake=False, shortCount=0, missingCount=0, unknownCount=2,
                    ingredients=[
