@@ -16,6 +16,31 @@ bp = Blueprint("recipe_versions", __name__)
 MAX_AUTO_VERSIONS = 20  # keep the newest N automatic snapshots per recipe
 
 
+def snapshot_ingredients(recipe: Recipe) -> list[dict]:
+    """The ingredient rows of a snapshot."""
+    return [
+        {
+            "display": ing.display,
+            "quantity": ing.quantity,
+            "note": ing.note,
+            # MUST be here for the same reason cookTemperatureC is: any
+            # field _apply accepts but the snapshot omits is silently wiped
+            # when a version is restored.
+            "qualifier": ing.qualifier,
+            "section": ing.section,
+            # Same reason as qualifier: omitted here, a restore rebuilds the
+            # line as a structured row and find-or-creates the whole prose
+            # sentence into the Food catalog.
+            "freeText": ing.free_text,
+            "position": ing.position,
+            "unit": ing.unit.name if ing.unit else "",
+            "food": ing.food.name if ing.food else "",
+            "refRecipeId": ing.ref_recipe_id,
+        }
+        for ing in recipe.ingredients
+    ]
+
+
 def _snapshot_recipe(recipe: Recipe) -> dict:
     """Capture a recipe's full content as an ``_apply``-shaped payload — resolved
     unit/food/tag NAMES (find-or-created on restore) and component refs by id, so
@@ -37,27 +62,7 @@ def _snapshot_recipe(recipe: Recipe) -> dict:
         "isFavorite": recipe.is_favorite,
         "notes": recipe.notes,
         "nutrition": json.loads(recipe.nutrition) if recipe.nutrition else {},
-        "ingredients": [
-            {
-                "display": ing.display,
-                "quantity": ing.quantity,
-                "note": ing.note,
-                # MUST be here for the same reason cookTemperatureC is: any
-                # field _apply accepts but the snapshot omits is silently wiped
-                # when a version is restored.
-                "qualifier": ing.qualifier,
-                "section": ing.section,
-                # Same reason as qualifier: omitted here, a restore rebuilds the
-                # line as a structured row and find-or-creates the whole prose
-                # sentence into the Food catalog.
-                "freeText": ing.free_text,
-                "position": ing.position,
-                "unit": ing.unit.name if ing.unit else "",
-                "food": ing.food.name if ing.food else "",
-                "refRecipeId": ing.ref_recipe_id,
-            }
-            for ing in recipe.ingredients
-        ],
+        "ingredients": snapshot_ingredients(recipe),
         "steps": [
             {"position": s.position, "title": s.title, "text": s.text}
             for s in recipe.steps
@@ -169,6 +174,9 @@ def start_experiment(rid):
 @login_required
 def edit_version(rid, vid):
     """Edit an experiment's snapshot only — the live recipe is NOT touched."""
+    from ..services import ingredient_rows
+    from .recipes import is_household_food
+
     v = _version(rid, vid)
     if v.kind != "experiment":
         return jsonify({"error": "only experiments are editable"}), 422
@@ -178,13 +186,24 @@ def edit_version(rid, vid):
     # Store the submitted recipe payload as the snapshot; keep meta fields.
     snap = {k: v_ for k, v_ in data.items()
             if k not in ("label", "note", "rating", "feedback")}
+    changes = None
+    if "ingredients" in snap:
+        try:
+            snap["ingredients"], changes = ingredient_rows.merge(
+                json.loads(v.snapshot or "{}").get("ingredients"),
+                snap["ingredients"], is_household_food(v.group_id))
+        except ingredient_rows.Unclear as exc:
+            return jsonify({"error": str(exc)}), 422
     v.snapshot = json.dumps(snap)
     if "label" in data:
         v.label = str(data["label"] or "")[:255]
     if "note" in data:
         v.note = str(data["note"] or "")
     db.session.commit()
-    return jsonify(version_out(v, include_snapshot=True))
+    out = version_out(v, include_snapshot=True)
+    if changes is not None:
+        out["ingredientChanges"] = changes
+    return jsonify(out)
 
 
 @bp.post("/recipes/<rid>/versions/<vid>/feedback")

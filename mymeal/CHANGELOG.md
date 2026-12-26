@@ -4,6 +4,19 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
+## 1.2.83
+- **Changing a recipe through an assistant or Home Assistant no longer loses
+  what stood beside a line.** Every ingredient used to be saved again from its
+  text alone, also the ones nobody touched. A note like "with peanuts", a linked
+  recipe or "oat milk" behind a line that says "milk" was gone, and "What this
+  contains" could go from "contains peanuts" to nothing found. Now it is kept,
+  and the answer says what was kept and what was removed.
+- When a line cannot be matched with certainty to the one it replaces, nothing
+  is saved, and the answer names the lines.
+- **If you have changed ingredients that way, please look at those recipes.**
+  Each one keeps its last 20 edits under its version history. Restoring the
+  version from before the change brings the notes and links back.
+
 ## 1.2.81
 
 - **OpenAI shuts down `gpt-4o-mini` on 14 January 2027, so myMeal now uses `gpt-6-luna`.**

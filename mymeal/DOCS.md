@@ -72,7 +72,10 @@ crossing untrusted networks.
 **Recipes** — search, read, create, edit and delete them:
 `search_recipes`, `get_recipe`, `add_recipe`, `update_recipe`, `delete_recipe`.
 `update_recipe` changes only the fields you pass, but supplying `ingredients` or
-`steps` replaces that whole list.
+`steps` replaces that whole list. What an ingredient line held beside its text (a
+note, the food it stands for, a linked recipe) is kept, and the assistant is told
+what was kept and what went. When myMeal cannot tell which line was meant, it
+saves nothing and says so.
 
 Deleting takes **two steps**: the assistant first gets a preview of what would be
 lost (ingredient and step counts, plus how many saved versions go with it) and

@@ -433,6 +433,31 @@ def _set_tags_by_name(recipe: Recipe, names):
     recipe.tags = objs
 
 
+def is_household_food(gid: str):
+    """Whether the household has a food of that name, for ``ingredient_rows``."""
+    return lambda name: db.session.query(Food.id).filter(
+        Food.group_id == gid, db.func.lower(Food.name) == name.lower()).first() is not None
+
+
+def _with_old_rows(recipe: Recipe, data: dict) -> tuple[dict, dict | None]:
+    """``data`` with its ingredient rows completed from the ones they replace.
+
+    Only for an edit. A restore or an import says what the rows are, and what
+    an old snapshot lacks must not come from the recipe it replaces.
+    """
+    from ..services import ingredient_rows
+    from .recipe_versions import snapshot_ingredients
+
+    if "ingredients" not in data:
+        return data, None
+    old = [{**row, "id": ing.id, "foodId": ing.food_id,
+            "refRecipeName": ing.ref_recipe.name if ing.ref_recipe else ""}
+           for row, ing in zip(snapshot_ingredients(recipe), recipe.ingredients)]
+    rows, changes = ingredient_rows.merge(
+        old, data["ingredients"], is_household_food(recipe.group_id))
+    return {**data, "ingredients": rows}, changes
+
+
 def _apply(recipe: Recipe, data: dict):
     simple = {
         "description": "description",
@@ -1072,7 +1097,14 @@ def _apply_view(out: dict, recipe: Recipe, args):
 @bp.put("/recipes/<recipe_id>")
 @login_required
 def update_recipe(recipe_id):
+    from ..services import ingredient_rows
+
     recipe = _get(recipe_id)
+    try:
+        data, changes = _with_old_rows(recipe, request.get_json(force=True) or {})
+    except ingredient_rows.Unclear as exc:
+        # Its own message, written for the person; nothing is saved yet.
+        return jsonify({"error": str(exc)}), 422
     # Snapshot the pre-edit state into the auto-history timeline before overwriting,
     # then prune to the cap. (Component-only relationship traversal is already loaded.)
     from .recipe_versions import snapshot_current, prune_auto
@@ -1087,9 +1119,12 @@ def update_recipe(recipe_id):
         except Exception:  # noqa: BLE001 — history is optional; the edit must still land
             current_app.logger.warning(
                 "recipe %s: auto-snapshot failed, continuing with the edit", recipe.id)
-    _apply(recipe, request.get_json(force=True) or {})
+    _apply(recipe, data)
     db.session.commit()
-    return jsonify(recipe_out(recipe))
+    out = recipe_out(recipe)
+    if changes is not None:
+        out["ingredientChanges"] = changes
+    return jsonify(out)
 
 
 @bp.delete("/recipes/<recipe_id>")
