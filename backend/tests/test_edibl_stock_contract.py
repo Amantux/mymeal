@@ -450,6 +450,13 @@ def test_a_replaced_quantity_leaves_the_line_the_editor_composed(auth_client):
     assert (row["display"], row["quantity"], row["note"]) == ("3 eggs", 3, "")
 
 
+def test_a_quantity_the_note_already_says_is_not_said_twice(auth_client):
+    _, row = _saved_row(auth_client, "post", "/api/v1/recipes", {
+        "display": "eggs", "quantity": "2 dozen", "note": "2 dozen, large"})
+
+    assert row["note"] == "2 dozen, large"
+
+
 def test_an_over_long_quantity_is_refused_before_it_is_parsed(
         auth_client, monkeypatch):
     """The parser's time grows faster than its input's length."""

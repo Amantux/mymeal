@@ -391,6 +391,8 @@ VARIETIES = [
     ("cheddar, to serve", [("Vegan cheddar", 500, "g")], UNKNOWN),
     ("salt, to taste", [("Dishwasher salt", 500, "g")], UNKNOWN),
     ("a pinch of salt", [("Bath salts", 500, "g")], UNKNOWN),
+    ("200 g cheddar", [("Mature cheddar", 500, "g")], ENOUGH),
+    ("200 g butter", [("Organic butter", 500, "g")], ENOUGH),
     ("200 g vegan cheddar", [("Vegan cheddar", 500, "g")], ENOUGH),
     ("200 g cheddar", [("Vegan cheddar", 500, "g"), ("Cheddar", 200, "g")],
      ENOUGH),

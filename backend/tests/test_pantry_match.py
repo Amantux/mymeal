@@ -812,13 +812,14 @@ def test_a_food_only_foodcore_knows_is_vouched_for_by_its_foodcore_name():
         "identity", "enough", "compared")
 
 
-def test_foodcores_name_vouches_for_the_keyed_lot_and_no_other():
-    """The second lot matches by name, and its label holds something nobody
-    here can read. The first lot's key says nothing about it."""
+@pytest.mark.parametrize("label", ["Teff (mix 50/50)", "Organic teff"])
+def test_foodcores_name_vouches_for_the_keyed_lot_and_no_other(label):
+    """The second lot matches by name, and is not called just "teff", a word
+    nobody here can read. The first lot's key says nothing about it."""
     recipe = _Recipe("R", []).add(
         "200 g teff", food=SimpleNamespace(name="teff", aliases=""))
     stock = [grams("Highland grain", 50, key=TEFF),
-             grams("Teff (mix 50/50)", 500)]
+             grams(label, 500)]
     got = inventory.rank_recipes([recipe], stock)[0]["ingredients"][0]
 
     assert (got["matchedOn"], got["quantity"], got["basis"]) == (
@@ -1577,6 +1578,19 @@ def test_a_packed_cup_is_weighed_packed_and_only_by_weight(monkeypatch):
     assert judged("1 cup packed brown sugar", ml("Brown sugar", 900)) == "unknown"
     assert judged("1 cup packed brown sugar",
                   lot("Brown sugar", 9, "cup")) == "unknown"
+
+
+def test_the_aliases_of_a_plainer_food_row_do_not_name_the_variety():
+    """A row filed under Onions, which the household also calls shallots, still
+    asks for spring onions when its line says so."""
+    def judged(written):
+        recipe = _Recipe("R", []).add(written, food=SimpleNamespace(
+            name="Onions", aliases="shallots"))
+        (got,) = inventory.rank_recipes([recipe], [grams("Shallots", 900)])
+        return got["ingredients"][0]["quantity"]
+
+    assert judged("200 g onions") == "enough"
+    assert judged("200 g spring onions") == "unknown"
 
 
 def test_only_a_packed_row_weighs_a_packed_cup(monkeypatch):
