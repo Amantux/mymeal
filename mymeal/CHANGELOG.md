@@ -10,13 +10,17 @@ whether to hit Update — not for developers reading a diff.
   "молоко" (both are milk), was treated as if it had been read and nothing was
   found in it. The recipe could look free of milk and right for every diet. It
   now says that the ingredient was not read, and rules nothing out.
+- **The closed "What this contains" panel no longer mixes allergens and diets.**
+  A garlic baguette showed "Contains Wheat, Gluten-free". It now shows "Contains
+  wheat · Not gluten-free".
 - "What this contains" says how many ingredients could not be fully read, and
   names each one, also when only a part of it was not understood.
 - More spoons and cups are weighed: most ground spices, tomato paste, oyster and
   Worcestershire sauce, treacle, sultanas and more. A few weights are closer to
   the real thing, such as a cup of icing sugar or a teaspoon of parmesan.
-- "What can I cook" does not take ground cumin for cumin seeds, or the other
-  way round.
+- "What can I cook" does not take a ground spice for the plant, the seeds or the
+  jar of sauce, or the other way round: ground cumin and cumin seeds, ground
+  mustard and yellow mustard, ground fennel and a fennel bulb.
 
 ## 1.2.74
 

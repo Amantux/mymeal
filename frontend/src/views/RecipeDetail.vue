@@ -681,6 +681,16 @@ const SAFETY_WORD = {
   unknown: 'Not screened',
 }
 
+// A diet's NAME reads as a clearance: "Contains Gluten-free", or "Gluten-free"
+// by itself in red, tells a coeliac the opposite of what was found. So a diet
+// that fails is never named without the words that say so, one by one.
+const DIET_WORD = { incompatible: 'not', uncertain: 'may not be' }
+const lowerFirst = (s) => s.charAt(0).toLowerCase() + s.slice(1)
+const upperFirst = (s) => s.charAt(0).toUpperCase() + s.slice(1)
+function dietLabel(state, label) {
+  return DIET_WORD[state] ? upperFirst(`${DIET_WORD[state]} ${lowerFirst(label)}`) : label
+}
+
 // The two QUIET states are listed explicitly and everything else falls through
 // to `unscreened`, not to `quiet`. A state this view has never heard of — a
 // future foodcore release adding one — must surface as something that wants
@@ -801,33 +811,40 @@ const containsSummary = computed(() => {
     // Not "no allergens". This states the ACT, not a clearance.
     return { tone: 'quiet', text: 'Screened, nothing flagged' }
   }
-  // Worst tone wins the chip's colour, and the labels are NAMED rather than
-  // counted: "Contains milk" is what a reader needs at a glance, where
-  // "2 flagged" would make them open the panel to find out which.
-  //
-  // The priority list is explicit and the lead group is derived from the tone
-  // that was actually FOUND. The first version hardcoded `bad ? 'bad' : 'warn'`
-  // and crashed on a recipe whose only loud rows were `unscreened`: no row
-  // matched 'warn', the lead group came back empty, and `lead[0].state` threw
-  // inside a computed. Caught by the existing suite as an unhandled rejection,
-  // which is the one way a broken computed shows up without a test aimed at it.
-  const TONE_ORDER = ['bad', 'warn', 'unscreened', 'quiet']
-  const worst = TONE_ORDER.find((t) => loud.some((r) => safetyTone(r.state) === t))
-  const lead = loud.filter((r) => safetyTone(r.state) === worst)
+  // The labels are NAMED rather than counted: "Contains milk" is what a reader
+  // needs at a glance, where "2 flagged" would make them open the panel to find
+  // out which. Allergens and diets are two halves with words of their own, each
+  // led by its own worst state, and the worst of the two gives the colour.
+  const TONE_ORDER = ['bad', 'warn', 'unscreened']
+  const worstOf = (rows) => TONE_ORDER.find((t) => rows.some((r) => safetyTone(r.state) === t))
+  const lead = (rows) => {
+    const worst = worstOf(rows)
+    return (rows || []).filter((r) => safetyTone(r.state) === worst)
+  }
+  const cut = (all, n, join) => all.slice(0, n).join(join)
+    + (all.length > n ? ` +${all.length - n} more` : '')
+  const allergens = lead(loudRows(safety.value.allergens))
+  const diets = lead((safety.value.diets || []).filter((d) => !QUIET_STATES.includes(d.state)))
+  const tone = worstOf(loud) || 'unscreened'
   // With nothing found, eighteen unscreened names say less than which lines
   // were not read, and why there are eighteen.
-  if (unread && (!lead.length || worst === 'unscreened')) {
-    return { tone: 'unscreened', text: `${unreadCount.value} not fully read` }
+  if (tone === 'unscreened') {
+    return {
+      tone,
+      text: unread ? `${unreadCount.value} not fully read` : 'Not screened — see detail',
+    }
   }
-  if (!lead.length) return { tone: 'unscreened', text: 'Screened — see detail' }
-  const all = lead.flatMap((r) => r.labels)
-  const labels = all.slice(0, 3)
-  const word = SAFETY_WORD[lead[0].state] || lead[0].state
-  const tail = unread ? ` · ${unread} not fully read` : ''
-  return {
-    tone: worst,
-    text: `${word} ${labels.join(', ')}${all.length > labels.length ? ` +${all.length - labels.length}` : ''}${tail}`,
+  const parts = []
+  if (allergens.length && safetyTone(allergens[0].state) !== 'unscreened') {
+    parts.push(`${SAFETY_WORD[allergens[0].state]} ${
+      cut(allergens.flatMap((r) => r.labels).map(lowerFirst), 3, ', ')}`)
   }
+  if (diets.length && safetyTone(diets[0].state) !== 'unscreened') {
+    parts.push(upperFirst(cut(
+      diets.map((d) => lowerFirst(dietLabel(d.state, d.label))), 2, ', ')))
+  }
+  if (unread) parts.push(`${unread} not fully read`)
+  return { tone, text: parts.join(' · ') }
 })
 
 const allergensLoud = computed(() => loudRows(safety.value?.allergens))
@@ -1641,7 +1658,7 @@ const imageSrc = computed(() =>
                 {{ SAFETY_WORD[row.state] || row.state }}
               </dt>
               <dd :class="['sf-dd', 'sf-tone-' + safetyTone(row.state)]">
-                <span class="sf-labels">{{ row.labels.join(' · ') }}</span>
+                <span class="sf-labels">{{ row.labels.map((l) => dietLabel(row.state, l)).join(' · ') }}</span>
                 <span v-if="row.why" class="muted sf-why">{{ row.why }}</span>
                 <!-- Same fallback the allergen rows get. Without it this row
                      stood alone with no qualifier at all, and on a phone it can
