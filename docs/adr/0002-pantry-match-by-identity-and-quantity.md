@@ -50,7 +50,7 @@ object with a string name is skipped.
 | `quantity` | `"enough"` \| `"short"` \| `"unknown"` | Three states. `unknown` is never `enough`, and one `unknown` withholds `canMake`. |
 | `basis` | `"compared"` \| `"no_amount_required"` \| `"assumed"` \| `null` | Why `quantity` is what it is. `compared`: amounts were compared (`enough` or `short`). `no_amount_required`: the line asks for no amount, or for no more than a pinch — every word of it names the food (or both foods of "salt and pepper"), or a grade of it, or says how it is prepared or what it is for ("salt, to taste", "a pinch of salt"; not "two dozen eggs", not "a pound of butter") — and the food is on hand — `enough` with nothing compared; it does not count toward `unknownCount` and does not block `canMake`. `assumed`: tap water, `enough` in any amount without being on hand. `null`: nothing was compared (`unknown`, or not on hand). |
 | `shortBy` | `{quantity: number, unit: string}` \| `null` | How much is missing, in the recipe's unit — the pack's, for a line that gives the size of a pack. `null` unless `short` with an amount to state. |
-| `reason` | string \| `null` | A code for why the line is `unknown`; `null` for every other line but one: `tap_water_assumed`, on an `enough` whose `basis` is `assumed`. `line_not_understood`, `amount_unclear`, `linked_recipe_amount`, `linked_recipe_empty`, `past_its_date`, `which_food`, `may_not_match`, `different_form`, `no_amount_in_edibl`, `cannot_compare`, `may_be_short`. |
+| `reason` | string \| `null` | A code for why the line is `unknown`; `null` for every other line but one met by tap water, an `enough` whose `basis` is `assumed`: `tap_water_assumed`, or `made_with_water` for a choice ("stock or water") whose other side is not on hand. `line_not_understood`, `amount_unclear`, `linked_recipe_amount`, `linked_recipe_empty`, `past_its_date`, `which_food`, `may_not_match`, `different_form`, `no_amount_in_edibl`, `cannot_compare`, `may_be_short`. |
 | `reasonText` | string \| `null` | The same as a sentence for the user, naming the lot as Edibl does: "You have Lurpak Spreadable, but myMeal can't tell which food it is. Choose its food in Edibl." |
 
 Per recipe, beside the unchanged presence fields (`haveCount`, `totalCount`,
@@ -59,9 +59,14 @@ Per recipe, beside the unchanged presence fields (`haveCount`, `totalCount`,
 
 ## Is it of any use?
 
-**Between none and two thirds of ordinary recipes, depending on the recipes and
-on how the lots are named.** Two sets, each against a kitchen that holds
-everything for all of it:
+**On recipes nobody here had seen: 3 of 12.** That is a reviewer's count, on
+twelve recipes written after these rules and against a kitchen with everything
+for all of them. It is the figure to expect. The same reviewer's first twelve,
+which the rules were changed after, made 7 with plainly named lots and 6 with
+branded ones. This repository holds neither set, so no test pins them.
+
+What it does hold is two sets of its own, each against a kitchen that holds
+everything for all of it, and both flatter:
 
 - *Twelve* (97 lines, `tests/fixtures/pantry_recipes.py`). The rules were
   written with these in sight, so they flatter.
@@ -79,8 +84,7 @@ everything for all of it:
 | the same, each with its FoodCore food | 8 | 0 | 12 |
 | named by brand, `brand` left blank, no food chosen | 0 | 0 | **0** |
 
-A review's own twelve, which this repository does not hold, made 4 and 0 before
-these rules. With any one line's lot cut below what the line needs, its recipe
+With any one line's lot cut below what the line needs, its recipe
 is makeable in none of the first four kitchens: 101 and 186 cuts, 0 wrong. One line nobody
 can read withholds a whole recipe, so this is the number to watch, not a rate
 per line. A test pins all of it.
@@ -108,7 +112,8 @@ names one: "whole milk" is not proved by skimmed.
 product's own `brand`, as whole words, once. Not when nothing would be left
 ("Marmite"), and not when it says something about the food: a word like
 "vegan", another food's name ("Coconut" milk), or one of a short list of makers
-of imitations ("Violife Mozzarella" is not mozzarella). That list cannot be
+of imitations ("Violife Mozzarella" is not mozzarella), alone or as the first
+words of a longer brand ("Violife Foods"). That list cannot be
 complete; a maker it lacks, whose label does not say "vegan" either, is the
 known way for this rule to be wrong. No brand recorded, nothing removed.
 
@@ -116,7 +121,8 @@ known way for this rule to be wrong. No brand recorded, nothing removed.
 recipe that lists it could otherwise never be made. A line that asks for plain
 water — cold, warm, boiling, iced, "as needed", "for the pasta" — is `enough` in
 any amount, `basis: "assumed"`. So is a choice with water on one side ("water or
-stock"). Every word has to be on a closed list, as everywhere else: coconut,
+stock"); with no stock on hand its `reasonText` says that it would be made with
+water, and Home Assistant, the MCP tool and the assistant repeat that. Every word has to be on a closed list, as everywhere else: coconut,
 tonic, sparkling, mineral and rose water, water kept from cooking, water by the
 bottle and ice are not it, nor is a line with anything else to buy on it. It is
 *not* on hand: `haveCount`, `coverage` and `missing` are about the pantry and
@@ -452,10 +458,22 @@ ingredients is now counted, and missing. `canMake`,
   it already is left alone, one that opens with another amount gets it behind a
   comma, and a save with no room for it is refused with a 422. A unit in the
   amount box ("500 g") fills an empty unit. The note is the author's and is
-  never touched. The recipe editor saves a row nobody edited as the line it
-  loaded, and shows such an amount in the amount box, so an edit of another
-  field keeps it; `tests/test_editor_round_trip.py` runs the editor's own code
-  against the API, save after save.
+  never touched.
+- **−** The recipe editor never writes a line again from its fields, because
+  the fields hold less than the line and what they lack was lost ("2 dozen
+  eggs, beaten" became "2 egg"). One function builds the row of every line that
+  comes from the API, a version, a parser or a model
+  (`ingredientToRow` in `frontend/src/utils/ingredientEdit.js`). It finds each
+  field in the line, and an edit replaces those words where they stand. When a
+  field cannot be found, or an amount stands where no box shows it, the row is
+  not split: its text is the line, it says so, and it is parsed again on save
+  if it was edited. That costs some lines their boxes ("4 spring onions" linked
+  to "green onion", "2 x 400g tins tomatoes"). `tests/test_editor_grid.py` runs
+  every line of the test corpora through every way in and every single-field
+  edit, twice. Three of its cells may turn a "no" into a "yes" without the
+  amount box being touched, because the edit does change what is asked for: a
+  new unit, a new food, and a note typed over that held the amount or the state
+  ("or 900 g", "dried").
   An amount typed into the *food* field in brackets, beside a line that states
   none, is still dropped on save and cannot be seen here.
 - **−** Against an old Edibl most stated amounts are `unknown`, so only a
