@@ -1031,7 +1031,8 @@ function exportJson() {
     nutrition: r.nutrition || null,
     tags: (r.tags || []).map((t) => t.name),
     categories: (r.categories || []).map((c) => c.name),
-    ingredients: (r.ingredients || []).map((i) => i.display),
+    // To be imported again, so without the weights that are added for reading.
+    ingredients: (r.ingredients || []).map((i) => i.stored?.display ?? i.display),
     steps: (r.steps || []).map((s) => s.text),
   }
   download(JSON.stringify(out, null, 2), `${slugify(r.name)}.json`, 'application/json')

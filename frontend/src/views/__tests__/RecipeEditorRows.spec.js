@@ -17,6 +17,8 @@ vi.mock('vue-router', () => ({
 const LINE = '2 dozen eggs, beaten'
 const live = { id: 'i1', display: LINE, quantity: 2, unit: null, food: { name: 'egg' },
                note: '', qualifier: '', section: 'Top', freeText: false, refRecipe: null }
+// As GET /recipes/:id answers: the line for reading, and the line that is stored.
+const forReading = (i) => ({ ...i, display: `${i.display} (120 g)`, stored: { display: i.display, quantity: i.quantity } })
 const loose = { ...live, id: 'i2', display: 'eggs, three', quantity: 0, food: null }
 const flat = (i) => ({ ...i, unit: '', food: i.food?.name || '', refRecipeId: null })
 const RECIPE = { id: 'r1', name: 'Omelette', servings: 2, ingredients: [live, loose],
@@ -42,7 +44,7 @@ const parsed = (display) => display === LINE
 
 beforeEach(() => {
   api.get.mockImplementation(async (path) => {
-    if (path === '/recipes/r1') return RECIPE
+    if (path === '/recipes/r1') return { ...RECIPE, ingredients: RECIPE.ingredients.map(forReading) }
     if (path === '/recipes/r1/versions') return { items: [EXPERIMENT] }
     if (path === '/recipes/r1/versions/v1') {
       return { ...EXPERIMENT, snapshot: { ...RECIPE, ingredients: RECIPE.ingredients.map(flat) } }
@@ -114,6 +116,15 @@ describe('a recipe opened in the editor', () => {
     await press(w, 'Save')
     expect(sent()[0]).toMatchObject({ display: LINE, food: 'egg', section: 'Top' })
   })
+})
+
+test('the JSON export holds the stored lines, to be imported again', async () => {
+  let blob
+  URL.createObjectURL = (b) => { blob = b; return 'blob:x' }
+  URL.revokeObjectURL = () => {}
+  const w = await open(RecipeDetail)
+  await press(w, '⬇ JSON')
+  expect(JSON.parse(await blob.text()).ingredients).toEqual([LINE, 'eggs, three'])
 })
 
 test('an experiment is saved as it came', async () => {

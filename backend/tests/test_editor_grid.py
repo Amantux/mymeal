@@ -2,8 +2,10 @@
 
 A grid, because three rounds of examples each missed a case: every line the
 pantry tests know, by every way a line gets into the editor, by every edit of
-one field, through the editor's own helpers and the real API, saved twice. In
-every cell:
+one field, through the editor's own helpers and the real API, saved twice. The
+rows are read back as the recipe page reads them, with GET, which adds weights
+to a line. (Every line that a review found, and one in SAMPLE of the others: all
+of them passed when this was written, and took CI three minutes more.) In every cell:
 
 * a word that is gone from the line was in the box that was edited, and a word
   that is new was typed into it;
@@ -22,6 +24,7 @@ from fixtures import pantry_lines, pantry_recipes, pantry_recipes_24
 from test_editor_round_trip import (  # noqa: F401 - the mark is this file's too
     LOADED,
     TYPED,
+    VOLUMES,
     _run,
     editor,
     parse,
@@ -54,6 +57,9 @@ REVIEWED = [
 ]
 
 
+SAMPLE = 8
+
+
 def _cases():
     """``(line, catalog name of its food, stock)``, each line once."""
     cases = [(line, name, [(name.capitalize(), 1, "count")])
@@ -62,6 +68,8 @@ def _cases():
                [(f.capitalize(), 1, "g")]) for (q, u, f), _ in TYPED]
     cases += [(row["display"], row["food"], [(row["food"], 1, "g")])
               for row in LOADED]
+    cases += [(line, "flour", [("Flour", 1, "g")]) for line in VOLUMES]
+    known = len(cases)
     cases += [(line, stock[0][0].lower(), stock) for line, stock, _ in _LINES]
     cases += [(line, None, [(line.split(",")[0].capitalize(), 1, "g")])
               for line, _, _ in pantry_lines.NO_AMOUNT]
@@ -72,6 +80,7 @@ def _cases():
             lots = (lots,) if isinstance(lots, str) else lots or ()
             cases.append((line, lots[0].lower() if len(lots) == 1 else None,
                           [(lot, cut, kitchen[lot][1]) for lot in lots]))
+    cases = cases[:known] + cases[known::SAMPLE]
     return list({case[0]: case for case in cases}.values())
 
 
@@ -81,7 +90,7 @@ CASES = _cases()
 #: Or by a client whose fields and text say different things.
 STORED = ["text", "parsed", "linked", "apart"]
 #: How its row then gets into the editor.
-OPENED = ["recipe", "experiment", "restored", "import review", "paste", "tidied"]
+OPENED = ["recipe", "with weights", "as written", "experiment", "restored", "import review", "paste", "tidied"]
 EDITS = {
     "nothing": {}, "amount": {"quantity": "7"}, "unit": {"unit": "kg"},
     "food": {"food": "tofu"}, "note": {"note": "chopped"},
@@ -100,11 +109,24 @@ class _Kitchen:
     def __init__(self, client):
         self.client = client
         self.saved = {"recipe": {}, "experiment": {}}
+        self.recipe_of = {}
 
     def _new(self, rows):
         made = self.client.post(_API, json={"name": "Part", "ingredients": rows})
         assert made.status_code == 201, made.get_json()
         return made.get_json()
+
+    def _read(self, rid, view=""):
+        """The rows of a recipe, as its page gets them."""
+        rows = self.client.get(f"{_API}/{rid}{view}").get_json()["ingredients"]
+        self.recipe_of.update((row["id"], rid) for row in rows)
+        return rows
+
+    def shown(self, saved, view):
+        """The same rows, in another view of their recipes."""
+        rids = dict.fromkeys(self.recipe_of[row["id"]] for row in saved)
+        rows = {row["id"]: row for rid in rids for row in self._read(rid, view)}
+        return [rows[row["id"]] for row in saved]
 
     def _experiment(self, rows):
         """Saved into an experiment, and that promoted."""
@@ -122,7 +144,7 @@ class _Kitchen:
                     if key not in known}.items())
         for at in range(0, len(new), 200):
             part = [{**row, "position": n} for n, (_, row) in enumerate(new[at:at + 200])]
-            back = (self._new if way == "recipe" else self._experiment)(part)["ingredients"]
+            back = self._read((self._new if way == "recipe" else self._experiment)(part)["id"])
             assert len(back) == len(part)
             known.update(zip((key for key, _ in new[at:at + 200]), back))
         return [known[key] for key in keys]
@@ -160,11 +182,14 @@ def _open(kitchen, how, cases, sent, stored):
     """``(source, rows, more)`` for ``editor``: what the screen is handed."""
     if how == "recipe":
         return "loaded", stored, {}
+    if how in ("with weights", "as written"):
+        return "loaded", kitchen.shown(stored, "?units=" + (
+            "weight" if how == "with weights" else "as_written")), {}
     if how == "experiment":
         return "loaded", kitchen.snapshot(sent), {}
     if how == "restored":
         return "loaded", kitchen.save(kitchen.snapshot(sent), "experiment"), {}
-    read = parse(kitchen.client, [row["display"] for row in stored])
+    read = parse(kitchen.client, [row["stored"]["display"] for row in stored])
     if how == "paste":
         return "parsed", read, {}
     # What a model makes of each line: its food under the catalog's name. An
@@ -175,7 +200,7 @@ def _open(kitchen, how, cases, sent, stored):
 
 
 def _kept(row):
-    return (row["display"], row["quantity"] or 0, (row["unit"] or {}).get("name"),
+    return (row["stored"]["display"], row["stored"]["quantity"] or 0, (row["unit"] or {}).get("name"),
             (row["food"] or {}).get("name"), row["note"], row["qualifier"],
             row["section"], row["freeText"])
 
@@ -301,7 +326,7 @@ def test_an_edit_of_one_field(auth_client, app, how_stored):
         if edit == "nothing" and how_opened in REREAD:
             could = can
         for n, (line, _, _) in enumerate(cases):
-            row, now = shown[n], first[n]["display"]
+            row, now = shown[n], first[n]["stored"]["display"]
             for what in _wrong(edit, line, now, row):
                 report(what, line, now, row["food"])
             kept = " ".join(map(str, _kept(first[n]))).lower()

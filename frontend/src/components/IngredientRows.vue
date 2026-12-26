@@ -561,6 +561,7 @@ onBeforeUnmount(() => {
       <p v-if="r.asWritten" :id="`as-written-${i}`" class="src">
         <span class="src-txt">
           Kept as written, because it doesn't split into the boxes. Edit the line itself.
+          <template v-if="!r.refRecipeId && !/^\W*\d/.test(r.display)">To use the boxes, start the line with the amount.</template>
           <template v-if="isRewritten(r)">myMeal reads it again when you save.</template>
           <template v-else-if="r.refRecipeId">It links to {{ r.refRecipeName }}.</template>
           <template v-else-if="readingOf(r)">myMeal reads it as “{{ readingOf(r) }}”.</template>

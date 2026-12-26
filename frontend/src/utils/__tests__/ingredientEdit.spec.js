@@ -353,6 +353,41 @@ describe('one builder for every way in', () => {
   })
 })
 
+describe('a line shown otherwise than it is stored', () => {
+  const stored = { display: '2 cups flour', quantity: 2 }
+
+  it.each([
+    ['with a weight', { display: '2 cups flour (250 g)', quantity: 2, unit: { name: 'cup' }, food: { name: 'flour' } }],
+    ['scaled', { display: '4 cups flour', quantity: 4, unit: { name: 'cup' }, food: { name: 'flour' } }],
+    ['as prose', { display: '2 cups flour (250 g)', quantity: 2, freeText: true }],
+    ['as a line no box fits', { display: '2 cups flour (250 g)', quantity: 2, food: null }],
+  ])('is edited and sent as stored: %s', (_, shown) => {
+    const payload = rowToPayload(ingredientToRow({ ...shown, stored }), 0)
+    expect(payload.display).toBe('2 cups flour')
+    expect(payload.quantity).toBe(shown.freeText ? 0 : 2)
+  })
+})
+
+describe('a text row whose line was edited, when nothing can read it', () => {
+  const failing = () => Promise.reject(new Error('offline'))
+  const rewritten = async (qualifier) => {
+    const row = ingredientToRow({ display: 'strong flour, 500 g', quantity: 500, unit: 'g', food: 'flour', qualifier })
+    expect(row.asWritten).toBe(true)
+    const [settled] = await settleRows([{ ...row, display: 'flour, 400 g' }], failing)
+    return rowToPayload(settled, 0)
+  }
+
+  it('drops a variety that only the old line said, and keeps one it never did', async () => {
+    expect(await rewritten('strong')).toMatchObject({ display: 'flour, 400 g', qualifier: '' })
+    expect(await rewritten('organic')).toMatchObject({ display: 'flour, 400 g', qualifier: 'organic' })
+  })
+})
+
+it('edits the note where it stands last, when the line says it twice', () => {
+  const row = ingredientToRow({ display: '1 chopped onion, chopped', quantity: 1, food: 'onion', note: 'chopped' })
+  expect(rowToDisplay({ ...row, note: 'diced' })).toBe('1 chopped onion, diced')
+})
+
 describe('a row that links a recipe', () => {
   const dough = { display: 'a double batch of Pizza Dough, rested', quantity: 2, unit: { name: 'batch' },
                   refRecipe: { id: 'r1', name: 'Pizza Dough' } }

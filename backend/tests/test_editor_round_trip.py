@@ -146,6 +146,45 @@ def test_a_line_that_says_more_than_its_fields_survives_the_editor(auth_client):
         assert _kept(saved) == _kept(first)
 
 
+#: Lines that GET /recipes/<id> shows with a weight added.
+VOLUMES = ["2 cups flour", "2 cups flour, sifted", "1 cup flour or 125 g",
+           "1 1/2 cups plain flour (sifted)", "1/2 cup sugar, plus extra",
+           "2 tbsp honey", "flour, 2 cups", "2-3 cups flour"]
+
+
+@pytest.mark.parametrize("view", [
+    "", "?units=weight", "?units=as_written", "?servings=8",
+    "?servings=8&units=weight"])
+@pytest.mark.parametrize("fields", [True, False, "prose"])
+def test_what_a_get_shows_is_never_what_is_saved(auth_client, view, fields):
+    """The recipe page reads the recipe with a GET, which adds weights and
+    scales. (Every other test here reads what a save answers, which does not.)"""
+    rows = parse(auth_client, VOLUMES) if fields is True else [
+        {"display": line, "freeText": fields == "prose"} for line in VOLUMES]
+    url = "/api/v1/recipes"
+    url += "/" + auth_client.post(url, json={
+        "name": "R", "servings": 4, "ingredients": rows}).get_json()["id"]
+
+    def lines(got):
+        return [i["display"] for i in got["ingredients"]]
+
+    amounts = [i["quantity"] for i in auth_client.get(url).get_json()["ingredients"]]
+    shown = auth_client.get(url + view).get_json()
+    assert (lines(shown) == VOLUMES) is (view == "?units=as_written")
+    for _ in range(3):
+        sent = editor(auth_client, "loaded", shown["ingredients"])["payload"]
+        saved = _saved(auth_client, url, sent)
+        assert lines(saved) == VOLUMES
+        if fields is True:
+            assert [i["quantity"] for i in saved["ingredients"]] == amounts
+        shown = auth_client.get(url + view).get_json()
+
+    edited = editor(auth_client, "loaded", shown["ingredients"],
+                    edit={"quantity": "5"})["payload"]
+    assert not any("(2" in row["display"] or "(1" in row["display"]
+                   for row in edited)
+
+
 def test_editing_the_note_does_not_turn_two_dozen_into_two(auth_client, app):
     """The row is rebuilt from its fields then, and the amount is one of them."""
     first = _saved(auth_client, None, editor(auth_client, "typed", [

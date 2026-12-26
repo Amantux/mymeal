@@ -290,11 +290,13 @@ const nameOf = (value) => said(value && typeof value === 'object' ? value.name :
 
 // THE row builder. `i` is an ingredient as the API serializes it, as a version
 // snapshot holds it, or as a parser returns it: unit and food are objects in
-// the first and strings in the others.
+// the first and strings in the others. The first shows its line with a weight
+// added, or scaled; `stored` is what the database holds, and what an edit is of.
 export function ingredientToRow(i) {
-  const line = said(i.display)
+  const { display, quantity } = i.stored || i
+  const line = said(display)
   const row = {
-    quantity: i.quantity || '', unit: nameOf(i.unit), food: nameOf(i.food),
+    quantity: quantity || '', unit: nameOf(i.unit), food: nameOf(i.food),
     note: i.note || '', qualifier: i.qualifier || '', section: i.section || '',
     freeText: false, asWritten: false, display: '', loaded: null,
   }
@@ -303,7 +305,7 @@ export function ingredientToRow(i) {
   // emptiness means "an importer couldn't structure this line", and `readRows`
   // parses those. A component link is the more structured reading, so it wins.
   if (i.freeText && !refRecipeId) {
-    return { ...row, quantity: '', unit: '', food: '', freeText: true, display: i.display || '' }
+    return { ...row, quantity: '', unit: '', food: '', freeText: true, display: display || '' }
   }
   if (refRecipeId) {
     // A snapshot names no recipe, so what its line calls it has to do.
@@ -313,15 +315,15 @@ export function ingredientToRow(i) {
   if (!line) return row
 
   const fields = Object.fromEntries(FIELDS.map((f) => [f, said(row[f])]))
-  const split = row.food && (refRecipeId || !statesAmount(row.food)) ? splitLine(line, fields, i.quantity, !!refRecipeId) : null
-  const loaded = { line, fields, quantity: i.quantity || 0,
+  const split = row.food && (refRecipeId || !statesAmount(row.food)) ? splitLine(line, fields, quantity, !!refRecipeId) : null
+  const loaded = { line, fields, quantity: quantity || 0,
     apart: ['qualifier', 'note'].filter((f) => fields[f] && isApart(line, fields[f])) }
   if (!split) return { ...row, asWritten: true, display: line, loaded }
   // The stored number, unless the line opens with more than that ("2 dozen",
   // "2-3", "three"): then what it opens with. A stepper can only show a number.
   const number = amountOf(split.amount)
   if (!refRecipeId && split.amount
-      && (number === null || Math.abs(number - (Number(i.quantity) || 0)) >= 0.01)) {
+      && (number === null || Math.abs(number - (Number(quantity) || 0)) >= 0.01)) {
     row.quantity = split.amount
     fields.quantity = split.amount
   }

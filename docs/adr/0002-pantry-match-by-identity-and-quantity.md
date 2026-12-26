@@ -113,7 +113,8 @@ product's own `brand`, as whole words, once. Not when nothing would be left
 ("Marmite"), and not when it says something about the food: a word like
 "vegan", another food's name ("Coconut" milk), or one of a short list of makers
 of imitations ("Violife Mozzarella" is not mozzarella), alone or as the first
-words of a longer brand ("Violife Foods"). That list cannot be
+words of a longer brand ("Violife Foods"). The makers with an everyday word for
+a name ("Clover") are matched only when that is the whole brand. That list cannot be
 complete; a maker it lacks, whose label does not say "vegan" either, is the
 known way for this rule to be wrong. No brand recorded, nothing removed.
 
@@ -468,12 +469,16 @@ ingredients is now counted, and missing. `canMake`,
   field cannot be found, or an amount stands where no box shows it, the row is
   not split: its text is the line, it says so, and it is parsed again on save
   if it was edited. That costs some lines their boxes ("4 spring onions" linked
-  to "green onion", "2 x 400g tins tomatoes"). `tests/test_editor_grid.py` runs
-  every line of the test corpora through every way in and every single-field
-  edit, twice. Three of its cells may turn a "no" into a "yes" without the
-  amount box being touched, because the edit does change what is asked for: a
-  new unit, a new food, and a note typed over that held the amount or the state
-  ("or 900 g", "dried").
+  to "green onion", "2 x 400g tins tomatoes"). A recipe is
+  read with a GET, which adds a weight to a line ("2 cups flour (250 g)") or
+  scales it, so each row also carries `stored`, the line and number as they are
+  in the database, and that is what the editor edits.
+  `tests/test_editor_grid.py` runs the reviewed lines and a sample of the rest
+  of the test corpora through every way in and every single-field edit, twice.
+  Three of its cells may turn a "no" into a "yes" without the amount box being
+  touched, because the edit does change what is asked for: a new unit, a new
+  food, and a note typed over that held the amount or the state ("or 900 g",
+  "dried").
   An amount typed into the *food* field in brackets, beside a line that states
   none, is still dropped on save and cannot be seen here.
 - **−** Against an old Edibl most stated amounts are `unknown`, so only a
