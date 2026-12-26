@@ -95,6 +95,12 @@ def test_the_form_the_line_asks_for_is_that_form(text, name):
     assert _line(text, [_lot(name)])["quantity"] == "enough"
 
 
+def test_a_spoonful_of_what_is_also_sold_fresh_is_weighed_only_when_ground():
+    assert _line("1 tsp ground cardamom",
+                 [_lot("Ground cardamom")])["quantity"] == "enough"
+    assert _line("1 tsp cardamom", [_lot("Cardamom")])["quantity"] == "unknown"
+
+
 # --- pepper --------------------------------------------------------------
 
 _SALT = _lot("Salt")
@@ -129,6 +135,32 @@ def test_the_pepper_that_seasons_is_not_the_vegetable(text, name, state):
 def test_three_peppers_season_nothing():
     for text in ("salt and pepper", "a pinch of pepper"):
         assert _line(text, [_SALT, count("Pepper", 3)])["quantity"] != "enough"
+
+
+def test_a_recipe_that_counts_or_weighs_peppers_means_the_vegetable():
+    for text in ("2 peppers", "200 g pepper"):
+        for unit in ("g", "count"):
+            got = _line(text, [_lot("Black pepper", unit=unit)])
+            assert (got["onHand"], got["quantity"]) == (False, "short")
+    assert _line("2 peppers", [count("Peppers", 2)])["quantity"] == "enough"
+
+
+# --- two numbers ---------------------------------------------------------
+
+@pytest.mark.parametrize("text, name", [
+    ("2 500 g flour", "Flour"),
+    ("2 100g eggs", "Eggs"),
+    ("500g beef, cut into 3 cubes", "Beef"),
+    ("500g beef, cut into 500 g pieces", "Beef"),
+])
+def test_two_numbers_are_one_amount_only_beside_a_container(text, name):
+    for unit in ("g", "count"):
+        assert _line(text, [_lot(name, unit=unit)])["quantity"] == "unknown"
+
+
+def test_the_length_of_the_pieces_is_no_amount():
+    assert _line("500g beef, cut into 3cm cubes",
+                 [_lot("Beef")])["quantity"] == "enough"
 
 
 # --- pinches, splashes, and an amount box that holds no amount ------------
@@ -178,6 +210,8 @@ def test_a_handful_is_no_more_than_a_bunch():
     ("Coconut Milk", "Coconut", "Coconut Milk"),
     ("Dairy Free Co Butter", "Dairy Free Co", "Dairy Free Co Butter"),
     ("Violife Mozzarella", "Violife", "Violife Mozzarella"),
+    ("Good Hemp Milk", "Good Hemp", "Good Hemp Milk"),
+    ("Splenda Sugar", "Splenda", "Splenda Sugar"),
     # a pattern in a brand is text
     ("Smith (a+)+ Butter", "Smith (a+)+", "Butter"),
 ])
@@ -197,6 +231,16 @@ def test_exactly_the_brand_comes_off_the_name(name, brand, left):
 def test_a_branded_lot_is_the_food_its_name_says_without_the_brand(
         name, brand, state):
     assert _line("200g butter", [_lot(name, brand=brand)])["quantity"] == state
+
+
+@pytest.mark.parametrize("name, food", [
+    ("Barilla Spaghetti No. 5", "Spaghetti"),
+    ("Chickpeas in Water", "Chickpeas"), ("Tuna in Spring Water", "Tuna"),
+    ("Tuna in Olive Oil", "Tuna in Olive Oil"),
+    ("Beans in Tomato Sauce", "Beans in Tomato Sauce"),
+])
+def test_the_tail_of_a_label_comes_off(name, food):
+    assert pantry_names.shelf_name(name, "Barilla") == food
 
 
 # --- why -----------------------------------------------------------------

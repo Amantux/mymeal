@@ -144,7 +144,16 @@ _IMITATORS = frozenset({
     "linda mccartney", "linda mccartneys", "vivera", "heura", "tofurky",
     "this", "daiya", "miyokos", "miyokos creamery", "follow your heart",
     "nush", "alpro", "oatly", "flora", "naturli", "sheese", "applewood vegan",
-    "schar", "ener g",
+    "schar", "ener g", "good hemp", "koko", "koko dairy free", "minor figures",
+    "rude health", "plenish", "provamel", "califia", "califia farms", "silk",
+    "ripple", "so delicious", "kite hill", "forager", "planet oat",
+    "rice dream", "meatless farm", "the meatless farm", "moving mountains",
+    "cauldron", "squeaky bean", "field roast", "lightlife", "boca",
+    "morningstar", "morningstar farms", "oggs", "just", "just egg", "crackd",
+    "earth balance", "country crock", "stork",
+    "vitalite", "pure", "clover", "benecol", "elmlea",
+    "i cant believe its not butter", "splenda", "canderel", "truvia", "hermesetas",
+    "nesquik",
 })
 #: Words that say what the food is, or is not, whoever wrote them in the brand.
 _NOT_A_BRAND = frozenset({

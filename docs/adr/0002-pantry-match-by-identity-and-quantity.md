@@ -68,8 +68,8 @@ everything for all of it:
 - *Twenty-four* (186 lines, `tests/fixtures/pantry_recipes_24.py`): British,
   American, Indian, Italian, Mexican and Chinese home cooking, committed before
   the plain-name, brand and herb rules and not changed since. The first pass of
-  those rules made 11; two of them (a label's "No. 5" or "in water", a handful of a
-  herb) were added after seeing that, so 12 is a fitted figure too.
+  those rules made 11; the rule for a handful of a herb was added after seeing
+  that, so 12 is a fitted figure too.
 
 | Kitchen | the 12 | the 24 before these rules | the 24 |
 |---|---|---|---|
