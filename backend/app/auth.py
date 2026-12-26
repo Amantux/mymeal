@@ -113,6 +113,14 @@ def decode_token(token: str):
 _KNOWN_BACKDOOR_PASSWORD = "unused"
 
 
+def is_known_backdoor_login(user: User, password: str) -> bool:
+    """A sign-in to a built-in account with the literal password old versions gave
+    it. Login must refuse this itself: the rotation below runs only when something
+    loads the account, and a boot that reuses its token never does."""
+    return password == _KNOWN_BACKDOOR_PASSWORD and bool(
+        user.email == DEFAULT_EMAIL or user.ha_user_id)
+
+
 def _rotate_known_backdoor_password(user: User) -> None:
     if verify_password(_KNOWN_BACKDOOR_PASSWORD, user.password_hash):
         user.password_hash = hash_password(secrets.token_urlsafe(32))

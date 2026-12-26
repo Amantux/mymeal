@@ -11,6 +11,7 @@ from ..auth import (
     current_user,
     current_group,
     hash_password,
+    is_known_backdoor_login,
     verify_password,
     create_token,
 )
@@ -126,7 +127,7 @@ def login():
     # Always run a bcrypt verify (against a dummy hash when the user is missing)
     # so response time can't reveal whether the account exists.
     valid = verify_password(password, user.password_hash if user else _DUMMY_HASH)
-    if not user or not valid:
+    if not user or not valid or is_known_backdoor_login(user, password):
         # myMeal logged no auth events at all, unlike its siblings — so a
         # brute-force attempt left no trace anywhere. The address is masked and
         # the client IP scrubbed: both are attacker-controlled and land in a
