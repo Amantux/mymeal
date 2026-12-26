@@ -125,7 +125,11 @@ any amount, `basis: "assumed"`. So is a choice with water on one side ("water or
 stock"); with no stock on hand its `reasonText` says that it would be made with
 water, and Home Assistant, the MCP tool and the assistant repeat that. Every word has to be on a closed list, as everywhere else: coconut,
 tonic, sparkling, mineral and rose water, water kept from cooking, water by the
-bottle and ice are not it, nor is a line with anything else to buy on it. It is
+bottle and ice are not it, nor is a line with anything else to buy on it. Once
+the line says what the water is for, a second number, a food after a comma, or
+one it is to cook ("water to cook lentils") is that something else; only "for the
+pasta" is not. When in doubt it is listed, in the line's own words: an extra line
+costs nothing, a missing one a trip to the shop. It is
 *not* on hand: `haveCount`, `coverage` and `missing` are about the pantry and
 report it as they always have, so `canMake` can now be true with a coverage
 below 1. Nor is there any to buy: a shopping list built from a recipe or a plan,
@@ -355,7 +359,9 @@ expansion replaced it with nothing, and the recipe around it looked complete.
   needs a lot that names none — or a fresh one, for a line that is chopped, torn
   or by the bunch. The lot says it with its name, by being counted in bunches,
   or, for "dried" only, with its key: foodcore keys any "Thyme" to the fresh
-  one, so that word is nobody's. Every other plain name means the fresh food;
+  one, so that word is nobody's. Oregano, thyme, sage, rosemary and marjoram are
+  the exception: their plain name, unless it is a bunch, is near enough for a
+  line that says "dried". Every other plain name means the fresh food;
 - a lot matched **by name** whose name is silent and whose *key* is not: a lot
   called "Rice" and keyed, in this snapshot, to "Rice, white, long-grain,
   cooked" is not 200 g of the rice the line means. The key is not a veto (see

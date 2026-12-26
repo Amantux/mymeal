@@ -1497,11 +1497,19 @@ def rank_recipes(recipes: list, on_hand: list[dict],
             return (food_reference.declared_states(name)
                     - pantry_names.plain(name).dropped)
 
+        def is_its_jar(pos):
+            """Whether the line says "dried" and the lot, silent, is that."""
+            name = shelf[pos]["name"]
+            return states == {"dried"} and not states_of(name) \
+                and not pantry_names.another_form(
+                    text, said, name, words_of(pos, said))
+
         unsure = {
             p: "different_form" for p in fresh
             if (p not in by_identity or states != named_states)
             and (states_of(shelf[p]["name"]) != states
-                 or states_of_its_key(on_hand[p]) - states)}
+                 or states_of_its_key(on_hand[p]) - states)
+            and not is_its_jar(p)}
         # Which of those lots the line's own words are proved to name. All of
         # them when the lexicon lists the name; otherwise only the ones that
         # vouch for it; none when a word is left unexplained — and then nothing

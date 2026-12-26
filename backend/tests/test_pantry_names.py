@@ -376,6 +376,24 @@ def test_the_same_form_by_name(text, on_shelf):
     assert _line(text, [_lot(on_shelf, unit=unit)])["quantity"] == "enough"
 
 
+@pytest.mark.parametrize(
+    "herb", ["oregano", "thyme", "sage", "rosemary", "marjoram"])
+def test_the_plain_name_of_a_herb_is_the_jar_unless_it_is_a_bunch(herb):
+    jar, key = _lot(herb.title()), food_reference.food_identity(herb)
+    keyed = {**jar, **({"foodIdentity": {
+        "foodKey": key[0], "datasetVersion": key[1]}} if key else {})}
+
+    for line in (f"a pinch of dried {herb}", f"10g dried {herb}"):
+        for plain in (jar, keyed):
+            assert _line(line, [plain])["quantity"] == "enough"
+        for other in (_lot(herb.title(), 1, "bunch"), _lot(f"Fresh {herb}"),
+                      _lot(f"Frozen {herb}")):
+            assert _line(line, [other])["quantity"] != "enough"
+    assert _line(f"10g fresh {herb}", [jar])["quantity"] == "unknown"
+    assert _line(f"10g dried {herb}",
+                 [_lot(f"Cooked {herb}")])["quantity"] == "unknown"
+
+
 @pytest.mark.parametrize("text, on_shelf", [
     ("300g fresh pasta", "Pasta"), ("300g pasta", "Fresh pasta"),
     ("300g fresh egg tagliatelle", "Egg tagliatelle"),
@@ -383,7 +401,7 @@ def test_the_same_form_by_name(text, on_shelf):
     ("100g breadcrumbs", "Fresh breadcrumbs"),
     ("20g fresh yeast", "Yeast"), ("7g dried yeast", "Yeast"),
     ("7g yeast", "Fresh yeast"), ("7g yeast", "Dried yeast"),
-    ("10g fresh thyme", "Thyme"), ("10g dried thyme", "Thyme"),
+    ("10g fresh thyme", "Thyme"), ("10g dried basil", "Basil"),
     ("10g thyme", "Fresh thyme"), ("10g thyme", "Dried thyme"),
     ("10g freshly chopped coriander", "Coriander"),
     ("200g fresh udon noodles", "Udon noodles"),

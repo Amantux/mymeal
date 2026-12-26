@@ -152,7 +152,8 @@ def test_the_other_form_never_makes_a_recipe(saved, keyed):
         if _makeable([recipe], [*stock, other]):
             wrong.append((name, instead))
 
-    assert wrong == []
+    # But for these, decided since: the plain name of a herb is its jar.
+    assert wrong == [("Beef lasagne", "Oregano"), ("Beef and carrot stew", "Thyme")]
 
 
 def test_what_holds_back_the_recipes_a_full_kitchen_cannot_make(saved):

@@ -52,6 +52,10 @@ _ONLY_FRESH = frozenset({
     "sprig", "sprigs", "handful", "handfuls", "stalks", "stems", "garnish",
 })
 
+#: Herbs whose plain name on the shelf is the jar, unless it is a bunch: near
+#: enough for a line that says "dried", and not for one that says nothing.
+_JARRED = ("oregano", "thyme", "sage", "rosemary", "marjoram")
+
 #: food -> words of strength, grade, cut or plain colour that leave it that
 #: food. Not here on purpose: sweetened, smoked, vegan, reduced-fat, flavoured.
 #: Nor "boneless" for thighs or legs: a kilo of them is a third bone.
@@ -180,6 +184,8 @@ def another_form(line: str, said: frozenset[str], lot: str,
         return False            # "dried thyme, or fresh": either will do
     wants, has = _form(line, said), _form(lot, held)
     if wants is None and has == "fresh" and said & _ONLY_FRESH:
+        return False
+    if wants == "dried" and has is None and _names_one_of(line, _JARRED):
         return False
     return wants != has
 
