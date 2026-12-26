@@ -61,6 +61,7 @@ import math
 import re
 import unicodedata
 from datetime import date
+from functools import lru_cache
 from types import SimpleNamespace
 from typing import NamedTuple
 
@@ -206,9 +207,10 @@ def _name_matches(ing, names: dict[str, list[int]]) -> list[int]:
         keys.add(food_resolve.match_key(bare))
     # And the food with its amount off: a food the lexicon does not list keeps
     # whatever stands in front of it, and no lot is called "4 salmon fillets".
-    if display and _read(display)["qty"] is not None:
-        keys |= {food_resolve.match_key(_food_text(ing)),
-                 food_resolve.match_key(units.parse_line(display)["rest"])}
+    line = (getattr(ing, "display", "") or "").strip()
+    if line and _read(line)["qty"] is not None:
+        keys |= set(map(food_resolve.match_key,
+                        {_food_text(ing), _read(line)["plain"]}))
     return sorted({pos for key in keys for pos in names.get(key, ())})
 
 
@@ -424,6 +426,7 @@ def _words(text: str) -> tuple[str, ...] | None:
     return tuple(words)
 
 
+@lru_cache(maxsize=256)      # each line is read a few times over, in a row
 def _read(text: str) -> dict:
     """``units.parse_line``, and three ways of writing an amount that are about
     the pantry rather than about parsing:
@@ -435,9 +438,12 @@ def _read(text: str) -> dict:
       container (if one is named) is ``piece``, and ``rest`` is the food.
     * "juice of 2 lemons" is 2 lemons: ``part`` is True. What the row stores
       is nothing, since the line does not open with the number.
+
+    ``plain`` is ``rest`` as the parser left it. The dict is shared: read only.
     """
     parsed = {**units.parse_line(text), "piece": None, "size": None,
               "part": False}
+    parsed["plain"] = parsed["rest"]
     if parsed["qty"] is None:
         whole = _PART_OF_RE.match(text.strip())
         if whole:
@@ -1120,6 +1126,15 @@ def rank_recipes(recipes: list, on_hand: list[dict],
     matched: dict[str, tuple[str, str] | None] = {}
     weighed: dict[str, tuple[str, str] | None] = {}
     lot_names: dict[int, str] = {}
+    # What each lot's own name says, read once however many lines match it.
+    lot_keys = [food_resolve.match_key(item["name"]) if isinstance(
+        item.get("name"), str) else "" for item in on_hand]
+    varieties: dict[int, frozenset[str]] = {}
+
+    def variety(pos: int) -> frozenset[str]:
+        if pos not in varieties:
+            varieties[pos] = _variety(on_hand[pos])
+        return varieties[pos]
 
     def vouched_for(name: str, identity, by_identity, fresh) -> frozenset[int]:
         # The lots that make `name` — words the lexicon does not list — the
@@ -1213,7 +1228,7 @@ def rank_recipes(recipes: list, on_hand: list[dict],
                     f"{named[1]} {units.pluralize_unit(need.unit, 2)}")}
                 proven = frozenset(
                     p for p in fresh if p in by_identity
-                    or food_resolve.match_key(on_hand[p]["name"]) in called)
+                    or lot_keys[p] in called)
             else:
                 proven = vouched_for(named[1], identity, by_identity, fresh)
             said = _line_words(ing)
@@ -1221,7 +1236,7 @@ def rank_recipes(recipes: list, on_hand: list[dict],
             keyed = {*by_identity,
                      *identities.get(identity_to_match(named[1]), ())}
             proven = frozenset(p for p in proven if p in keyed
-                               or _variety(on_hand[p]) <= said)
+                               or variety(p) <= said)
             if not need.stated and food_resolve.match_key(named[1]) == "pepper":
                 # Three peppers are a vegetable, and no pinch of pepper.
                 proven = frozenset(p for p in proven if (
