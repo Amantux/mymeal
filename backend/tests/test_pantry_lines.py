@@ -73,7 +73,7 @@ def _verdict(recipe, stock):
 
 _LINES = (corpus.AMOUNT_NOT_AT_THE_FRONT + corpus.SECOND_AMOUNT
           + corpus.FRACTIONS_AND_RANGES + corpus.PLAIN_AMOUNTS
-          + corpus.PACK_SIZES + corpus.SOME_OF_IT + corpus.PIECES
+          + corpus.PACK_SIZES + corpus.TWO_MEASURES + corpus.SOME_OF_IT + corpus.PIECES
           + corpus.PAIRS + corpus.SPOONFULS + corpus.VARIETIES)
 
 

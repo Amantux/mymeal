@@ -125,7 +125,9 @@ AMOUNT_NOT_AT_THE_FRONT = [
 SECOND_AMOUNT = [
     ("200 g butter, plus 50 g for greasing", [("Butter", 200, "g")], UNKNOWN),
     ("2 cups flour, plus 1/2 cup for dusting", [("Flour", 2, "cup")], UNKNOWN),
-    ("1 lb 4 oz butter", [("Butter", 454, "g")], UNKNOWN),
+    ("1 lb 4 oz butter", [("Butter", 454, "g")], SHORT),
+    ("1 lb 4 oz butter", [("Butter", 570, "g")], ENOUGH),
+    ("1 lb 20 oz butter", [("Butter", 9000, "g")], UNKNOWN),
     ("1 cup plus 2 tbsp milk", [("Milk", 237, "ml")], UNKNOWN),
     ("3 eggs, plus 1 for egg wash", [("Eggs", 3, "count")], UNKNOWN),
     ("1 kg 500 g flour", [("Flour", 1000, "g")], UNKNOWN),
@@ -264,6 +266,75 @@ PACK_SIZES = [
     ("2 x 4 eggs", [("Eggs", 2, "count")], UNKNOWN),
     ("2 x 2 cans tomatoes", [("Tomatoes", 2, "can")], UNKNOWN),
     ("2 x 6-pack eggs", [("Eggs", 2, "count")], UNKNOWN),
+]
+
+# --------------------------------------------------------------------------
+# One amount, written twice. The first is compared; two that are not the same
+# amount are none.
+# --------------------------------------------------------------------------
+TWO_MEASURES = [
+    ("200g/7oz butter", [("Butter", 200, "g")], ENOUGH),
+    ("200g/7oz butter", [("Butter", 199, "g")], SHORT),
+    ("200 g / 7 oz butter", [("Butter", 200, "g")], ENOUGH),
+    ("7oz/200g butter", [("Butter", 200, "g")], ENOUGH),
+    ("7oz/200g butter", [("Butter", 190, "g")], SHORT),
+    ("about 200g/7oz butter", [("Butter", 200, "g")], ENOUGH),
+    ("50g/2oz butter", [("Butter", 50, "g")], ENOUGH),
+    ("40g/1½oz butter", [("Butter", 39, "g")], SHORT),
+    ("600g/1lb 5oz butter", [("Butter", 600, "g")], ENOUGH),
+    ("1lb 5oz/600g butter", [("Butter", 590, "g")], SHORT),
+    ("85g/9oz butter", [("Butter", 9000, "g")], UNKNOWN),
+    ("200g/70oz butter", [("Butter", 9000, "g")], UNKNOWN),
+    ("200g/7oz/2 cups butter", [("Butter", 9000, "g")], UNKNOWN),
+    ("200-250g/7-9oz butter", [("Butter", 9000, "g")], UNKNOWN),
+    ("200g/7oz butter, plus 50g/2oz to serve", [("Butter", 9000, "g")],
+     UNKNOWN),
+    ("200g/7oz butter and 2 eggs", [("Butter", 9000, "g")], ABSENT),
+    # a pint is 568 ml or 473: the millilitres say which
+    ("600ml/1 pint milk", [("Milk", 600, "ml")], ENOUGH),
+    ("1 pint/600ml milk", [("Milk", 500, "ml")], SHORT),
+    ("500ml/1 pint milk", [("Milk", 500, "ml")], ENOUGH),
+    ("900ml/1 pint milk", [("Milk", 9000, "ml")], UNKNOWN),
+    # a weight beside a cup is what this cook's cup weighs
+    ("1 cup (110 g) oats", [("Oats", 100, "g")], SHORT),
+    ("1 cup (90 g) oats", [("Oats", 90, "g")], ENOUGH),
+    ("1 cup/90g oats", [("Oats", 89, "g")], SHORT),
+    ("1 cup (90 g/3 oz) oats", [("Oats", 90, "g")], ENOUGH),
+    ("1 cup (90 g/9 oz) oats", [("Oats", 9000, "g")], UNKNOWN),
+    ("1 cup oats, or 90 g", [("Oats", 90, "g")], ENOUGH),
+    ("3/4 cup (150 g) brown sugar", [("Brown sugar", 150, "g")], ENOUGH),
+    ("3/4 cup (150 g) brown sugar", [("Brown sugar", 149, "g")], SHORT),
+    ("1 cup (200 g) packed brown sugar", [("Brown sugar", 190, "g")], SHORT),
+    ("125 g (1 cup) flour", [("Flour", 237, "ml")], ENOUGH),
+    ("125 g (1 cup) flour", [("Flour", 220, "ml")], SHORT),
+    # ...and not when no cup of that food weighs that
+    ("1 1/2 cups (500 g) flour", [("Flour", 9000, "g")], UNKNOWN),
+    ("1 cup (60 g) flour", [("Flour", 9000, "g")], UNKNOWN),
+    ("1 cup (120 g) flour (200 g)", [("Flour", 9000, "g")], UNKNOWN),
+    # a spoonful of salt is counted as the heaviest there is, whatever it says
+    ("1 tsp (3 g) kosher salt", [("Salt", 750, "g")], ENOUGH),
+    ("1 tsp (3 g) kosher salt", [("Salt", 4, "g")], UNKNOWN),
+    # a pack still has a size, however often it is given
+    ("2 x 400g/14oz tins tomatoes", [("Tomatoes", 800, "g")], ENOUGH),
+    ("2 x 400g/14oz tins tomatoes", [("Tomatoes", 799, "g")], SHORT),
+    ("2 x 400g/4oz tins tomatoes", [("Tomatoes", 9000, "g")], UNKNOWN),
+    ("2 (400g/14oz) tins tomatoes", [("Tomatoes", 799, "g")], UNKNOWN),
+    ("400g/14oz tin tomatoes", [("Tomatoes", 400, "g")], ENOUGH),
+    ("400g/14oz tin tomatoes", [("Tomatoes", 1, "tin")], UNKNOWN),
+    ("400g/14oz tins tomatoes", [("Tomatoes", 9000, "g")], UNKNOWN),
+    ("1 (28-ounce) can tomatoes", [("Tomatoes", 794, "g")], ENOUGH),
+    ("1 (28-ounce) can tomatoes", [("Tomatoes", 780, "g")], SHORT),
+    ("1 28-ounce can tomatoes", [("Tomatoes", 780, "g")], SHORT),
+    # a weight beside a number of them. Of each, or of both? As much as both.
+    ("2 carrots, about 200g, peeled", [("Carrots", 400, "g")], ENOUGH),
+    ("2 carrots (200g)", [("Carrots", 300, "g")], UNKNOWN),
+    ("1 carrot (100g), peeled", [("Carrots", 99, "g")], SHORT),
+    ("1 carrot (100g/3½oz)", [("Carrots", 100, "g")], ENOUGH),
+    ("2 carrots (200g)", [("Carrots", 2, "count")], UNKNOWN),
+    ("2 carrots (200g each)", [("Carrots", 9000, "g")], UNKNOWN),
+    ("2 carrots (plus 200g)", [("Carrots", 9000, "g")], UNKNOWN),
+    ("2 carrots, 200g butter", [("Carrots", 9000, "g")], UNKNOWN),
+    ("2 carrots (200g), 50g", [("Carrots", 9000, "g")], UNKNOWN),
 ]
 
 #: A pinch, and "plus extra for": some of it on hand is all they ask for.
@@ -624,6 +695,13 @@ ROWS = [
      [("Eggs", 2, "dozen")], UNKNOWN),
     ({"display": "2 dozens of eggs", "quantity": 2, "unit": "dozen"},
      [("Eggs", 2, "dozen")], ENOUGH),
+    # "200g/7oz" is stored as 200 of nothing, or by a client that read it, of g
+    ({"display": "200g/7oz butter", "quantity": 200, "unit": "g"},
+     [("Butter", 199, "g")], SHORT),
+    ({"display": "200g/7oz butter", "quantity": 400, "unit": None},
+     [("Butter", 9000, "g")], UNKNOWN),
+    ({"display": "200g/7oz butter", "quantity": 7, "unit": "oz"},
+     [("Butter", 9000, "g")], UNKNOWN),
     # "4 garlic cloves", "2 x 400g tins" and "a pinch" by a client that read
     # the unit, or did not; and a stored amount the line does not state
     ({"display": "4 garlic cloves", "quantity": 4, "unit": "clove"},

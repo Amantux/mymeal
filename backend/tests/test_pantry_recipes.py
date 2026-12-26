@@ -11,7 +11,9 @@ second half of this file is what stops it being raised by guessing.
 """
 import httpx
 import pytest
-from fixtures import pantry_recipes, pantry_recipes_24
+from fixtures import pantry_recipes, pantry_recipes_24, pantry_recipes_measures
+
+from test_pantry_match import _Recipe
 
 from app.extensions import db
 from app.models import Recipe
@@ -29,7 +31,9 @@ _TWELVE = {
          .replace("organic", "").strip(), pantry_recipes.BRANDED[name])))
     for name, (amount, unit) in pantry_recipes.PANTRY.items()}
 SETS = {"12": (pantry_recipes.RECIPES, _TWELVE),
-        "24": (pantry_recipes_24.RECIPES, pantry_recipes_24.KITCHEN)}
+        "24": (pantry_recipes_24.RECIPES, pantry_recipes_24.KITCHEN),
+        "measures": (pantry_recipes_measures.RECIPES,
+                     pantry_recipes_measures.KITCHEN)}
 
 
 def _stock(which="12", cut=None, *, keyed=False, branded=False, brands=True):
@@ -98,6 +102,8 @@ UNFILLED = {"branded": True, "brands": False}
     ("24", PLAIN, 12), ("24", KEYED, 12),
     ("24", BRANDED, 7), ("24", BRANDED_KEYED, 12),
     ("24", UNFILLED, 0),
+    ("measures", PLAIN, 2), ("measures", KEYED, 2),
+    ("measures", BRANDED, 2), ("measures", BRANDED_KEYED, 2),
 ])
 def test_how_many_recipes_a_full_kitchen_can_make(saved, which, kitchen, count):
     stock = _stock(which, **kitchen)
@@ -106,7 +112,8 @@ def test_how_many_recipes_a_full_kitchen_can_make(saved, which, kitchen, count):
         saved[which], stock)
 
 
-@pytest.mark.parametrize("which, cuts", [("12", 101), ("24", 186)])
+@pytest.mark.parametrize("which, cuts", [
+    ("12", 101), ("24", 186), ("measures", 75)])
 @pytest.mark.parametrize("kitchen", [PLAIN, KEYED, BRANDED, BRANDED_KEYED])
 def test_cutting_any_one_ingredient_stops_its_recipe(
         saved, which, cuts, kitchen):
@@ -127,6 +134,19 @@ def test_cutting_any_one_ingredient_stops_its_recipe(
 
     assert tried == cuts
     assert wrong == []
+
+
+@pytest.mark.parametrize("kitchen", [PLAIN, KEYED])
+@pytest.mark.parametrize(
+    "name, line, instead, lot, amount", pantry_recipes_measures.NOT_ENOUGH)
+def test_a_line_that_says_something_else_is_not_met(
+        kitchen, name, line, instead, lot, amount):
+    """The line on its own, so that no other line of the recipe can be what
+    stops it."""
+    assert line in [t for t, _, _ in pantry_recipes_measures.RECIPES[name]]
+    recipe = _Recipe(name, []).add(instead)
+
+    assert not _makeable([recipe], _stock("measures", {lot: amount}, **kitchen))
 
 
 def test_what_holds_back_the_recipes_a_full_kitchen_cannot_make(saved):
@@ -159,6 +179,6 @@ def test_the_same_answer_through_the_endpoint(auth_client, saved, monkeypatch):
 
     got = auth_client.post("/api/v1/ai/suggest", json={"limit": 100}).get_json()
 
-    assert got["ediblAvailable"] is True and len(got["suggestions"]) == 36
+    assert got["ediblAvailable"] is True and len(got["suggestions"]) == 48
     assert {s["name"] for s in got["suggestions"] if s["canMake"]} \
-        == _makeable([*saved["12"], *saved["24"]], _stock())
+        == _makeable([r for rows in saved.values() for r in rows], _stock())
