@@ -114,8 +114,10 @@ white chocolate is not chocolate. Sweetened, smoked, vegan, reduced-fat and
 flavoured are on none of them. Milk's fat content is dropped only until a line
 names one: "whole milk" is not proved by skimmed. A percentage of fat is dropped
 from the line too, and a lot that gives another percentage is not judged;
-"fat-free" is 0%. A line that gives none is not proved by such a lot either,
-but for milk: any milk is milk, and 3% or more is whole milk.
+"fat-free" is 0%. Nor is a lot with any other figure on it: "20% beef mince"
+may mean its fat. A line that gives none is not proved by a lot that says "fat"
+either, but for milk: any milk is milk, 3% or more is whole milk, and 1.5 to 2%
+is semi-skimmed.
 
 **What is done to the food may take several words** ("rinsed until the water runs
 clear"). Those are whole clauses from a closed list, between commas, brackets or
@@ -226,8 +228,10 @@ What follows from it:
   the first amount again is not a second one: "1 cup butter (2 sticks)", "1 lb
   beef, or 450 g". Where the two can be compared they must agree to within 15%
   (the rounding conversions are printed with), or, a weight beside a volume, be
-  a density some food could have. **The larger of the two is
-  compared**: "450 g beef (1 lb)" needs 454 g, "4 oz/125g butter" 125 g. (A pint
+  a density some food could have. **Up to 6% apart, the smaller is compared**:
+  that is only how conversions are printed, and a full pack by either measure
+  has to do for "8 oz (227 g)", "1 oz (30 g)" and "1 cup (250 ml)". **Further
+  apart, the larger**: "4 oz/125g butter" needs 125 g. (A pint
   is 473 ml or 568; the millilitres beside it may say either.)
 - *A weight beside a cup is what that cook's cup weighs*, and is used instead of
   FoodCore's: "1 cup (110 g) oats" needs 110 g. It has to be between 0.85 and 1.3

@@ -71,7 +71,8 @@ def _cases():
     cases += [(line, "flour", [("Flour", 1, "g")]) for line in VOLUMES]
     known = len(cases)
     # (No catalog links "milk (3.5% fat)" to the fat-free milk on the shelf.)
-    cases += [(line, None if "% fat" in line else stock[0][0].lower(), stock)
+    cases += [(line, None if re.search("(?i)fat[- ]free", stock[0][0])
+               else stock[0][0].lower(), stock)
               for line, stock, _ in _LINES]
     cases += [(line, None, [(line.split(",")[0].capitalize(), 1, "g")])
               for line, _, _ in pantry_lines.NO_AMOUNT]
@@ -249,9 +250,9 @@ def _again(kitchen, saved):
     return kitchen.save(sent)
 
 
-#: Not the 2 of "2% milk": that says which milk.
+#: Not the 2 of "2% milk", or the 70 of "70% dark chocolate": they say which.
 _AMOUNT_RE = re.compile(
-    r"\d(?![\d.,]*\s?%\s*(?:milk|fat|lean)\b)|\b(?:an?|one|two|three|four|six|twelve|dozen|half|few|couple)\b")
+    r"\d(?![\d.,]*\s?%\s*(?:milk|fat|lean|(?:dark )?chocolate)\b)|\b(?:an?|one|two|three|four|six|twelve|dozen|half|few|couple)\b")
 
 
 def _wrong(edit, line, now, row):
@@ -289,7 +290,8 @@ def _may_gain(edit, row, gained, line):
         return True
     if edit == "note":      # "or 900 g", "dried": typed over, by hand
         # (Thyme or tuna that is chopped is fresh, which may be on the shelf.)
-        return bool(row["note"]) or pantry_names.may_be_dried(row["food"])
+        return bool(row["note"]) or (EDITS["note"]["note"] == "chopped"
+                                     and pantry_names.may_be_dried(row["food"]))
     return False
 
 

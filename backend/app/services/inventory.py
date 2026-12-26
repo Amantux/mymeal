@@ -82,6 +82,12 @@ _BASE_DIMENSION = {"g": "weight", "ml": "volume", "count": "count"}
 #: still be that amount again: "1 cup (250 ml)", "1 lb (450 g)", "1 oz (30
 #: g)" are all rounded, by up to about a tenth.
 _SAME_MEASURE = 0.15
+#: ...and how far when it is only the rounding of a print: "8 oz (227 g)", "1
+#: oz (30 g)", "1 cup (250 ml)". Then a full pack by either measure is enough.
+_ROUNDED = 0.06
+
+#: The words of a lot that is, one way or another, "fat-free".
+_FAT_FREE = frozenset({"fat", "free", "nonfat", "non", "no", "zero"})
 
 #: Grams per millilitre of the lightest and heaviest things a recipe measures
 #: by the cup — popped corn and loose herbs at one end, salt at the other —
@@ -570,8 +576,8 @@ def _measured(text: str) -> dict:
 
     * "1 lb 2 oz" is 1.125 lb;
     * "200g/7oz" is 200 g, said again. Only when the two are one amount: "85g/
-      9oz" is left as it stands, and nobody can read it. The larger one is
-      what is compared.
+      9oz" is left as it stands, and nobody can read it. ``_asked`` says
+      which of them is compared.
 
     ``was`` is the number and unit ``units`` reads, which is what a row was
     stored with. ``per_ml`` is what the food weighs, if the line says so: "1
@@ -588,7 +594,7 @@ def _measured(text: str) -> dict:
             continue
         one, two = (first["qty"], first["unit"]), (again["qty"], again["unit"])
         if _same_amount(*one, *two):
-            qty, unit = _larger(one, two)
+            qty, unit = _asked(one, two)
             parsed.update(again, qty=qty, unit=unit, prefix=first["prefix"],
                           per_ml=_weight_of_a_ml(*one, *two))
         break
@@ -635,13 +641,18 @@ def _same_amount(qty: float, unit: str, qty2: float, unit2: str) -> bool:
                 (qty, unit, unit2, amount2), (qty2, unit2, unit, amount))))
 
 
-def _larger(one: tuple[float, str], two: tuple[float, str]) -> tuple[float, str]:
-    """The larger of two weights or volumes, in the unit of the first, which a
-    lot may be counted in; the first beside another kind."""
+def _asked(one: tuple[float, str], two: tuple[float, str]) -> tuple[float, str]:
+    """How much an amount given in two measures asks for, in the unit of the
+    first, which a lot may be counted in: the smaller of the two when they
+    differ by no more than a rounding, else the larger, "4 oz/125g". The first
+    beside another kind."""
     (dim, amount), (dim2, amount2) = (
         units.base_amount(*one), units.base_amount(*two))
-    return (one[0] * amount2 / amount, one[1]) \
-        if dim == dim2 and amount2 > amount else one
+    if dim != dim2:
+        return one
+    low, high = sorted((amount, amount2))
+    wanted = low if high <= low * (1 + _ROUNDED) else high
+    return (one[0] * wanted / amount, one[1])
 
 
 def _weight_of_a_ml(qty: float, unit: str, qty2: float,
@@ -940,7 +951,7 @@ def _need(ing, mult: float) -> _Need:
             qty = None
         for found, _ in again:
             if qty:
-                qty, unit = _larger((qty, unit), found)
+                qty, unit = _asked((qty, unit), found)
     elif words and (stored in (None, 0.0) if unit is None else
                     unit in _PINCHES and stored in (None, 0.0, 1.0)):
         left = _PINCH_RE.sub("", " ".join(words), count=1)
@@ -1708,10 +1719,12 @@ def rank_recipes(recipes: list, on_hand: list[dict],
                 [getattr(ing, "display", "") or "", *_beside_the_line(ing)]))
             lot_fat = {p: pantry_names.fat_in(on_hand[p]["name"]) for p in proven}
             # ("0% fat" is what "fat-free" says.)
+            key = _plain_key(named[1])
+            plain_milk = key == "milk" and not fat and not said & pantry_names.MILK_FAT
             proven = frozenset(
                 p for p in proven if p in keyed or variety(p) <= said | (
-                    {"fat"} if fat and lot_fat[p] == fat else set()))
-            key = _plain_key(named[1])
+                    {"fat"} if fat and lot_fat[p] == fat else set()) | (
+                    _FAT_FREE if plain_milk and lot_fat[p] == {0} else set()))
             if ground_pepper:
                 proven = frozenset(p for p in proven if _is_seasoning(shelf[p]))
             elif key == "milk" and (fat or said & pantry_names.MILK_FAT):
@@ -1732,14 +1745,18 @@ def rank_recipes(recipes: list, on_hand: list[dict],
                     text, said, shelf[p]["name"], words_of(p, said))}
             proven -= unground
 
-            # 20% fat is not the 5% this line means. A line that gives none
-            # takes such a lot only by the food it is keyed to, like any other
-            # variety. But milk is milk: 2% is, as skimmed is. For whole milk
-            # it takes 3%.
+            # 20% fat is not the 5% this line means, and "20% beef mince" may
+            # say so without the word. A line that gives none takes such a lot
+            # only by the food it is keyed to, like any other variety. But milk
+            # is milk: 2% is, as skimmed is. For whole milk it takes 3%, for
+            # semi-skimmed 1.5 to 2%.
             def fits_milk(fats):
-                return key == "milk" and (
-                    not said & pantry_names.MILK_FAT
-                    or bool(said & {"whole", "full"}) and min(fats) >= 3)
+                return plain_milk or key == "milk" and (
+                    bool(said & {"whole", "full"}) and min(fats) >= 3
+                    or "semi" in said and 1.5 <= min(fats) <= max(fats) <= 2)
+            if fat:
+                proven = frozenset(p for p in proven if pantry_names.bare_percentages(
+                    on_hand[p]["name"]) <= fat)
             proven = frozenset(
                 p for p in proven if not lot_fat[p] or lot_fat[p] == fat
                 or (not fat and (fits_milk(lot_fat[p]) or p in by_identity

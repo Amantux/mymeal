@@ -128,6 +128,12 @@ def fat_in(text: str) -> frozenset[float]:
         round(100 - n if rest else n, 2) for n, rest in found)
 
 
+def bare_percentages(text: str) -> frozenset[float]:
+    """The percentages in `text` that do not say of what: "20% beef mince"."""
+    return frozenset(float(n.replace(",", ".")) for n in re.findall(
+        r"(\d+(?:[.,]\d+)?)\s?%", without_fat(text)))
+
+
 #: Two names for one food, whole names only.
 _SAME = {
     "all purpose flour": "plain flour",

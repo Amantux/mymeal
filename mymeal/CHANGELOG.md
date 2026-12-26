@@ -17,8 +17,9 @@ whether to hit Update — not for developers reading a diff.
     percentage, or "fat-free", myMeal says that it cannot tell;
   - more words about preparation: "melted and slightly cooled", "washed and
     dried", "tails left on".
-- When an amount is given twice, the larger one counts: "4 oz/125g butter" needs
-  125 g.
+- When an amount is given twice, a full pack by either measure is enough: "1 lb
+  (450 g)", "8 oz (227 g)". If the two are further apart than a rounding, the
+  larger one counts: "4 oz/125g butter" needs 125 g.
 - When a recipe gives a weight beside a cup, "1 cup (110 g) oats", that weight is
   what counts.
 

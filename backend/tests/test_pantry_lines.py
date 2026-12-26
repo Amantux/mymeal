@@ -313,6 +313,36 @@ def test_a_second_amount_put_anywhere_in_a_line_is_seen(line, stock):
     assert wrong == []
 
 
+#: How recipes and packs print an amount twice.
+_PRINTED = """
+    1 oz/30 g, 2 oz/55 g, 2 oz/60 g, 3 oz/85 g, 4 oz/110 g, 4 oz/115 g, 4 oz/113 g,
+    5 oz/140 g, 5 oz/150 g, 6 oz/170 g, 6 oz/175 g, 7 oz/200 g, 8 oz/225 g, 8 oz/227 g,
+    8 oz/230 g, 9 oz/250 g, 9 oz/255 g, 10 oz/280 g, 10 oz/285 g, 12 oz/340 g,
+    12 oz/350 g, 14 oz/400 g, 14.5 oz/411 g, 15 oz/425 g, 16 oz/450 g, 18 oz/500 g,
+    28 oz/794 g, 28 oz/800 g, 1 lb/450 g, 1 lb/454 g, 2 lb/900 g, 2 lb/907 g,
+    2.2 lb/1 kg, 3 lb/1.4 kg, 1 tsp/5 ml, 1 tbsp/15 ml, 1/4 cup/60 ml, 1/2 cup/120 ml,
+    1/2 cup/125 ml, 1 cup/240 ml, 1 cup/250 ml, 2 cups/475 ml, 2 cups/500 ml,
+    4 cups/1 l, 1 quart/950 ml, 1 pint/475 ml
+""".replace("\n", " ").split(",")
+
+
+@pytest.mark.parametrize("printed", _PRINTED)
+def test_a_full_pack_is_enough_for_an_amount_printed_twice(printed):
+    one, two = printed.strip().rsplit("/", 1)
+    food = "milk" if two.split()[1] in ("ml", "l") else "beef"
+    for first, second in (one, two), (two, one):
+        for line in (f"{first} {food} ({second})", f"{first} ({second}) {food}",
+                     f"{first} {food}, or {second}", f"{first}/{second} {food}"):
+            if "/" in first + second and f"{first}/{second}" in line:
+                continue                      # "1/2 cup/125 ml" has two slashes
+            for pack in one, two:
+                amount = units.parse_line(pack)
+                kind, base = units.base_amount(amount["qty"], amount["unit"])
+                (got,) = inventory.rank_recipes([_row(line)], _stock(
+                    [(food.capitalize(), base, "g" if kind == "weight" else "ml")]))
+                assert got["ingredients"][0]["quantity"] == "enough", (line, pack)
+
+
 def test_a_lot_that_gives_its_fat_counts_by_the_food_it_is_keyed_to():
     from app.services import food_reference
 

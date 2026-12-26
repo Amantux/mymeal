@@ -163,7 +163,7 @@ SECOND_AMOUNT = [
     ("1 lb (450 g) beef", [("Beef", 500, "g")], ENOUGH),
     # (the larger of the two counts, and a cup of 237 ml is not 250)
     ("1 cup (250 ml) milk", [("Milk", 250, "ml")], ENOUGH),
-    ("1 cup (250 ml) milk", [("Milk", 1, "cup")], SHORT),
+    ("1 cup (250 ml) milk", [("Milk", 1, "cup")], ENOUGH),
     ("200 g (7 oz) flour", [("Flour", 200, "g")], ENOUGH),
     ("2 cups flour (250 g)", [("Flour", 2, "cup")], ENOUGH),
     # ...unless the two can be compared and are not the same amount
@@ -276,18 +276,21 @@ PACK_SIZES = [
 # --------------------------------------------------------------------------
 TWO_MEASURES = [
     ("200g/7oz butter", [("Butter", 200, "g")], ENOUGH),
-    ("200g/7oz butter", [("Butter", 199, "g")], SHORT),
+    ("200g/7oz butter", [("Butter", 199, "g")], ENOUGH),
+    ("200g/7oz butter", [("Butter", 198, "g")], SHORT),
     ("200 g / 7 oz butter", [("Butter", 200, "g")], ENOUGH),
     ("7oz/200g butter", [("Butter", 200, "g")], ENOUGH),
     ("7oz/200g butter", [("Butter", 190, "g")], SHORT),
     ("about 200g/7oz butter", [("Butter", 200, "g")], ENOUGH),
-    # the larger of the two counts
+    # further apart than a rounding, the larger of the two counts
     ("50g/2oz butter", [("Butter", 57, "g")], ENOUGH),
     ("50g/2oz butter", [("Butter", 56, "g")], SHORT),
     ("4 oz/125g butter", [("Butter", 125, "g")], ENOUGH),
     ("4 oz/125g butter", [("Butter", 124, "g")], SHORT),
     ("4 oz (125 g) butter", [("Butter", 124, "g")], SHORT),
     ("4 oz butter, or 125 g", [("Butter", 124, "g")], SHORT),
+    ("1 lb (500 g) butter", [("Butter", 454, "g")], SHORT),
+    ("1 lb (500 g) butter", [("Butter", 500, "g")], ENOUGH),
     ("40g/1½oz butter", [("Butter", 39, "g")], SHORT),
     ("600g/1lb 5oz butter", [("Butter", 600, "g")], ENOUGH),
     ("1lb 5oz/600g butter", [("Butter", 590, "g")], SHORT),
@@ -327,9 +330,9 @@ TWO_MEASURES = [
     ("1 tsp (3 g) kosher salt", [("Salt", 4, "g")], UNKNOWN),
     # a pack still has a size, however often it is given
     ("2 x 400g/14oz tins tomatoes", [("Tomatoes", 800, "g")], ENOUGH),
-    ("2 x 400g/14oz tins tomatoes", [("Tomatoes", 799, "g")], SHORT),
+    ("2 x 400g/14oz tins tomatoes", [("Tomatoes", 793, "g")], SHORT),
     ("2 x 400g/4oz tins tomatoes", [("Tomatoes", 9000, "g")], UNKNOWN),
-    ("2 (400g/14oz) tins tomatoes", [("Tomatoes", 799, "g")], UNKNOWN),
+    ("2 (400g/14oz) tins tomatoes", [("Tomatoes", 793, "g")], UNKNOWN),
     ("400g/14oz tin tomatoes", [("Tomatoes", 400, "g")], ENOUGH),
     ("400g/14oz tin tomatoes", [("Tomatoes", 1, "tin")], UNKNOWN),
     ("400g/14oz tins tomatoes", [("Tomatoes", 9000, "g")], UNKNOWN),
@@ -389,6 +392,23 @@ FAT = [
     ("250 ml whole milk", [("2% milk", 500, "ml")], UNKNOWN),
     ("250 ml whole milk", [("Milk 3.5%", 250, "ml")], ENOUGH),
     ("250 ml skimmed milk", [("Milk 3.5%", 500, "ml")], UNKNOWN),
+    ("250 ml milk", [("Fat-free milk", 250, "ml")], ENOUGH),
+    ("250 ml milk", [("Milk (no fat)", 250, "ml")], ENOUGH),
+    ("250 ml milk", [("0% fat milk", 250, "ml")], ENOUGH),
+    ("250 ml milk", [("Lactose-free milk", 250, "ml")], UNKNOWN),
+    ("250 ml milk", [("Fat-free chocolate milk", 250, "ml")], UNKNOWN),
+    ("250 ml whole milk", [("Fat-free milk", 500, "ml")], UNKNOWN),
+    ("250 ml semi-skimmed milk", [("Fat-free milk", 500, "ml")], UNKNOWN),
+    ("250 ml semi-skimmed milk", [("2% milk", 250, "ml")], ENOUGH),
+    ("250 ml semi-skimmed milk", [("Milk 1.5%", 250, "ml")], ENOUGH),
+    ("250 ml semi-skimmed milk", [("1% milk", 500, "ml")], UNKNOWN),
+    ("250 ml semi-skimmed milk", [("Milk 3.5%", 500, "ml")], UNKNOWN),
+    # a figure on the lot that does not say of what is not the line's fat
+    ("200 g beef mince (5% fat)", [("20% beef mince", 500, "g")], UNKNOWN),
+    ("200 g beef mince (5% fat)", [("5% beef mince", 200, "g")], ENOUGH),
+    ("200 g beef mince", [("20% beef mince", 200, "g")], ENOUGH),
+    ("200 g cottage cheese (0% fat)", [("4% cottage cheese", 500, "g")], UNKNOWN),
+    ("200 ml double cream (48% fat)", [("30% double cream", 500, "ml")], UNKNOWN),
     # no other percentage is fat, and nothing else goes with it
     ("200 g 40% milk chocolate", [("Milk chocolate", 500, "g")], UNKNOWN),
     ("200 g milk chocolate", [("40% milk chocolate", 200, "g")], ENOUGH),
@@ -677,11 +697,11 @@ PLAIN_AMOUNTS = [
     ("100 g mushrooms (dried)", [("Mushrooms", 150, "g")], UNKNOWN),
     ("100 g mushrooms", [("Dried mushrooms", 150, "g")], UNKNOWN),
     ("100 g dried mushrooms", [("Dried mushrooms", 150, "g")], ENOUGH),
-    # The leading amount is the one compared, whatever a conversion beside it
-    # rounds to: 454 g here, never 450.
-    ("1 lb beef (450 g)", [("Beef", 452, "g")], SHORT),
-    ("450 g beef (1 lb)", [("Beef", 454, "g")], ENOUGH),
-    ("450 g beef (1 lb)", [("Beef", 452, "g")], SHORT),
+    # A pack by either of the two is enough, 454 g or 450, and less is not.
+    ("1 lb beef (450 g)", [("Beef", 450, "g")], ENOUGH),
+    ("1 lb beef (450 g)", [("Beef", 449, "g")], SHORT),
+    ("450 g beef (1 lb)", [("Beef", 450, "g")], ENOUGH),
+    ("450 g beef (1 lb)", [("Beef", 449, "g")], SHORT),
     # A name the lexicon does not list is vouched for by a lot of exactly
     # that name — and by nothing less.
     ("100 g kosher salt", [("Kosher salt", 500, "g")], ENOUGH),
