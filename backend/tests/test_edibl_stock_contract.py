@@ -460,7 +460,8 @@ def test_a_quantity_with_no_room_for_it_refuses_the_save(auth_client):
     assert fits["note"] == "n" * room + " [quantity: 2 dozen]"
 
     for row in ({"display": "eggs", "quantity": "2 dozen", "note": "m" * (room + 1)},
-                {"display": "eggs", "quantity": "x" * 600}):
+                {"display": "eggs", "quantity": "x" * 600},
+                {"display": "eggs", "quantity": "2" + " " * 200_000 + "x"}):
         refused = auth_client.put(url, json={
             "name": "Changed", "ingredients": [{"display": "1 egg"}, row]})
         assert refused.status_code == 422

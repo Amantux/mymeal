@@ -208,7 +208,7 @@ def _owned_id(gid: str, model, raw):
 #: How a row's note carries an amount the quantity column cannot hold. A form of
 #: its own, always last, so the next save can tell it from the author's words
 #: and replace it. "What can I cook" cannot read it, which is the point.
-_GIVEN_QUANTITY_RE = re.compile(r"\s*\[quantity: (.*)\]\s*$", re.DOTALL)
+_GIVEN_QUANTITY = "[quantity: "
 
 
 def _keep_given_quantity(given, note: str, display: str,
@@ -232,24 +232,34 @@ def _keep_given_quantity(given, note: str, display: str,
     """
     from ..services import units
 
-    earlier = _GIVEN_QUANTITY_RE.search(note)
     text = given.strip() if isinstance(given, str) else ""
+    # Before anything parses it: what cannot be kept is not worth reading, and
+    # the parser is not built for a megabyte.
+    if len(text) > _NOTE_LEN:
+        _refuse_quantity(index)
     more = bool(text) and not units.is_plain_number(text)
+    at = note.rfind(_GIVEN_QUANTITY) if note.rstrip().endswith("]") else -1
+    earlier = note[at:].rstrip()[:_NOTE_LEN] if at >= 0 else ""
     if earlier:
         number = units.parse_line(text)["qty"] if text else given
-        if more or (number and number != units.parse_line(earlier.group(1))["qty"]):
-            display = display.replace(earlier.group(0).strip(), "").rstrip(" ,")
-            note = note[:earlier.start()]
-            earlier = None
+        read_as = units.parse_line(earlier[len(_GIVEN_QUANTITY):-1])["qty"]
+        if more or (number and number != read_as):
+            display = display.replace(earlier, "").rstrip(" ,")
+            note, earlier = note[:at].rstrip(), ""
     if more and not re.search(rf"(?<!\w){re.escape(text)}(?!\w)",
                               f"{display}\n{note}", re.IGNORECASE):
-        note, earlier = f"{note} [quantity: {text}]".strip(), True
+        earlier = f"{_GIVEN_QUANTITY}{text}]"
+        note = f"{note} {earlier}".strip()
     if earlier and len(note) > _NOTE_LEN:
-        abort(make_response(jsonify({"error": (
-            f"Ingredient {index + 1}: the amount and the note together are "
-            f"longer than {_NOTE_LEN} characters, so the amount would be lost. "
-            "Shorten the note, or write the amount as a number.")}), 422))
+        _refuse_quantity(index)
     return note, display
+
+
+def _refuse_quantity(index: int):
+    abort(make_response(jsonify({"error": (
+        f"Ingredient {index + 1}: the amount and the note together are "
+        f"longer than {_NOTE_LEN} characters, so the amount would be lost. "
+        "Shorten the note, or write the amount as a number.")}), 422))
 
 
 def _set_ingredients(recipe: Recipe, rows):

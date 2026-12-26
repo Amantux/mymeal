@@ -1445,6 +1445,7 @@ def _linked(line, quantity=0.0, unit=None, note=""):
     ("1 batch Dough", 1, "batch", "make double"),
     ("Dough", 0, None, "[quantity: two]"),
     ("3 cups Dough", 0, None, ""),
+    ("1 cup Dough", 1, None, ""),
     ("3 cups Dough", 1, "batch", ""),
     ("Dough", 3, "cup", ""),
 ])
