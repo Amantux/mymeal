@@ -14,6 +14,7 @@ from .components import (  # noqa: F401 — re-exported for callers/tests
     _MAX_COMPONENT_EXPANSIONS,
     iter_leaf_ingredients,
 )
+from .safety_words import in_its_own_words
 from .units import parse_line
 
 
@@ -82,6 +83,14 @@ def build_from_entries(pairs) -> list[dict]:
                 if canonical and food_resolve.is_known(canonical) and not ing.free_text:
                     name = canonical
                 aisle = ""
+            # "Vegan butter" is not butter to whoever needs it to be vegan.
+            food_id = ing.food_id
+            own = in_its_own_words(
+                ing, ing.food.name if ing.food else food_key)
+            if own:
+                name = own
+                food_id = None
+                food_key = ("own words", name.lower().replace("-", " "))
             unit = (ing.unit.abbreviation or ing.unit.name) if ing.unit else ""
             key = (food_key, unit)
             if key not in agg:
@@ -90,7 +99,7 @@ def build_from_entries(pairs) -> list[dict]:
                     "quantity": 0.0,
                     "unit": unit,
                     "aisle": aisle,
-                    "foodId": ing.food_id,
+                    "foodId": food_id,
                 }
                 order.append(key)
             agg[key]["quantity"] += float(ing.quantity or 0) * mult * extra

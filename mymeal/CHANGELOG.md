@@ -4,6 +4,16 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
+## 1.2.78
+
+- **Allergy fix.** "Vegan butter" in a recipe went on the shopping list as
+  "butter", "soya milk" as "milk", and both were added up with the ordinary one.
+  Words that decide whether a food is safe for somebody now stay: vegan,
+  plant-based, gluten-free, dairy-free, lactose-free, nut-free, egg-free,
+  sugar-free, soya, oat, almond, coconut and others like them. Such an item gets
+  a line of its own, on lists from a recipe or a meal plan and in what Edibl is
+  told. Lists you already made are not changed: check them, or build them again.
+
 ## 1.2.75
 
 - **Allergy fix.** An ingredient written in another alphabet, such as "牛奶" or
