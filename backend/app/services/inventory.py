@@ -389,9 +389,10 @@ _A_FEW_SPOONS_ML = 30.0
 #: Words on a lot's label that say how the food was raised or graded, and
 #: leave it the food a recipe means by its plain name.
 _LABEL_WORDS = frozenset({
-    "organic", "free", "range", "extra", "virgin", "kosher", "sea", "table",
-    "coarse", "fine", "flaky", "cracked", "whole", "mature",
+    "organic", "free", "range", "extra", "virgin", "cracked", "whole", "mature",
 })
+#: ...and those that do so for salt only: sea water is not water.
+_SALT_GRADES = frozenset({"kosher", "sea", "table", "coarse", "fine", "flaky"})
 _LABEL_ASIDE_RE = re.compile(r",(.*)|\(([^()]*)\)", re.DOTALL)
 _LETTERS_RE = re.compile(r"[^\W\d_]+")
 
@@ -821,8 +822,10 @@ def _variety(item: dict) -> frozenset[str]:
     aside = " ".join(part or "" for found in _LABEL_ASIDE_RE.findall(name)
                      for part in found)
     said = _letters(food_resolve.dropped_qualifier(name) + " " + aside)
+    graded = (_SALT_GRADES if food_resolve.match_key(name) == "salt"
+              else frozenset())
     return frozenset(
-        word for word in said - _PREPARATION - _LABEL_WORDS
+        word for word in said - _PREPARATION - _LABEL_WORDS - graded
         if units.canonical_unit(word) is None)
 
 
@@ -1219,6 +1222,10 @@ def rank_recipes(recipes: list, on_hand: list[dict],
                      *identities.get(identity_to_match(named[1]), ())}
             proven = frozenset(p for p in proven if p in keyed
                                or _variety(on_hand[p]) <= said)
+            if not need.stated and food_resolve.match_key(named[1]) == "pepper":
+                # Three peppers are a vegetable, and no pinch of pepper.
+                proven = frozenset(p for p in proven if (
+                    on_hand[p].get("baseQuantity") or {}).get("unit") != "count")
 
         def done(state, basis=None, short_by=None, fraction=0.0):
             return _Verdict(True, matched_on, state, basis, short_by,
