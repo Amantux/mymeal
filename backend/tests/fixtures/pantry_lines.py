@@ -369,6 +369,10 @@ FAT = [
     ("250 ml milk (2% fat)", [("Skimmed milk", 250, "ml")], UNKNOWN),
     # ...and the "lean" of a figure is not the word on the lot
     ("500 g 80% lean beef mince", [("Lean beef mince", 900, "g")], UNKNOWN),
+    ("500 g beef mince (5% fat)", [("95% fat-free beef mince", 500, "g")],
+     ENOUGH),
+    ("500 g beef mince (5% fat)", [("80% fat-free beef mince", 900, "g")],
+     UNKNOWN),
     # fat-free is 0%, however it is written
     ("200 g 5% fat yogurt", [("Fat-free yogurt", 500, "g")], UNKNOWN),
     ("200 g yogurt (5% fat)", [("Yogurt (fat free)", 500, "g")], UNKNOWN),
