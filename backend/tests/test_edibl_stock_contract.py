@@ -874,7 +874,7 @@ def _lot_row(name, quantity, unit, base=None):
     "1 can tomatoes (800 g)", "1 can tomatoes, or 2 kg",
     "1 can (4 cans) tomatoes",
     # the lot's own variety
-    "200 g chocolate", "250 g milk", "200 g water", "200 g cheddar",
+    "200 g chocolate", "250 g milk", "200 g cheddar",
     # a size read into the number
     {"display": "4 - 1/2 inch thick pork chops", "food": "pork chops"},
     {"display": "2 - 1/2 lb steaks", "food": "steaks"},
@@ -895,6 +895,21 @@ def test_lines_that_were_once_wrongly_makeable(auth_client, edibl, row):
 
     assert by_name["R"]["canMake"] is False
     assert [i["quantity"] for i in by_name["R"]["ingredients"]] == ["unknown"]
+
+
+def test_tonic_water_is_still_not_the_water_a_recipe_asks_for(
+        auth_client, edibl):
+    """That line was once makeable from the tonic. It is makeable again, and
+    says that it is the tap's: the lot was not compared."""
+    _recipe(auth_client, "R", ["200 g water"])
+    edibl({"items": [_lot_row("Tonic water", 1000, "g",
+                              {"value": 1000, "unit": "g"})]})
+
+    _, by_name = _suggest(auth_client)
+
+    (water,) = by_name["R"]["ingredients"]
+    assert (water["quantity"], water["basis"], water["reason"]) == (
+        "enough", "assumed", "tap_water_assumed")
 
 
 @pytest.mark.parametrize("row, state", [
