@@ -408,6 +408,9 @@ PREPARED = [
     ("200 g butter, plus more cream as needed", _MUCH, UNKNOWN),
     ("200 g butter, plus 50 g more as needed", _MUCH, UNKNOWN),
     # the words of a clause are a food elsewhere
+    ("100 g washed and dried mushrooms", [("Mushrooms", 9000, "g")], UNKNOWN),
+    ("100 g washed and dried mushrooms", [("Dried mushrooms", 100, "g")],
+     ENOUGH),
     ("200 g chicken skins trimmed", [("Chicken", 9000, "g")], ABSENT),
     ("200 g ox tails, trimmed", [("Ox", 9000, "g")], ABSENT),
 ]
