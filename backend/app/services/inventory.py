@@ -991,9 +991,6 @@ def _variety(item: dict) -> frozenset[str]:
     all_said = _letters(name)
     if key not in _SEASONINGS | {"pepper"} and not key.endswith(" mince"):
         held |= all_said & _WORKED
-    if pantry_names.plain(re.sub(r"(?i)\bfresh\b", " ", name)).name \
-            in pantry_names.SOLD_DRIED:
-        held |= all_said & {"fresh"}
     return held
 
 
@@ -1362,6 +1359,16 @@ def rank_recipes(recipes: list, on_hand: list[dict],
             varieties[pos] = _variety(shelf[pos])
         return varieties[pos]
 
+    def words_of(pos: int, said: frozenset[str]) -> frozenset[str]:
+        """The words of a lot's name, and "dried" when the line says so and
+        the food somebody chose for the jar does too. (Nothing is made of a
+        food that is "fresh": foodcore picks that for any jar of "Thyme".) A
+        bunch of it is fresh."""
+        words = _letters(shelf[pos]["name"]) | (
+            states_of_its_key(on_hand[pos]) & said)
+        return words | {"fresh"} if units.canonical_unit(
+            shelf[pos].get("unit") or "") in ("bunch", "sprig") else words
+
     def other_form(pos: int, key: str, said: frozenset[str],
                    keyed: bool) -> bool:
         """Whether the line or the lot says "ground", and nothing shows that
@@ -1524,11 +1531,14 @@ def rank_recipes(recipes: list, on_hand: list[dict],
                 if key in ("cumin", "cumin seed"):
                     unground |= {p for p in proven if bool(said & _SEEDS)
                                  != bool(_letters(shelf[p]["name"]) & _SEEDS)}
-                proven -= unground
+            if pantry_names.may_be_dried(text):
+                unground |= {p for p in proven if pantry_names.another_form(
+                    text, said, shelf[p]["name"], words_of(p, said))}
+            proven -= unground
 
         def unproven(pos):
             extra = variety(pos) - said
-            if extra and extra <= _WORKED | {"fresh"} or pos in unground:
+            if extra and extra <= _WORKED or pos in unground:
                 return "different_form"
             return "which_food" if extra else "may_not_match"
 
