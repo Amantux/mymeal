@@ -3,6 +3,7 @@ import os
 import re
 import uuid
 import secrets
+from types import SimpleNamespace
 from urllib.parse import urljoin
 
 import httpx
@@ -439,6 +440,41 @@ def is_household_food(gid: str):
         Food.group_id == gid, db.func.lower(Food.name) == name.lower()).first() is not None
 
 
+#: How much a state warns, for ``ingredient_rows``. (The words of the two
+#: engines do not overlap but for "unknown", which is the same thing in both.)
+_WARNS = {"no_known_ingredient_identified": 0, "no_conflict_identified": 0,
+          "unknown": 1, "may_contain": 2, "uncertain": 2, "contains": 3}
+
+
+def panel_states(line: str, note: str) -> dict[str, int]:
+    """What "What this contains" says of one line with a note, for
+    ``ingredient_rows``: read as `_safety_lines` reads a stored row."""
+    from ..services import food_reference
+
+    row = SimpleNamespace(display=line, note=note)
+    try:
+        found = food_reference.screen_lines(
+            _safety_lines(SimpleNamespace(id="", ingredients=[row])))
+    except (food_reference.NothingToScreen, food_reference.ScreeningUnavailable):
+        return {}
+    return {
+        **{f"allergen {v.allergen}": _WARNS[v.state.value]
+           for v in found.allergens.verdicts},
+        # ("Incompatible" is not above 2: eggs beside a vegan line are no allergen
+        # to refuse for, and the allergens say it when they are.)
+        **{f"diet {v.diet}": _WARNS.get(v.state.value, 2.5)
+           for v in found.diets.verdicts}}
+
+
+def no_rows(data: dict):
+    """An answer for ingredients that are no list of rows, or None."""
+    rows = data.get("ingredients")
+    if not rows or isinstance(rows, list) and all(isinstance(r, dict) for r in rows):
+        return None
+    return jsonify({"error": "Send ingredients as a list of objects, like "
+                             '{"display": "1 cup rice"}.'}), 400
+
+
 def _with_old_rows(recipe: Recipe, data: dict) -> tuple[dict, dict | None]:
     """``data`` with its ingredient rows completed from the ones they replace.
 
@@ -454,7 +490,7 @@ def _with_old_rows(recipe: Recipe, data: dict) -> tuple[dict, dict | None]:
             "refRecipeName": ing.ref_recipe.name if ing.ref_recipe else ""}
            for row, ing in zip(snapshot_ingredients(recipe), recipe.ingredients)]
     rows, changes = ingredient_rows.merge(
-        old, data["ingredients"], is_household_food(recipe.group_id))
+        old, data["ingredients"], is_household_food(recipe.group_id), panel_states)
     return {**data, "ingredients": rows}, changes
 
 
@@ -538,6 +574,8 @@ def list_recipes():
 @login_required
 def create_recipe():
     data = request.get_json(force=True) or {}
+    if (wrong := no_rows(data)) is not None:
+        return wrong
     name = data.get("name") or "New Recipe"
     recipe = Recipe(
         name=name,
@@ -1100,8 +1138,11 @@ def update_recipe(recipe_id):
     from ..services import ingredient_rows
 
     recipe = _get(recipe_id)
+    data = request.get_json(force=True) or {}
+    if (wrong := no_rows(data)) is not None:
+        return wrong
     try:
-        data, changes = _with_old_rows(recipe, request.get_json(force=True) or {})
+        data, changes = _with_old_rows(recipe, data)
     except ingredient_rows.Unclear as exc:
         # Its own message, written for the person; nothing is saved yet.
         return jsonify({"error": str(exc)}), 422

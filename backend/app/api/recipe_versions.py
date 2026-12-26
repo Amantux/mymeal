@@ -175,7 +175,7 @@ def start_experiment(rid):
 def edit_version(rid, vid):
     """Edit an experiment's snapshot only — the live recipe is NOT touched."""
     from ..services import ingredient_rows
-    from .recipes import is_household_food
+    from .recipes import is_household_food, no_rows, panel_states
 
     v = _version(rid, vid)
     if v.kind != "experiment":
@@ -183,6 +183,8 @@ def edit_version(rid, vid):
     if v.status != "open":
         return jsonify({"error": "this experiment is closed"}), 422
     data = request.get_json(force=True) or {}
+    if (wrong := no_rows(data)) is not None:
+        return wrong
     # Store the submitted recipe payload as the snapshot; keep meta fields.
     snap = {k: v_ for k, v_ in data.items()
             if k not in ("label", "note", "rating", "feedback")}
@@ -191,7 +193,7 @@ def edit_version(rid, vid):
         try:
             snap["ingredients"], changes = ingredient_rows.merge(
                 json.loads(v.snapshot or "{}").get("ingredients"),
-                snap["ingredients"], is_household_food(v.group_id))
+                snap["ingredients"], is_household_food(v.group_id), panel_states)
         except ingredient_rows.Unclear as exc:
             return jsonify({"error": str(exc)}), 422
     v.snapshot = json.dumps(snap)

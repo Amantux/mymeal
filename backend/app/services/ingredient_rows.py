@@ -6,22 +6,31 @@ the line went with every save: the note "with peanuts" on "1 cup rice", and
 with it "contains peanuts" (#137). So a row is given back what its request does
 not mention, from the old row it stands for.
 
-Three rules hold it together. A field that IS sent counts, an empty one too:
+Four rules hold it together. A field that IS sent counts, an empty one too:
 that is how something is removed. A row that sends every field, as the editor
-does, is not touched. And nothing is guessed: when two old rows could be meant
-and it matters which, `Unclear` is raised and the caller saves nothing.
+does, is not touched. Nothing is guessed: when two old rows could be meant and
+it matters which, `Unclear` is raised and the caller saves nothing. And what was
+said about one food is not said about another: "dairy-free" on milk does not
+stay when the line says cheddar, "with peanuts" does.
 """
 from __future__ import annotations
 
+import json
 import re
 from collections import defaultdict
 from typing import Callable, NamedTuple
 
 from . import food_resolve, units
 
-#: A row with all of these, and a food in one form or another, is complete.
-_FIELDS = ("note", "qualifier", "section")
-_FOODS = ("food", "foodId", "refRecipeId")
+#: What a row can hold beside its line. (A food also has its id.)
+_BESIDE = ("note", "qualifier", "food", "refRecipeId")
+#: What a row may be sent with: these, and what the API itself answers. Another
+#: name would do nothing, and nobody would know ("variety" is `qualifier`).
+_KNOWN = frozenset(_BESIDE) | frozenset("""
+    id display section freeText position quantity unit unitId foodId refRecipe
+    refRecipeName stored amountText unitText restText altText optional unmeasured
+    componentAmountUnclear
+""".split())
 #: What `recipes._set_ingredients` stores of a line.
 _LONGEST = 1000
 #: ...and how many of them. (Not worth reading more than can be kept.)
@@ -29,6 +38,14 @@ _MOST = 200
 #: Count makings of a linked recipe, and are no part of its name.
 _BATCHES = frozenset({"batch", "unit", "portion", "serving", "recipe"})
 _JOINS = frozenset({"and", "or", "with", "without"})
+#: Says what is NOT in a food, or for whom it is.
+_CLAIM_RE = re.compile(r"""
+    \b(?:free\ (?:of|from)\ \w+ | (?:\w+[-\ ])?\w*(?:free|frei)\b(?![-\ ](?:range|run)\b)
+    | (?:contains?\ )?(?:no|non|without|ohne|sans)\b[-\ ]?\w*
+    | (?:suitable\ )?(?:for\ )?(?:vegans?|vegetarians?|veggie|co?eliacs?)
+    | plant[-\ ]based | halal | kosher)\b""", re.IGNORECASE | re.VERBOSE)
+#: Of `states`: the panel says "contains".
+_CONTAINS = 3
 
 
 class Unclear(ValueError):
@@ -104,26 +121,42 @@ class _New:
     def __init__(self, at: int, row: dict):
         self.at, self.row, self.text = at, row, _text(row)
         self.food = _food_of(self.text)
-        self.complete = (all(field in row for field in _FIELDS)
-                         and any(field in row for field in _FOODS))
+        self.missing = {field for field in _BESIDE if field not in row}
+        if "foodId" in row or row.get("refRecipeId"):
+            self.missing.discard("food")
+        #: Sent as an editor does, that says of every field what it is now. Not
+        #: every one of them says that there is no link, when there is none.
+        self.whole = "section" in row and self.missing <= {"refRecipeId"}
 
 
-def _alike(olds: list[_Old]) -> bool:
-    """Whether it makes no difference which of them is taken."""
-    return all(old.beside == olds[0].beside for old in olds)
+def _open(olds: list[_Old], news: list[_New], *, any_at_all=False) -> list[str]:
+    """The fields that would come out differently with another one of `olds`, or
+    with none of them, and that not all of `news` say themselves."""
+    return [field for field in _BESIDE
+            if any(field in new.missing for new in news)
+            and (len({old.beside.get(field) for old in olds}) > 1
+                 or any_at_all and field in olds[0].beside)]
 
 
-def _refuse(olds: list[_Old], news: list[_New]):
-    if all(new.complete for new in news):
-        return
-    lines = " and ".join(f"'{new.text}'" for new in news if not new.complete)
+def _refuse(olds: list[_Old], news: list[_New], fields: list[str]):
+    """Says what to send, in the names every client uses, so that the same edit
+    with that in it is saved."""
+    asked = [new for new in news if set(fields) & new.missing]
+    lines = " and ".join(f"'{new.text}'" for new in asked)
+    like = json.dumps({"display": asked[0].text, **dict.fromkeys(fields, "")},
+                      ensure_ascii=False)
+    held = "; ".join(f"'{old.text}' with " + (", ".join(
+        f'{field} "{old.beside[field]}"' + (
+            f" (the recipe '{name}')" if field == "refRecipeId"
+            and (name := _said(old.row, "refRecipeName")) else "")
+        for field in fields if field in old.beside) or "none of these") for old in olds)
     raise Unclear(
         f"Nothing was saved: it is not clear which of the old lines {lines} "
-        f"stands for: {'; '.join(map(str, olds))}. Send the note, variety, food "
-        "and link of these lines too, or their id, or change one line at a time.")
+        f"stands for. Write each of these lines as an object, like {like}, with "
+        f"what it should have; \"\" is nothing. The old lines are {held}.")
 
 
-def _pair(olds: list[_Old], news: list[_New]) -> dict[int, _Old]:
+def _pair(olds: list[_Old], news: list[_New], is_food) -> dict[int, _Old]:
     """The old row that each new one stands for, by the place of the new one.
     By id, then by the same text, then by a similar text, then by place."""
     pairs: dict[int, _Old] = {}
@@ -158,8 +191,8 @@ def _pair(olds: list[_Old], news: list[_New]) -> dict[int, _Old]:
     for some_old, some_new in left(lambda row: row.text.casefold()):
         if len(some_old) == 1:
             some_new = sorted(some_new, key=lambda n: n.at != some_old[0].at)
-        elif len(some_old) != len(some_new) and not _alike(some_old):
-            _refuse(some_old, some_new)
+        elif len(some_old) != len(some_new) and (fields := _open(some_old, some_new)):
+            _refuse(some_old, some_new, fields)
         join(some_old, some_new)
 
     # "1 cup rice, 2 cups rice" that comes back as "2 cups rice, 4 cups rice"
@@ -167,23 +200,24 @@ def _pair(olds: list[_Old], news: list[_New]) -> dict[int, _Old]:
     for some_old, some_new in by_food:
         found = [new.at in pairs for new in some_new]
         if (len(some_old) == len(some_new) and any(found) and not all(found)
-                and not _alike(some_old)
+                and (fields := _open(some_old, some_new))
                 and any(pairs.get(new.at, old) is not old
                         for old, new in zip(some_old, some_new))):
-            _refuse(some_old, some_new)
+            _refuse(some_old, some_new, fields)
 
     for some_old, some_new in left(lambda row: row.food):
         if not some_old[0].food:
             continue
         if len(some_old) == 1 < len(some_new) and some_old[0].beside:
             there = [new for new in some_new if new.at == some_old[0].at]
-            if not there:
-                _refuse(some_old, some_new)
+            if not there and (fields := _open(some_old, some_new, any_at_all=True)):
+                _refuse(some_old, some_new, fields)
             some_new = there or some_new
-        elif len(some_old) > 1 and not _alike(some_old) and not (
+        elif len(some_old) > 1 and not (
                 len(some_old) == len(some_new)
-                and all(map(same_place, some_old, some_new))):
-            _refuse(some_old, some_new)
+                and all(map(same_place, some_old, some_new))) and (
+                fields := _open(some_old, some_new)):
+            _refuse(some_old, some_new, fields)
         join(some_old, some_new)
 
     # What stands between the same two neighbours.
@@ -202,8 +236,10 @@ def _pair(olds: list[_Old], news: list[_New]) -> dict[int, _Old]:
     for some_old, some_new in left(gap_of.get):
         if len(some_old) == len(some_new) == 1:
             join(some_old, some_new)
-        elif any(old.beside for old in some_old):
-            _refuse(some_old, some_new)
+        elif all(_names_another(old, new, is_food) for old in some_old for new in some_new):
+            continue                                # these went, those are new
+        elif fields := _open([*some_old, _Old(-1, {})], some_new):
+            _refuse(some_old, some_new, fields)
     return pairs
 
 
@@ -214,7 +250,30 @@ def _names_another(old: _Old, new: _New, is_food: Callable[[str], bool]) -> bool
     return food_resolve.is_known(new.food) or is_food(new.food)
 
 
-def _filled(old: _Old, new: _New, is_food, kept: list, removed: list) -> dict:
+def _of_another_food(old: _Old, new: _New, field: str, states) -> tuple[str, str]:
+    """What of a note or variety may stand beside a line about another food, and
+    what may not: a claim, and whatever would let the panel say less than it
+    says of the line alone. One that warns too, in the same breath, is refused."""
+    alone, stay, gone = states(new.text, ""), [], []
+    for part in filter(None, map(str.strip, re.split(r"[,;\n]+", old.row[field]))):
+        now = states(new.text, ", ".join([*stay, part]))
+        claim = _CLAIM_RE.search(part) and not re.search(r"\bnot\b", part, re.IGNORECASE)
+        if not claim and not any(now.get(key, state) < state for key, state in alone.items()):
+            stay.append(part)
+            continue
+        rest = states(new.text, _CLAIM_RE.sub(" ", part).strip())
+        if any(state == _CONTAINS > alone.get(key, 0) for key, state in rest.items()):
+            like = json.dumps({"display": new.text, field: ""}, ensure_ascii=False)
+            raise Unclear(
+                f"Nothing was saved: '{new.text}' is another food than '{old.text}', "
+                f"and myMeal cannot tell what of its {field} \"{part}\" is still "
+                f"true. Write this line as an object, like {like}, with the {field} "
+                "it should have; \"\" is nothing.")
+        gone.append(part)
+    return ", ".join(stay), ", ".join(gone)
+
+
+def _filled(old: _Old, new: _New, is_food, states, kept: list, removed: list) -> dict:
     """`new`, with what it does not mention taken from `old`."""
     row, was = dict(new.row), old.row
     if not new.text:
@@ -233,6 +292,9 @@ def _filled(old: _Old, new: _New, is_food, kept: list, removed: list) -> dict:
     else:
         another = _names_another(old, new, is_food)
 
+    # Known or not: "2 EL Erdnussbutter" may be the same food or any other.
+    changed = new.text and new.food not in (old.food, _food_of(_said(was, "food")))
+
     def keep(field, belongs_to_food):
         if field in row or (field == "food" and food_sent) or not was.get(field):
             return
@@ -245,10 +307,22 @@ def _filled(old: _Old, new: _New, is_food, kept: list, removed: list) -> dict:
         # What the old line said itself, the new line says or does not.
         if not aside and not (
                 _food_of(text) == old.food if field == "food" else _says(text, was[field])):
+            if field == "food":
+                removed.append(f"food '{was[field]}' of '{old.text}', because "
+                               f"myMeal does not know what food '{text}' is")
             return
-        row[field] = was[field]
+        stays, label = was[field], {"qualifier": "variety"}.get(field, field)
+        if aside and changed and field in ("note", "qualifier"):
+            stays, gone = _of_another_food(old, new, field, states)
+            if gone:
+                removed.append(f"{label} '{gone}' of '{old.text}', because "
+                               f"'{text}' may be another food")
+            if not stays:
+                return
+        row[field] = stays
         if aside:
-            kept.append(f"{old.told(field)} on '{text}'")
+            kept.append(f"{old.told(field)} on '{text}'" if stays == was[field]
+                        else f"{label} '{stays}' on '{text}'")
 
     keep("note", False)
     keep("qualifier", True)
@@ -267,9 +341,12 @@ def _filled(old: _Old, new: _New, is_food, kept: list, removed: list) -> dict:
     return row
 
 
-def merge(old: list, new, is_food: Callable[[str], bool]) -> Merged:
+def merge(old: list, new, is_food: Callable[[str], bool],
+          states: Callable[[str, str], dict[str, int]]) -> Merged:
     """`new` as it can be stored. `old` are the rows it replaces, in the shape
-    of a version snapshot, with an `id` and a `refRecipeName` if there is one."""
+    of a version snapshot, with an `id` and a `refRecipeName` if there is one.
+    `states` gives what the allergen panel says of a line and a note, by key, as
+    a number: the higher, the more it warns, and `_CONTAINS` is "contains"."""
     if not isinstance(new, list) or not all(isinstance(row, dict) for row in new):
         return Merged(new, None)
     olds = [_Old(at, row) for at, row in enumerate(
@@ -278,13 +355,28 @@ def merge(old: list, new, is_food: Callable[[str], bool]) -> Merged:
     news = [_New(at, row) for at, row in enumerate(new[:_MOST])]
     # (A row with neither line nor id has nothing to be recognised by.)
     known = [n for n in news if n.text or str(n.row.get("id") or "") in ids]
-    if not olds or all(n.complete for n in known):
+    linked = any(row.row.get("refRecipeId") for row in olds)
+    if not olds or all(n.whole and not (linked and n.missing) for n in known):
         return Merged(new, None)
-    pairs = _pair(olds, known)
+    for row in known:
+        if not row.whole and (odd := sorted(map(str, set(row.row) - _KNOWN))):
+            raise Unclear(
+                f"Nothing was saved: a line has no field '{odd[0]}'. Beside "
+                "\"display\" it can have \"note\", \"qualifier\" (the variety), "
+                "\"food\", \"refRecipeId\" (a linked recipe) and \"section\".")
+    pairs = _pair(olds, known, is_food)
+    sections = defaultdict(set)
+    for row in olds:
+        sections[row.food].add(_said(row.row, "section"))
     rows, kept, removed = list(new), [], []
     for row in known:
-        if row.at in pairs and not row.complete:
-            rows[row.at] = _filled(pairs[row.at], row, is_food, kept, removed)
+        old_row = pairs.get(row.at)
+        if old_row and not (row.whole and not old_row.row.get("refRecipeId")):
+            rows[row.at] = _filled(old_row, row, is_food, states, kept, removed)
+        elif not old_row and "section" not in row.row and row.food and len(
+                sections.get(row.food, ())) == 1:
+            # A line that was split in two, or doubled, is still for its part.
+            rows[row.at] = {**row.row, "section": next(iter(sections[row.food]))}
     stay = {old.at for old in pairs.values()}
     removed += [f"the line {old}" for old in olds if old.at not in stay]
     return Merged(rows, {"kept": kept, "removed": removed})
