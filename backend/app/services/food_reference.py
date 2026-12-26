@@ -97,7 +97,7 @@ import logging
 import os
 import re
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from ..logsafe import scrub
@@ -1861,6 +1861,9 @@ class SafetyLine:
     text: str
     optional: bool = False
     components: tuple["SafetyLine", ...] = ()
+    #: What foodcore reads in place of `text`, when that has to differ from
+    #: what a person is shown. See `noted_lines`.
+    read_as: str = ""
 
     def __post_init__(self) -> None:
         if not (self.text or "").strip():
@@ -1948,7 +1951,7 @@ def screen_lines(lines) -> RecipeSafety:
 
     def _ref(row: SafetyLine):
         return fca.IngredientRef(
-            text=row.text, optional=row.optional,
+            text=row.read_as or row.text, optional=row.optional,
             components=tuple(_ref(c) for c in row.components),
         )
 
@@ -1967,4 +1970,71 @@ def screen_lines(lines) -> RecipeSafety:
             "Allergen and dietary screening could not be completed for this "
             "recipe."
         ) from None
+    shown = dict(_labels(rows))
+    if any(read != label for read, label in shown.items()):
+        allergens = _relabelled(allergens, shown)
+        diets = _relabelled(diets, shown)
     return RecipeSafety(allergens=allergens, diets=diets, lines=rows)
+
+
+def _labels(rows, read: str = "", shown: str = ""):
+    """(foodcore's label, the one to show) for every line, nested as
+    foodcore nests them: "stock → 1 onion"."""
+    for row in rows:
+        label = read + (row.read_as or row.text), shown + row.text
+        yield label
+        yield from _labels(row.components, *(f"{part} → " for part in label))
+
+
+def _relabelled(screening, shown: dict[str, str]):
+    def named(item):
+        return replace(item, ingredient=shown.get(
+            item.ingredient, item.ingredient))
+
+    changes = {"verdicts": tuple(
+        replace(v, evidence=tuple(map(named, v.evidence)))
+        for v in screening.verdicts)}
+    if hasattr(screening, "coverage"):
+        changes["coverage"] = tuple(map(named, screening.coverage))
+    return replace(screening, **changes)
+
+
+def _answers(line: SafetyLine) -> dict[str, int]:
+    """Every allergen and diet of one line: 0 clear, 1 not known, 2 a finding.
+    "May contain" is a finding too: "bread, gluten-free" may be believed that
+    far, and no further."""
+    safety = screen_lines([line])
+    return {key: {"no_known_ingredient_identified": 0,
+                  "no_conflict_identified": 0, "unknown": 1}.get(state.value, 2)
+            for key, state in (
+                *((v.allergen, v.state) for v in safety.allergens.verdicts),
+                *((v.diet, v.state) for v in safety.diets.verdicts))}
+
+
+@lru_cache(maxsize=4096)
+def note_names_nothing(note: str) -> bool:
+    """Whether all foodcore has to say of `note` on its own is that it names no
+    food: "chopped". Not of one with words it could not read."""
+    (read,) = screen_lines([note]).allergens.coverage
+    return read.unscreened == ("unrecognised: no food is named",)
+
+
+@lru_cache(maxsize=4096)
+def noted_lines(text: str, note: str, optional: bool) -> tuple[SafetyLine, ...]:
+    """The line `text` and the `note` kept beside it, as what to screen.
+
+    A note may add a finding, or make one uncertain. It never clears what the
+    line alone has and is never cleared by the line. Foodcore reads across a
+    comma, so "butter, beans" is a bean and "1 cup rice, milk" is rice milk;
+    across ", with " it does not. That is its present behaviour and no promise,
+    so the answers are compared, and whichever half lost something is screened
+    as a line of its own as well."""
+    joined = SafetyLine(text=f"{text}, {note}", optional=optional,
+                        read_as=f"{text}, with {note}")
+    answers = _answers(joined)
+    halves = [SafetyLine(text=text, optional=optional)]
+    if not note_names_nothing(note):
+        halves.append(SafetyLine(text=note, optional=optional))
+    return (joined, *(
+        half for half in halves
+        if any(answers[key] < found for key, found in _answers(half).items())))

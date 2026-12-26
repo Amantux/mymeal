@@ -13,6 +13,9 @@ verified by deleting the relevant code and watching this file go red:
     consult `Food.allergens` → `test_an_empty_food_allergens_list_is_never_a_
     clearance` fails).
 """
+import json
+from dataclasses import replace
+
 import pytest
 
 from app.services import food_reference as fr
@@ -748,6 +751,10 @@ def _with_note(auth_client, display, note, **row):
     ("1 cup coconut milk", "milk", "milk", "contains"),
     ("2 eggs", "nuts optional", "egg", "contains"),
     ("2 eggs", "optional", "egg", "may_contain"),
+    # foodcore reads "rice, milk" as rice milk
+    ("1 cup rice", "milk", "milk", "contains"),
+    # a claim is believed this far, as it is within a line
+    ("4 slices bread", "gluten-free", "wheat", "may_contain"),
 ])
 def test_a_note_is_screened_with_its_line(auth_client, display, note, key, state):
     body, recipe_id = _with_note(auth_client, display, note)
@@ -763,6 +770,83 @@ def test_a_note_is_screened_with_its_line(auth_client, display, note, key, state
     for name, value in (("contains", "contains"), ("mayContain", "may_contain"),
                         ("unknown", "unknown")):
         assert (label in tags[name]) is (state == value)
+
+
+@pytest.mark.parametrize("display, note, key", [
+    ("200 g butter", "beans", "milk"), ("2 eggs", "plant-based", "egg"),
+    ("100 g coconut", "oil", "tree_nuts")])
+def test_a_line_keeps_its_own_allergen_beside_a_note(
+        auth_client, display, note, key):
+    """Read across a comma, these are other foods: butter beans, coconut oil."""
+    body, _ = _with_note(auth_client, display, note)
+
+    assert _by_key(body["allergens"], key)["state"] == "contains"
+    assert body["coverage"][0]["ingredient"] == f"{display}, {note}"
+
+
+_BESIDE = ["1 cup rice", "200 g butter", "2 eggs", "100 g coconut",
+           "1 cup oats", "4 slices bread", "100 g cocoa", "2 tbsp soy sauce",
+           "1 onion", "50 g margarine"]
+_NOTES = ["milk", "beans", "oil", "plant-based", "butter", "cream", "flour",
+          "noodles", "nuts", "egg", "vegan", "dairy-free", "may contain milk",
+          "cooked in milk", "sauce", "牛奶", "chopped", "lard", "honey"]
+
+
+def _levels(*lines):
+    """0 clear, 1 unknown, 2 a finding, of every allergen and diet."""
+    safety = fr.screen_lines(lines)
+    return {v.label: 0 if v.state.value.startswith("no_") else
+            1 if v.state.value == "unknown" else 2
+            for v in (*safety.allergens.verdicts, *safety.diets.verdicts)}
+
+
+def _less_careful(note, joined, *halves):
+    return [(half, note, label) for half in halves
+            for label, level in _levels(half).items() if joined[label] < level]
+
+
+@pytest.mark.parametrize("line", _BESIDE)
+def test_a_note_clears_nothing_and_is_not_cleared(line):
+    wrong = []
+    for note in _NOTES:
+        joined = _levels(*fr.noted_lines(line, note, False))
+        wrong += _less_careful(note, joined, line, *(
+            [] if note == "chopped" else [note]))
+
+    assert wrong == []
+
+
+def test_nor_when_foodcore_reads_across_the_joining_word(monkeypatch):
+    """", with " keeps the two apart in foodcore 0.3.1. Were it to stop, the
+    half that lost something is a line of its own."""
+    screen = fr.screen_lines
+    monkeypatch.setattr(fr, "screen_lines", lambda lines: screen([
+        replace(row, read_as=row.read_as.replace(", with ", ", "))
+        if isinstance(row, fr.SafetyLine) else row
+        for row in lines]))
+    fr.noted_lines.cache_clear()
+    try:
+        assert [[row.text for row in fr.noted_lines(*pair, False)]
+                for pair in (("1 cup rice", "milk"), ("200 g butter", "beans"),
+                             ("1 cup rice", "rinsed"))] == [
+            ["1 cup rice, milk", "milk"],
+            ["200 g butter, beans", "200 g butter", "beans"],
+            ["1 cup rice, rinsed"]]
+    finally:
+        fr.noted_lines.cache_clear()
+
+
+def test_nobody_reads_the_joining_word(auth_client):
+    stock = auth_client.post("/api/v1/recipes", json={
+        "name": "Stock", "ingredients": [
+            {"display": "1 cup rice", "note": "cooked in milk"}]}).get_json()
+    for body in (
+            _with_note(auth_client, "1 cup rice", "cooked in milk")[0],
+            _with_note(auth_client, "1 batch stock", "",
+                       refRecipeId=stock["id"])[0]):
+        said = json.dumps(body, ensure_ascii=False)
+        assert "1 cup rice, cooked in milk" in said
+        assert ", with " not in said
 
 
 def test_a_note_with_milk_rules_out_the_diets_too(auth_client):
@@ -800,3 +884,16 @@ def test_a_note_on_a_linked_recipe_is_screened(auth_client, note, state, full):
     assert [c["ingredient"] for c in body["coverage"]] == [
         "1 batch salt mix", "1 batch salt mix → 1 tsp salt",
         f"1 batch salt mix → {note}"]
+
+
+@pytest.mark.parametrize("note", ["chopped", "optional", "to taste"])
+def test_a_harmless_note_on_a_linked_recipe_says_nothing(auth_client, note):
+    salt = _make_recipe(auth_client, "Salt", ["1 tsp salt"])
+    body, _ = _with_note(auth_client, "1 batch Salt", note,
+                         refRecipeId=salt["id"])
+
+    assert body["fullyScreened"] is True
+    assert {a["state"] for a in body["allergens"]} == {
+        "no_known_ingredient_identified"}
+    assert [c["ingredient"] for c in body["coverage"]] == [
+        "1 batch Salt", "1 batch Salt → 1 tsp salt"]

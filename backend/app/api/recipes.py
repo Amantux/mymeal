@@ -729,8 +729,8 @@ def _safety_lines(recipe, seen=None, depth=0, budget=None):
     rather than copied. Beyond a cap a component is simply not expanded — it
     stays as its own line and screens as text, which is the honest answer.
 
-    EVERY ROW IS REPRESENTED. There is no `continue` in this function, and
-    there must never be one: a dropped line is indistinguishable from a clean
+    EVERY ROW IS REPRESENTED. The one `continue` in this function follows an
+    `extend` that is never empty, and no other may be added: a dropped line is indistinguishable from a clean
     line, and the whole feature exists to keep those apart.
     """
     from ..services import components, food_reference, units
@@ -756,9 +756,11 @@ def _safety_lines(recipe, seen=None, depth=0, budget=None):
         if note and kids:
             # foodcore does not ask whether it could read a line that has
             # components, so an unread note must be a line of its own.
-            kids += (food_reference.SafetyLine(text=note),)
+            if not food_reference.note_names_nothing(note):
+                kids += (food_reference.SafetyLine(text=note),)
         elif note:
-            text = f"{text}, {note}"
+            rows.extend(food_reference.noted_lines(text, note, bool(optional)))
+            continue
         rows.append(food_reference.SafetyLine(
             text=text,
             # `parse_line`, not `annotations`: annotations deliberately
