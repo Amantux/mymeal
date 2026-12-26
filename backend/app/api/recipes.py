@@ -284,6 +284,15 @@ def _set_ingredients(recipe: Recipe, rows):
     for i, row in enumerate((rows or [])[:MAX_INGREDIENT_ROWS]):
         display = str(row.get("display", ""))[:_DISPLAY_LEN]
         qty = row.get("quantity")
+        food_text = str(row.get("food") or "").strip()
+        if not display and not row.get("foodId") and (
+                "," in food_text or food_text != " ".join(food_text.split())):
+            # A food's name keeps neither, so "rice, milk" would be saved as
+            # rice and "rice  milk" as rice milk. The line keeps both.
+            amount = units.format_qty(qty) if isinstance(qty, (int, float)) \
+                and qty > 0 else str(qty or "").strip()
+            display = " ".join(x for x in (
+                amount, str(row.get("unit") or "").strip(), food_text) if x)[:_DISPLAY_LEN]
         # The author declared this line to be PROSE ("a good knob of butter, for
         # finishing"). Every catalog write below is skipped for it, because
         # find-or-creating that line would put the whole sentence in the shared

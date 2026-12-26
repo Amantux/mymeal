@@ -18,6 +18,23 @@ whether to hit Update — not for developers reading a diff.
   "contains" into "may contain". Only a note that is the claim itself does, such
   as "gluten-free" or "certified vegan".
 
+## NEXT-VERSION
+
+- **Allergy fix: "200 grams flour" is wheat flour.** It was read as "gram flour",
+  which is made of chickpeas, so a recipe could show no wheat and no gluten.
+  "Gram flour" and "200 g gram flour" are still chickpea flour.
+- **Two foods on one line are no longer read as a third.** "Rice, milk" was read as
+  rice milk and "butter, beans" as butter beans, both without milk. Such a line now
+  says that it was not fully read, and rules nothing out. Put each food on a line of
+  its own to get an answer.
+- **Fewer ordinary lines are "not fully read".** Notes such as "at room
+  temperature", "plus extra to serve" and "drained and rinsed" are now understood.
+- You do not have to do anything: every recipe is checked again when you open it.
+- A recipe pasted from another program keeps a tab or a wide gap between two words,
+  so that two foods in one line are seen as two.
+- An ingredient sent by another program as just a food, "rice, milk", was saved as
+  rice. The whole line is now kept.
+
 ## 1.2.75
 
 - **Allergy fix.** An ingredient written in another alphabet, such as "牛奶" or

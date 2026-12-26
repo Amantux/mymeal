@@ -411,3 +411,25 @@ describe('a row that links a recipe', () => {
     expect(row).toMatchObject({ asWritten: true, refRecipeId: 'r1' })
   })
 })
+
+describe('a gap that parts two foods', () => {
+  // The allergen check reads "rice  milk" as two foods and "rice milk" as one.
+  const lines = ['rice, milk', 'rice\tmilk', 'rice  milk', 'butter, beans']
+
+  it('is kept while nobody edits the row, and when its amount is edited', () => {
+    for (const line of lines) {
+      const row = ingredientToRow({ display: `1 cup ${line}`, quantity: 1, unit: 'cup', food: line })
+      expect(rowToDisplay(row)).toBe(`1 cup ${line}`)
+      expect(rowToDisplay({ ...row, quantity: '2' })).toBe(`2 cup ${line}`)
+    }
+  })
+
+  it('is kept in a line that is typed or pasted, and in free text', () => {
+    for (const line of lines) {
+      expect(rowToDisplay(ingredientToRow({ display: line, freeText: true }))).toBe(line)
+      expect(rowToDisplay({ quantity: '1', unit: 'cup', food: line })).toBe(`1 cup ${line}`)
+      const [row] = parsedRows([{ display: line, quantity: 0, unit: '', food: line, note: '' }])
+      expect(rowToDisplay(row)).toBe(line)
+    }
+  })
+})
