@@ -318,6 +318,8 @@ PIECES = [
     ("zest and juice of 1 lemon", [("Lemons", 1, "count")], ENOUGH),
     ("juice of a lemon", [("Lemons", 1, "count")], ENOUGH),
     ("juice of half a lemon", [("Lemons", 1, "count")], UNKNOWN),
+    # The rule counts fruit; it does not read any other measure of it.
+    ("juice of 1 kg lemons", [("Lemons", 2, "kg")], UNKNOWN),
     ("juice of 1/2 lemon", [("Lemons", 0.4, "count")], UNKNOWN),
     ("juice of 1 lemon (3 tbsp)", [("Lemons", 1, "count")], UNKNOWN),
     ("juice of 1 lemon, plus 2 lemons", [("Lemons", 1, "count")], UNKNOWN),
