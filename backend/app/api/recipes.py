@@ -1261,6 +1261,8 @@ def parse_ingredient_lines():
             # they save.
             "food": " ".join(x for x in (p["prefix"], p["rest"]) if x),
             "note": note,
+            # Also at the front of `food`; apart, for a client that keeps the line.
+            "prefix": p["prefix"],
         })
     return jsonify({"ingredients": rows})
 

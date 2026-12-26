@@ -15,7 +15,7 @@ import pytest
 
 from app.extensions import db
 from app.models import Recipe
-from app.services import inventory
+from app.services import inventory, units
 
 _EDITOR = pathlib.Path(__file__).parent / "fixtures" / "editor.mjs"
 _NODE = shutil.which("node")
@@ -24,11 +24,33 @@ pytestmark = pytest.mark.skipif(
     _NODE is None and not os.environ.get("CI"), reason="needs node")
 
 
-def _editor(**given):
+def _run(given):
     done = subprocess.run([_NODE, str(_EDITOR)], input=json.dumps(given),
                           capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
+
+
+def parse(client, lines):
+    """What /recipes/parse makes of `lines`, line by line."""
+    read = []
+    for at in range(0, len(lines), 200):
+        got = client.post("/api/v1/recipes/parse",
+                          json={"lines": lines[at:at + 200]})
+        read += got.get_json()["ingredients"]
+    assert len(read) == len(lines)
+    return read
+
+
+def editor(client, source, rows, **given):
+    """The rows a screen shows for `rows`, and what it sends for them."""
+    given = {"from": source, "rows": rows, "reads": {}, **given}
+    for _ in range(3):
+        got = _run(given)
+        if "unread" not in got:
+            return got
+        given["reads"].update(zip(got["unread"], parse(client, got["unread"])))
+    raise AssertionError("the editor keeps asking for lines")
 
 
 #: (amount box, unit box, food box) -> (stored number, stored unit)
@@ -91,7 +113,7 @@ def _kept(recipe):
 def test_nothing_changes_after_the_first_save(auth_client, note):
     typed = [{"quantity": q, "unit": u, "food": f, "note": note}
              for (q, u, f), _ in TYPED]
-    first = _saved(auth_client, None, _editor(typed=typed)["payload"])
+    first = _saved(auth_client, None, editor(auth_client, "typed", typed)["payload"])
     url = f"/api/v1/recipes/{first['id']}"
 
     assert [(round(q, 6), u) for _, q, u, *_ in _kept(first)] == [
@@ -101,7 +123,8 @@ def test_nothing_changes_after_the_first_save(auth_client, note):
 
     saved = first
     for _ in range(3):
-        opened = _editor(loaded=saved["ingredients"])
+        opened = editor(
+            auth_client, "loaded", saved["ingredients"])
         saved = _saved(auth_client, url, opened["payload"])
         assert _kept(saved) == _kept(first)
     # What the author typed is what the author sees, not the number in it.
@@ -118,19 +141,19 @@ def test_a_line_that_says_more_than_its_fields_survives_the_editor(auth_client):
 
     saved = first
     for _ in range(3):
-        saved = _saved(auth_client, url, _editor(
-            loaded=saved["ingredients"])["payload"])
+        saved = _saved(auth_client, url, editor(
+            auth_client, "loaded", saved["ingredients"])["payload"])
         assert _kept(saved) == _kept(first)
 
 
 def test_editing_the_note_does_not_turn_two_dozen_into_two(auth_client, app):
     """The row is rebuilt from its fields then, and the amount is one of them."""
-    first = _saved(auth_client, None, _editor(typed=[
+    first = _saved(auth_client, None, editor(auth_client, "typed", [
         {"quantity": q, "unit": u, "food": f} for (q, u, f), _ in TYPED
     ])["payload"])
 
-    saved = _saved(auth_client, f"/api/v1/recipes/{first['id']}", _editor(
-        loaded=first["ingredients"], edit={"note": "local"})["payload"])
+    saved = _saved(auth_client, f"/api/v1/recipes/{first['id']}", editor(
+            auth_client, "loaded", first["ingredients"], edit={"note": "local"})["payload"])
 
     for ((quantity, *_), _), was, now in zip(TYPED, _kept(first), _kept(saved)):
         assert now[1:4] == was[1:4]
@@ -149,10 +172,10 @@ def test_no_amount_typed_in_the_editor_is_met_by_less(auth_client, app):
                                 ("Salt", "g"))]
     enough = []
     for (quantity, unit, food), _ in TYPED:
-        first = _saved(auth_client, None, _editor(typed=[
+        first = _saved(auth_client, None, editor(auth_client, "typed", [
             {"quantity": quantity, "unit": unit, "food": food}])["payload"])
-        again = _saved(auth_client, f"/api/v1/recipes/{first['id']}", _editor(
-            loaded=first["ingredients"])["payload"])
+        again = _saved(auth_client, f"/api/v1/recipes/{first['id']}", editor(
+            auth_client, "loaded", first["ingredients"])["payload"])
         with app.app_context():
             (got,) = inventory.rank_recipes(
                 [db.session.get(Recipe, again["id"])], shelf)
@@ -162,3 +185,8 @@ def test_no_amount_typed_in_the_editor_is_met_by_less(auth_client, app):
     # (Two eggs are the least that "2-3 eggs" asks for.)
     assert enough == ["2 eggs", "2-3 eggs", "about 2 eggs", "to taste salt",
                       "salt"]
+
+
+def test_the_editor_and_the_parser_spell_units_alike():
+    assert {unit: tuple(others) for unit, others in _run(
+        {"spellings": True}).items()} == units._SPELLINGS

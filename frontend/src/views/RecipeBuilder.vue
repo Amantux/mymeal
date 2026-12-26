@@ -12,7 +12,9 @@ import { useUI } from '../stores/ui'
 // rowToDisplay/payload pair that predated the extraction and had already
 // drifted — it dropped `qualifier` and `section` — which is the drift the
 // module exists to prevent.
-import { rowToDisplay, rowToPayload } from '../utils/ingredientEdit'
+import {
+  isFilled, parsedRows, rowToDisplay, rowToPayload, settleRows, tidiedRow,
+} from '../utils/ingredientEdit'
 import IngredientRows from '../components/IngredientRows.vue'
 import StepRows from '../components/StepRows.vue'
 import InputMethods from '../components/InputMethods.vue'
@@ -49,14 +51,8 @@ const drafting = ref(false)
 const structuring = ref(false)
 const saving = ref(false)
 
-// Rows worth saving: anything with a food, a quantity, a linked recipe, or a
-// free-text line. The free-text case must be explicit — such a row has no food
-// and no quantity by construction, so without it every prose line is filtered
-// out of the payload and the save silently drops it.
-const filledRows = () => ingredients.value.filter(
-  (r) => (r.food || '').trim() || String(r.quantity ?? '').trim() || r.refRecipeId
-    || (r.freeText && (r.display || '').trim()),
-)
+const filledRows = () => ingredients.value.filter(isFilled)
+const parseLines = async (lines) => (await api.post('/recipes/parse', { lines })).ingredients
 
 async function draft() {
   if (!idea.value.trim() || drafting.value) return
@@ -75,14 +71,7 @@ async function draft() {
     // Turn the drafted ingredient lines into structured rows.
     const drafted = (p.ingredients || []).map((i) => i.display).filter(Boolean)
     if (drafted.length) {
-      const res = await api.post('/recipes/parse', { lines: drafted })
-      ingredients.value = res.ingredients.map((r) => ({
-        // `note` carries what the parser lifted out of the food name (an
-        // alternative measure, "optional"). Hardcoding '' here dropped it, and
-        // the draft is saved straight from these rows.
-        quantity: r.quantity || '', unit: r.unit || '', food: r.food || '',
-        note: r.note || '',
-      }))
+      ingredients.value = parsedRows(await parseLines(drafted))
     }
     ui.toast('Draft ready — review and save')
   } catch (e) {
@@ -112,10 +101,7 @@ async function structure() {
       // See the note in RecipeDetail.tidyIngredients: the reply is not
       // guaranteed to be 1:1 with the lines we sent.
       if (!pairs[k]) return
-      out[pairs[k].idx] = {
-        quantity: r.quantity || '', unit: r.unit || '', food: r.food || '',
-        note: r.note || '', freeText: false, display: '',
-      }
+      out[pairs[k].idx] = tidiedRow(pairs[k].r, r)
     })
     ingredients.value = out
     ui.toast(`Structured ${res.ingredients.length} ingredient${res.ingredients.length === 1 ? '' : 's'}`)
@@ -131,9 +117,10 @@ async function save() {
     ui.error('Give the recipe a name.')
     return
   }
-  const ings = filledRows().map((r, position) => rowToPayload(r, position))
   saving.value = true
   try {
+    const rows = await settleRows(filledRows(), parseLines)
+    const ings = rows.map((r, position) => rowToPayload(r, position))
     const r = await api.post('/recipes', {
       name: form.value.name.trim(),
       description: form.value.description,

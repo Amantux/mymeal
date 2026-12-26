@@ -5,7 +5,7 @@ import { api, apiUrl, mediaUrl } from '../api'
 import { useUI } from '../stores/ui'
 import IngredientRows from '../components/IngredientRows.vue'
 import StepRows from '../components/StepRows.vue'
-import { rowToDisplay, ingredientToRow, rowToPayload, withLine } from '../utils/ingredientEdit'
+import { isFilled, readRows, rowToDisplay, rowToPayload, settleRows, tidiedRow } from '../utils/ingredientEdit'
 
 const route = useRoute()
 const router = useRouter()
@@ -455,18 +455,11 @@ const form = ref({})
 const editIngredients = ref([]) // structured rows for the edit-mode editor
 const structuring = ref(false)
 
-// A free-text row has no food and no quantity by construction, so it has to be
-// recognised explicitly here — otherwise every prose line is filtered out of the
-// payload and the save silently DELETES it.
-const filledRows = () => editIngredients.value.filter(
-  (r) => (r.food || '').trim() || String(r.quantity ?? '').trim() || r.refRecipeId
-    || (r.freeText && (r.display || '').trim()),
-)
+const filledRows = () => editIngredients.value.filter(isFilled)
 
-// ingredientToRow / rowToDisplay / rowToPayload live in utils/ingredientEdit.js:
-// the editor rebuilds every ingredient from these rows on save, so a serialized
-// field the pair doesn't carry is DESTROYED by any unrelated edit. The module's
-// tests are the regression guard (qualifier nearly shipped that way; section did).
+// Rows are built, and turned back into lines, by utils/ingredientEdit.js and
+// nowhere else: a row built by hand here loses whatever it forgets to carry.
+const parseLines = async (lines) => (await api.post('/recipes/parse', { lines })).ingredients
 
 async function tidyIngredients() {
   const src = filledRows()
@@ -494,16 +487,7 @@ async function tidyIngredients() {
       // and surface as a raw TypeError toast.
       const pair = pairs[k]
       if (!pair) return
-      const { r: was, idx } = pair
-      out[idx] = {
-        quantity: r.quantity || '', unit: r.unit || '', food: r.food || '',
-        note: r.note || '', qualifier: r.qualifier || '',
-        // The parser never sees the section (it isn't part of the line), so it
-        // must be carried across from the row that produced the line, or Tidy
-        // becomes another way to silently wipe every grouping.
-        section: was.section || '',
-        freeText: false, display: '',
-      }
+      out[pair.idx] = tidiedRow(pair.r, r)
     })
     editIngredients.value = out
     ui.toast('Tidied ingredients')
@@ -585,43 +569,7 @@ async function startEdit() {
     sourceUrl: r.sourceUrl,
     notes: r.notes,
   }
-  const rows = r.ingredients.map(ingredientToRow)
-  // Legacy free-text ingredients (no structured food) go through the
-  // deterministic parser so the editor shows tidy qty·unit·food rows, not the
-  // whole line crammed in the food field. Falls back to display-in-food.
-  // `!i.freeText` is what separates the two meanings of "has no food". A legacy
-  // line is one an importer COULDN'T structure, and parsing it is a service to
-  // the user. A free-text line is one the author decided NOT to structure, and
-  // parsing it would hand their own prose back through the parser and mint the
-  // Food the flag exists to prevent — the round-trip loss, one edit later.
-  const legacy = r.ingredients
-    .map((i, idx) => (!i.food && !i.refRecipe && !i.freeText && i.display
-      ? { idx, display: i.display } : null))
-    .filter(Boolean)
-  if (legacy.length) {
-    try {
-      const res = await api.post('/recipes/parse', { lines: legacy.map((l) => l.display) })
-      res.ingredients.forEach((p, k) => {
-        const row = rows[legacy[k].idx]
-        row.quantity = p.quantity || ''
-        row.unit = p.unit || ''
-        row.food = p.food || row.food
-        // The parser now lifts an alternative measure ("or 1/2 tsp") and
-        // "optional" OUT of the food name and returns them here, so a row that
-        // takes `food` and drops `note` loses them for good: rowToDisplay
-        // rebuilds `display` from these fields, and this re-parse runs on every
-        // startEdit. Opening Edit to fix a typo in the title would have deleted
-        // the alternative measure from the database. Appended rather than
-        // assigned, so a row that already carries preparation keeps it, and
-        // guarded on `includes` so a second trip cannot say it twice.
-        const lifted = p.note && !(row.note || '').includes(p.note) ? p.note : ''
-        row.note = [row.note, lifted].filter(Boolean).join(', ')
-        // Tidy fields for the editor; the line itself is still the author's.
-        rows[legacy[k].idx] = withLine(row, legacy[k].display)
-      })
-    } catch { /* keep the display-in-food fallback */ }
-  }
-  editIngredients.value = rows
+  editIngredients.value = await readRows(r.ingredients, parseLines)
   // `title` must be carried, not just `text`. The schema.org and AI import
   // paths both populate step titles, and dropping them here silently wiped a
   // cook's own phase headings the first time they opened the editor — which is
@@ -631,11 +579,12 @@ async function startEdit() {
 }
 
 async function save() {
+  const rows = await settleRows(filledRows(), parseLines)
   const payload = {
     ...form.value,
     categoryIds: selectedCategoryIds.value,
     nutrition: nutritionForm.value,
-    ingredients: filledRows().map((r, position) => rowToPayload(r, position)),
+    ingredients: rows.map((r, position) => rowToPayload(r, position)),
     // A heading with no step under it is not a step, so the filter stays on
     // text; the title rides along with whatever survives it.
     steps: editSteps.value
@@ -919,7 +868,7 @@ async function loadVersions() {
   } catch { versions.value = [] }
 }
 
-function loadBuffersFrom(snap) {
+async function loadBuffersFrom(snap) {
   form.value = {
     name: snap.name, description: snap.description, recipeYield: snap.recipeYield,
     servings: snap.servings, prepMinutes: snap.prepMinutes, cookMinutes: snap.cookMinutes,
@@ -928,24 +877,7 @@ function loadBuffersFrom(snap) {
   }
   nutritionForm.value = { ...(snap.nutrition || {}) }
   selectedCategoryIds.value = snap.categoryIds || []
-  editIngredients.value = (snap.ingredients || []).map((i) => {
-    const carried = { note: i.note || '', qualifier: i.qualifier || '', section: i.section || '' }
-    if (i.refRecipeId) {
-      return { quantity: i.quantity || '', unit: i.unit || '',
-               food: i.food || i.display || 'component', ...carried,
-               refRecipeId: i.refRecipeId, refRecipeName: i.food || i.display || 'recipe' }
-    }
-    // A snapshot carries the free-text flag, so loading one into the editor has
-    // to reproduce the lane. Falling through to the line below would drop the
-    // prose into `food` and the next save would mint it as a Food — the same
-    // round-trip loss, reached by editing an experiment instead of the recipe.
-    if (i.freeText) {
-      return { quantity: '', unit: '', food: '', display: i.display || '',
-               freeText: true, ...carried }
-    }
-    return { quantity: i.quantity || '', unit: i.unit || '',
-             food: i.food || i.display || '', freeText: false, ...carried }
-  })
+  editIngredients.value = await readRows(snap.ingredients, parseLines)
   editSteps.value = (snap.steps || []).map((s) => ({ title: s.title || '', text: s.text }))
 }
 
@@ -963,7 +895,7 @@ async function startExperiment() {
 async function editExperiment(v) {
   try {
     const full = v.snapshot ? v : await api.get(`/recipes/${recipe.value.id}/versions/${v.id}`)
-    loadBuffersFrom(full.snapshot || {})
+    await loadBuffersFrom(full.snapshot || {})
     editingVersionId.value = v.id
     editing.value = true
     window.scrollTo({ top: 0, behavior: 'smooth' })
