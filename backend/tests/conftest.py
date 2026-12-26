@@ -1,8 +1,32 @@
+import socket
+
 import pytest
 
 from app import create_app
 from app.config import Config
 from app.extensions import db
+
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    """No test reaches a server, whichever HTTP library it uses: a name does not
+    resolve, as on a machine that is offline, and a connection fails the test."""
+    lookup = socket.getaddrinfo
+
+    def getaddrinfo(host, *args, **kw):
+        kw["flags"] = kw.get("flags", 0) | (0 if host == "localhost" else socket.AI_NUMERICHOST)
+        return lookup(host, *args, **kw)
+
+    def local_only(real):
+        def connect(sock, address):
+            if sock.family != socket.AF_UNIX and address[0] not in ("127.0.0.1", "::1"):
+                pytest.fail(f"a test tried to reach {address[0]}")
+            return real(sock, address)
+        return connect
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    for name in ("connect", "connect_ex"):
+        monkeypatch.setattr(socket.socket, name, local_only(getattr(socket.socket, name)))
 
 
 @pytest.fixture()
