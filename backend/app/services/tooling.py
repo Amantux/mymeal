@@ -96,7 +96,8 @@ def _recipe_desc(recipe) -> str:
 
 # --- categorize (recipe tags) ---------------------------------------------
 def run_categorize(job) -> dict:
-    from .jobs import bump
+    from .ai.base import ModelNotFound
+    from .jobs import JobError, bump
     gid = job.group_id
     opts = json.loads(job.params) if job.params else {}
     note = str(opts.get("note") or "")
@@ -128,6 +129,8 @@ def run_categorize(job) -> dict:
         )
         try:
             out = provider.complete_json(prompt)
+        except ModelNotFound as exc:   # every recipe would get the same answer
+            raise JobError(str(exc)) from exc
         except Exception as exc:  # noqa: BLE001 - best-effort; skip this recipe
             _LOGGER.info("tag failed for %s: %s", recipe.id, exc)
             out = {}
@@ -152,7 +155,8 @@ def run_categorize(job) -> dict:
 
 # --- cluster (recipe collections → a tag) ---------------------------------
 def run_cluster(job) -> dict:
-    from .jobs import bump
+    from .ai.base import ModelNotFound
+    from .jobs import JobError, bump
     gid = job.group_id
     opts = json.loads(job.params) if job.params else {}
     note = str(opts.get("note") or "")
@@ -173,6 +177,8 @@ def run_cluster(job) -> dict:
     )
     try:
         data = provider.complete_json(prompt, max_tokens=1500)
+    except ModelNotFound as exc:
+        raise JobError(str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
         _LOGGER.info("cluster failed: %s", exc)
         data = {}

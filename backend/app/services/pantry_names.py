@@ -25,6 +25,44 @@ _QUALITY_RE = re.compile(
     r"\b(?:(?:good|best|high|top) quality|free range|organic|finest|premium"
     r"|british|pure|real)\b")
 
+#: Foods whose plain name always means the dried one, on a packet and in a
+#: recipe: the fresh one is sold, and asked for, as "fresh".
+SOLD_DRIED = (
+    "pasta", "spaghetti", "penne", "macaroni", "fusilli", "rigatoni",
+    "linguine", "tagliatelle", "fettuccine", "pappardelle", "farfalle", "orzo",
+    "conchiglie", "vermicelli", "lasagne", "lasagne sheets", "egg noodles",
+    "rice noodles", "breadcrumbs", "bay leaf", "bay leaves", "mixed herbs",
+)
+#: Foods whose plain name does not say: a bunch and a spice jar are both
+#: "Thyme". Any food in neither list is the fresh one unless it says otherwise.
+_FRESH_OR_NOT = (
+    "basil", "thyme", "oregano", "rosemary", "sage", "mint", "dill", "parsley",
+    "coriander", "cilantro", "tarragon", "marjoram", "chives", "chervil",
+    "fenugreek", "herbs", "curry leaf", "curry leaves", "lime leaf",
+    "lime leaves", "yeast", "noodles", "udon", "ramen", "soba", "tortellini",
+    "tortelloni", "ravioli", "gnocchi",
+    "porcini", "shiitake", "dates", "figs", "apricots", "cranberries",
+    "coconut", "tuna",
+)
+_DRY = frozenset({"dried", "dry", "dehydrated", "instant", "powder",
+                  "powdered", "flakes"})
+#: What is only done to, or counted of, a herb that is not dried.
+_ONLY_FRESH = frozenset({
+    "chopped", "torn", "snipped", "picked", "shredded", "bunch", "bunches",
+    "sprig", "sprigs", "handful", "handfuls", "stalks", "stems", "garnish",
+})
+
+#: Herbs whose plain name on the shelf is the jar, unless it is a bunch: near
+#: enough for a line that says "dried", and not for one that says nothing.
+_JARRED = ("oregano", "thyme", "sage", "rosemary", "marjoram")
+#: What a lot is called, or counted in, that was not dried.
+_KEPT_FRESH = frozenset({
+    "bunch", "bunches", "sprig", "sprigs", "chilled", "living", "growing",
+    "potted", "plant", "plants",
+})
+#: A pot may hold either: a plant, or what is sold in a small jar.
+_POT = frozenset({"pot", "pots"})
+
 #: food -> words of strength, grade, cut or plain colour that leave it that
 #: food. Not here on purpose: sweetened, smoked, vegan, reduced-fat, flavoured.
 #: Nor "boneless" for thighs or legs: a kilo of them is a third bone.
@@ -59,17 +97,10 @@ _GRADES = {
     "frozen peas": "garden",
     "chilli powder": "hot mild",
     "cumin seeds": "whole",
-    # What the plain name means in a shop. (A lot that says "fresh" is held
-    # back by ``inventory``.)
-    **dict.fromkeys(("spaghetti", "penne", "macaroni", "fusilli", "rigatoni",
-                     "linguine", "tagliatelle", "egg noodles", "rice noodles",
-                     "breadcrumbs"), "dried"),
+    **dict.fromkeys(SOLD_DRIED, "dried dry"),
 }
 _GRADED = [(food_resolve.fold(food), food, frozenset(words.split()))
            for food, words in _GRADES.items()]
-#: Foods whose plain name means the dried one.
-SOLD_DRIED = frozenset(
-    food for food, words in _GRADES.items() if words == "dried")
 #: How much fat is in it. A line may not care; one that says does.
 MILK_FAT = frozenset({"whole", "full", "semi", "skimmed", "skim"})
 
@@ -125,6 +156,51 @@ def plain(text: str) -> Plain:
             name = food
             break
     return Plain(name, frozenset(text.split()) - frozenset(name.split()))
+
+
+def _names_one_of(text: str, foods: tuple[str, ...]) -> bool:
+    folded = f" {food_resolve.fold(food_resolve.normalize_text(text))} "
+    return any(f" {food_resolve.fold(food)} " in folded for food in foods)
+
+
+def may_be_dried(text: str) -> bool:
+    """Whether the food `text` names is one that is kept fresh and dried under
+    one name, so that ``another_form`` has something to say about it."""
+    return _names_one_of(text, SOLD_DRIED + _FRESH_OR_NOT)
+
+
+def _form(text: str, words: frozenset[str],
+          kept_fresh: frozenset[str] = frozenset()) -> str | None:
+    """"fresh", "dried", or None when neither the words nor the name says."""
+    if "fresh" in words:
+        return "fresh"
+    if words & _DRY:
+        return "dried"
+    if words & kept_fresh:
+        return "fresh"
+    if _names_one_of(text, SOLD_DRIED):
+        return "dried"
+    return None
+
+
+def another_form(line: str, said: frozenset[str], lot: str,
+                 held: frozenset[str]) -> bool:
+    """Whether the food of a `line` and that of a `lot` may be the fresh and
+    the dried one. `said` and `held` are all the words known of each.
+
+    A line that says neither ("1 tsp thyme") is met by a lot that says neither
+    and by no other, unless what is done to it shows that it is fresh."""
+    if "freshly" in said and said & _ONLY_FRESH:
+        said |= {"fresh"}
+    if "fresh" in said and said & _DRY:
+        return False            # "dried thyme, or fresh": either will do
+    wants, has = _form(line, said), _form(lot, held, _KEPT_FRESH)
+    if wants is None and has == "fresh" and said & _ONLY_FRESH:
+        return False
+    if wants == "dried" and has is None and _names_one_of(line, _JARRED) \
+            and not held & _POT:
+        return False
+    return wants != has
 
 
 def grades_of(name: str) -> frozenset[str]:
