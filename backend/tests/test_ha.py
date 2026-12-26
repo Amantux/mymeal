@@ -55,6 +55,28 @@ def test_ha_version_changes_on_delete(auth_client):
     assert after != before
 
 
+def test_ha_version_changes_with_the_foods(auth_client):
+    def token():
+        return auth_client.get("/api/v1/ha/version").get_json()["v"]
+
+    seen = [token()]
+    butter, ghee, spare = (auth_client.post(
+        "/api/v1/foods", json={"name": name}).get_json()["id"]
+        for name in ("butter", "ghee", "spare"))
+    seen.append(token())
+    assert auth_client.put(f"/api/v1/foods/{butter}",
+                           json={"name": "vegan butter"}).status_code == 200
+    seen.append(token())
+    assert auth_client.post(f"/api/v1/foods/{ghee}/merge",
+                            json={"fromId": butter, "confirm": True}).status_code == 200
+    seen.append(token())
+    assert auth_client.delete(f"/api/v1/foods/{spare}").status_code < 300
+    seen.append(token())
+
+    assert len(set(seen)) == len(seen)
+    assert token() == seen[-1]
+
+
 # --- Home Assistant ingress: no sign-in required ---------------------------
 
 
