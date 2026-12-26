@@ -454,6 +454,17 @@ _SEASONINGS = frozenset({
     "basil", "dill", "mixed herbs", "italian seasoning", "mustard",
     "dijon mustard", "wholegrain mustard", "tomato puree", "tomato paste",
 })
+#: Those whose plain name is what the ground jar is called. Not the herbs, whose
+#: jar holds leaves, nor mustard, whose jar holds the prepared one.
+_SOLD_GROUND = frozenset({
+    "cumin", "turmeric", "cinnamon", "nutmeg", "mace", "allspice", "cloves",
+    "cayenne", "cayenne pepper", "chilli powder", "paprika", "smoked paprika",
+    "curry powder", "garam masala", "mixed spice", "five spice",
+    "chinese five spice", "fenugreek", "sumac", "saffron", "salt",
+    "garlic powder", "onion powder",
+})
+#: Words that make cumin the seeds: "whole cumin" is.
+_SEEDS = frozenset({"seed", "seeds", "whole"})
 #: Grams per millilitre no spoonful of a seasoning reaches. The heaviest that
 #: USDA SR Legacy 2018-04 publishes by the spoon is table salt, 6 g to the
 #: teaspoon and 18 g to the tablespoon: 1.22 g/ml. Tomato paste is 1.08,
@@ -1351,6 +1362,26 @@ def rank_recipes(recipes: list, on_hand: list[dict],
             varieties[pos] = _variety(shelf[pos])
         return varieties[pos]
 
+    def other_form(pos: int, key: str, said: frozenset[str],
+                   keyed: bool) -> bool:
+        """Whether the line or the lot says "ground", and nothing shows that
+        the other is: not its name, not the food it is keyed to, and not that
+        the plain name is what the ground jar is called ("cumin")."""
+        name = _letters(shelf[pos]["name"])
+        lot_ground = bool(name & {"ground", "powder"})
+        if "ground" in said:
+            if lot_ground:
+                return False
+            if "whole" in name:
+                return True
+        elif not lot_ground or said & {"powder", "powdered"}:
+            return False
+        elif "whole" in said:
+            return True
+        return key not in _SOLD_GROUND and not (
+            keyed and food_reference.is_ground(
+                on_hand[pos]["foodIdentity"]["foodKey"]))
+
     def vouched_for(name: str, identity, by_identity, fresh) -> frozenset[int]:
         # The lots that make `name` — words the lexicon does not list — the
         # name of a food all the same: a lot called exactly that, or a lot
@@ -1483,23 +1514,17 @@ def rank_recipes(recipes: list, on_hand: list[dict],
             elif key == "milk" and said & pantry_names.MILK_FAT:
                 proven = frozenset(p for p in proven if not (
                     _letters(shelf[p]["name"]) & pantry_names.MILK_FAT) - said)
-            if "ground" in said and key not in _SEASONINGS \
+            if key != "pepper" and key not in _GROUND_PEPPERS \
                     and not key.endswith(" mince"):
-                # A root is not a teaspoon of the powder.
-                unground = frozenset(
-                    p for p in proven if p not in by_identity and not
-                    _letters(shelf[p]["name"]) & {"ground", "powder"})
+                # A root is not a teaspoon of the powder, nor yellow mustard.
+                unground = frozenset(p for p in proven if other_form(
+                    p, key, said, p in by_identity))
+                # USDA has one food for cumin and for its seeds, so a shared
+                # key does not say which of the two a jar is. Its name does.
+                if key in ("cumin", "cumin seed"):
+                    unground |= {p for p in proven if bool(said & _SEEDS)
+                                 != bool(_letters(shelf[p]["name"]) & _SEEDS)}
                 proven -= unground
-            # USDA has one food for cumin and for its seeds, so a shared key
-            # does not say which of the two a jar is. Its name does.
-            if by_identity and identity == identity_to_match(
-                    key[:-5] if key.endswith(" seed") else f"{key} seed"):
-                other_form = frozenset(
-                    p for p in proven if p in by_identity
-                    and key.endswith(" seed") != bool(
-                        _letters(shelf[p]["name"]) & {"seed", "seeds"}))
-                unground |= other_form
-                proven -= other_form
 
         def unproven(pos):
             extra = variety(pos) - said

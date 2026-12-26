@@ -2189,6 +2189,12 @@ def shipped(monkeypatch):
     ("1 tsp ground cumin", "Whole cumin seeds", "unknown"),
     ("1 tsp cumin", "Ground cumin", "enough"),
     ("1 tsp cumin", "Cumin seeds", "unknown"),
+    ("1 tsp cumin seeds", "Whole cumin", "enough"),
+    ("1 tsp cumin seeds", "Cumin, whole", "enough"),
+    ("1 tsp whole cumin", "Cumin seeds", "enough"),
+    ("1 tsp whole cumin", "Ground cumin", "unknown"),
+    ("1 tsp ground cumin", "Cumin, whole", "unknown"),
+    ("1 tsp cumin", "Whole cumin", "unknown"),
 ])
 def test_ground_cumin_is_not_cumin_seeds_although_usda_has_one_food(
         shipped, text, lot, quantity):
@@ -2213,3 +2219,70 @@ def test_sugar_is_granulated_sugar(shipped):
     """foodcore is sure of it and says what it assumed; a rule against rows
     that say "granulated" when the line did not must not undo that."""
     assert food_reference.grams_per("tbsp", "caster sugar") == pytest.approx(12.6, abs=.01)
+
+
+def _shipped_line(text, lot, keyed):
+    """`text` against 1 kg of `lot`, keyed as Edibl would key it."""
+    jar = grams(lot, 1000)
+    if keyed:
+        # A person can key a jar whose name foodcore does not know.
+        key, version = food_reference.food_identity(lot) \
+            or food_reference.food_identity("ground ginger")
+        jar["foodIdentity"] = {"foodKey": key, "datasetVersion": version}
+    return line(text, [jar])
+
+
+@pytest.mark.parametrize("keyed", [True, False])
+@pytest.mark.parametrize("text, lot", [
+    ("1 tsp ground mustard", "Yellow mustard"),
+    ("1 tsp ground mustard", "Prepared mustard"),
+    ("1 tsp ground mustard", "Mustard"),
+    ("1 tsp yellow mustard", "Ground mustard"),
+    ("1 tsp prepared mustard", "Ground mustard"),
+    ("1 tsp mustard", "Ground mustard"),
+    ("1 tsp ground fennel", "Fennel bulb"),
+    ("1 tsp ground fennel", "Fennel"),
+    ("100 g fennel", "Ground fennel"),
+    ("100 g fennel bulb", "Ground fennel"),
+    ("1 tsp ground celery", "Celery"), ("20 g celery", "Ground celery"),
+    ("1 tsp ground garlic", "Garlic"), ("20 g garlic", "Ground garlic"),
+    ("1 tsp ground onion", "Onion"), ("20 g onion", "Ground onion"),
+    ("1 tsp ground thyme", "Thyme"), ("1 tsp thyme", "Ground thyme"),
+    ("1 tsp ground rosemary", "Rosemary"),
+    ("1 tsp rosemary", "Ground rosemary"),
+    ("20 g ginger", "Ground ginger"),
+    ("20 g ginger", "Ginger powder"),
+    ("1 tsp ground allspice", "Whole allspice"),
+    ("1 tsp whole allspice", "Ground allspice"),
+])
+def test_a_ground_spice_is_not_the_plant_nor_the_prepared_one(
+        shipped, text, lot, keyed):
+    assert _shipped_line(text, lot, keyed)["quantity"] != "enough"
+
+
+@pytest.mark.parametrize("keyed", [True, False])
+@pytest.mark.parametrize("text, lot", [
+    ("1 tsp ground mustard", "Ground mustard"),
+    ("1 tsp mustard", "Mustard"),
+    ("100 g fennel", "Fennel"),
+    ("1 tsp ground thyme", "Ground thyme"),
+    ("1 tsp ground cumin", "Cumin"), ("1 tsp cumin", "Ground cumin"),
+    ("1 tsp ground allspice", "Allspice"),
+    ("1 tsp turmeric", "Ground turmeric"),
+    ("1 tsp baking powder", "Baking powder"),
+    ("1 tsp ground black pepper", "Black pepper"),
+    ("1 tsp black pepper", "Ground black pepper"),
+])
+def test_a_spice_sold_ground_is_the_same_with_and_without_the_word(
+        shipped, text, lot, keyed):
+    assert _shipped_line(text, lot, keyed)["quantity"] == "enough"
+
+
+def test_a_jar_keyed_to_a_ground_food_is_ground_whatever_it_is_called(shipped):
+    key, version = food_reference.food_identity("ground ginger")
+    jar = grams("Zenzero", 100, key=key)
+    jar["foodIdentity"]["datasetVersion"] = version
+
+    got = line("1 tsp ground ginger", [jar])
+
+    assert (got["matchedOn"], got["quantity"]) == ("identity", "enough")

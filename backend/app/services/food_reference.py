@@ -1121,6 +1121,20 @@ def declared_states(text: str) -> frozenset[str]:
     return frozenset(words & (_STATE_WORDS | _LABEL_STATE_WORDS))
 
 
+def is_ground(food_key: str) -> bool:
+    """Whether the NAME of the food at `food_key` says that it is ground or a
+    powder: "Spices, cloves, ground". False when it cannot be shown. Never
+    raises."""
+    try:
+        ds = _dataset(None)
+        row = ds.food(food_key) if ds is not None else None
+        return row is not None and bool(
+            {"ground", "powder"} & set(re.findall(r"[a-z]+", row.name.lower())))
+    except Exception as exc:  # noqa: BLE001 - a lookup must never break a caller
+        log.debug("foodcore name lookup failed (%s)", type(exc).__name__)
+        return False
+
+
 def identity_states(food_key: str, version: str, settings=None) -> frozenset[str]:
     """The states declared by the NAME of the food at `food_key`, when
     `version` is the snapshot in use. Empty for no dataset, a key from another
