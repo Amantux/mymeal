@@ -4,6 +4,19 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
+## NEXT-VERSION
+
+- **Allergy fix: "200 grams flour" is wheat flour.** It was read as "gram flour",
+  which is made of chickpeas, so a recipe could show no wheat and no gluten.
+  "Gram flour" and "200 g gram flour" are still chickpea flour.
+- **Two foods on one line are no longer read as a third.** "Rice, milk" was read as
+  rice milk and "butter, beans" as butter beans, both without milk. Such a line now
+  says that it was not fully read, and rules nothing out. Put each food on a line of
+  its own to get an answer.
+- **Fewer ordinary lines are "not fully read".** Notes such as "at room
+  temperature", "plus extra to serve" and "drained and rinsed" are now understood.
+- You do not have to do anything: every recipe is checked again when you open it.
+
 ## 1.2.75
 
 - **Allergy fix.** An ingredient written in another alphabet, such as "牛奶" or
