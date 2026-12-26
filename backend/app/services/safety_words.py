@@ -17,13 +17,14 @@ from typing import NamedTuple
 from . import food_resolve, pantry_names, units
 
 #: Words that leave a food the food it was, wherever a row says them. Not here
-#: on purpose: raw, dried, smoked, sweet, light, baby, tinned, frozen, hot.
+#: on purpose: raw, dried, smoked, sweet, light, baby, tinned, frozen, hot, fat, unsalted,
+#: nor black (black vinegar holds wheat).
 _HARMLESS = frozenset("""
     a an the of its their about around approximately approx roughly some each
     extra more few couple half quarter dozen one two three four five six
     heaped heaping level scant generous good
 
-    large medium small big little jumbo thick thin fat plump long short
+    large medium small big little jumbo thick thin plump long short
     size sized bite thumb even chunky
 
     cut chopped diced sliced minced crushed grated shredded peeled trimmed
@@ -43,9 +44,9 @@ _HARMLESS = frozenset("""
     can tin jar packet pack package bottle carton tub bag box pouch block ball
     tube punnet sachet pot bar
 
-    plain whole salted unsalted fine coarse flaky organic unwaxed quality best
+    plain whole fine coarse flaky organic unwaxed quality best
     premium finest standard regular ordinary normal favourite favorite
-    red green yellow black white brown purple golden pink
+    red green yellow white brown purple golden pink
     british english american european
 
     to taste as needed required optional if for at plus serve serving is it
@@ -59,10 +60,15 @@ _HARMLESS = frozenset("""
 _HARMLESS_FOR = {food_resolve.fold(food): frozenset(words.split())
                  for food, words in pantry_names._GRADES.items()}
 _HARMLESS_FOR["cheddar cheese"] = _HARMLESS_FOR["cheddar"]
+_HARMLESS_FOR["butter"] = frozenset({"salted", "unsalted"})
+_HARMLESS_FOR["pea"] = frozenset({"garden"})
+_HARMLESS_FOR["peanut butter"] = frozenset({"smooth"})
+_HARMLESS_FOR["bacon"] = frozenset({"streaky"})
 _HARMLESS_FOR["lentil"] = frozenset({"split"})
 _HARMLESS_FOR["salt"] = frozenset({"kosher", "sea", "table", "rock"})
 _PHRASE_RE = re.compile(r"\b(?:free[- ](?:range|run)|extra[- ]virgin"
                         r"|flat[- ]leaf|(?:hard|soft)[- ]boiled"
+                        r"|(?:for|to) glaz(?:e|ing)"
                         r"|for (?:the |a )?(?:base|batter|crust|dough|dressing"
                         r"|filling|glaze|icing|marinade|pastry|sauce))\b")
 #: Join two things. What holds one of these, or of the others here, is no
@@ -72,7 +78,14 @@ _BEHIND = frozenset({"made", "from", "in", "with", "without", "containing",
                      "contains", "contain", "may", "on", "using", "not",
                      "no", "for", "to", "at"})
 _LENGTHS = frozenset({"cm", "mm", "inch", "inches"})
-_WORD_RE = re.compile(r"[^\W\d_]+|[&+%]")
+#: Words, "A2" and "1%" among them, and any sign nobody can read here: it may
+#: be a leaf that stands for vegan.
+_WORD_RE = re.compile(r"\d+(?:[.,]\d+)?%|\d*[^\W\d_][^\W_]*|[&+%]"
+                      r"|[^\w\s!-/:-@\[-`{-~‐-―‘-‟•…′″·°×⁄™®©¿¡«»]")
+#: Known to decide. Only looked at when there is no room for every word.
+_CLAIM_RE = re.compile(
+    r"(?:\S{1,40} ){0,3}(?:vegan|vegetarian|plant|halal|kosher|coeliac|celiac"
+    r"|free|allerg\w*|contains?|without|no)\b(?: \S{1,40}){0,2}")
 _BRACKET_RE = re.compile(r"[(\[]([^()\[\]]*)[)\]]")
 _BREAK_RE = re.compile(r"[,;:()\[\]]|\s[-–—]\s|\n")
 
@@ -91,10 +104,14 @@ class Asked(NamedTuple):
 def _words(text: str) -> list[str]:
     """`text` in words that can be compared; amounts and their units are out."""
     text = re.sub(r"['’`´]s\b", "s", text.casefold())
+    # (Without accents, and what joins or styles a sign but shows nothing.)
     text = "".join(c for c in unicodedata.normalize("NFKD", text)
-                   if not unicodedata.combining(c))
+                   if not unicodedata.combining(c)
+                   and unicodedata.category(c) != "Cf"
+                   and not "\ufe00" <= c <= "\ufe0f")
+    text = re.sub(r"\d+\s*°\s*[cf]?\b", " ", text)
     text = re.sub(r"(?<![^\W_])[x×]\s*(?=\d)", " ", text)
-    text = re.sub(r"\d+[\s-]*([a-z]+)\b", lambda m: " " if m[1] in _LENGTHS
+    text = re.sub(r"(?<![a-z\d])\d+[\s-]*([a-z]+)\b", lambda m: " " if m[1] in _LENGTHS
                   or units.canonical_unit(m[1]) else f" {m[1]}", text)
     return ["soy" if word in ("soya", "soja") else word
             for word in _WORD_RE.findall(_PHRASE_RE.sub(" ", text))]
@@ -141,7 +158,8 @@ def _read(head: str) -> tuple[str, list[str]]:
     """The food a phrase is about, and the words about it that count."""
     words = _words(head)
     named = [w for w in words
-             if w not in food_resolve.PREPARATION_WORDS and w.isascii()]
+             if w not in food_resolve.PREPARATION_WORDS and w.isascii()
+             and w[0].isalnum()]
     if not named:
         return "", _kept(words, "")
     food, qualifier, how = food_resolve.normalize(" ".join(named))
@@ -162,6 +180,22 @@ def _goes_in_front(part: str) -> bool:
     words = _words(part)
     return (0 < len(words) <= 3 and not re.search(r"\d", part)
             and not set(words) & (_JOINS | _BEHIND - {"no"}))
+
+
+def _shortened(food: str, parts: list[str]) -> str:
+    """A name for a row whose own words do not fit: the food, and of the rest
+    only the words that count. When even they do not fit, the known claims go
+    first and the middle of the others goes out."""
+    said = [" ".join(kept) for part in parts
+            if (kept := _kept(_words(part), food)) and kept != _words(food)]
+    text, room = ", ".join(said), _LONGEST - len(food) - 3
+    if len(text) > room:
+        claims = "; ".join(dict.fromkeys(
+            claim for part in said for claim in _CLAIM_RE.findall(part)))
+        text = f"{claims[:room * 2 // 3]} … {text}" if claims else text
+        half = (room - len(claims[:room * 2 // 3])) // 2
+        text = f"{text[:room - half - 1]}…{text[-half:]}"
+    return f"{food} ({text})" if food else text
 
 
 @lru_cache(maxsize=4096)
@@ -191,12 +225,14 @@ def _asked(line: str, food: str, aliases: tuple[str, ...], beside: tuple[str, ..
     front, back = [], []
     # A row says a thing twice when the editor writes its line from its boxes.
     said = _words(line)
-    parts = [(part, False) for part in behind]
+    parts, whole = [(part, False) for part in behind], [head, *behind]
     parts += [(part, True) for part in beside]
     for part, again in parts:
         words = _words(part)
         if again and _find(said, words) is not None:
             continue
+        if again:
+            whole.append(part)
         more = _kept(words, food or plain)
         if not more or not {_one(w) for w in more} - known:
             continue
@@ -204,7 +240,7 @@ def _asked(line: str, food: str, aliases: tuple[str, ...], beside: tuple[str, ..
         about = more + about
         (front if _goes_in_front(part) else back).append(part)
     key = "".join(_one(w) for w in [*about, *plain.split()])
-    if not kept:
+    if not kept and len(line) <= _LONGEST:
         return Asked(None, key)
     if len(front) > 1 and any(map(food_resolve.is_known, front)):
         # "Rice, water, salt" is three things.
@@ -215,7 +251,8 @@ def _asked(line: str, food: str, aliases: tuple[str, ...], beside: tuple[str, ..
         name = " ".join([*front, head]).strip()
         name += f" ({', '.join(back)})" if back else ""
     if len(name) > _LONGEST:
-        name = name[:_LONGEST - 1] + "…"
+        name = _shortened((food or plain)[:_LONGEST // 2] if food
+                          or food_resolve.is_known(plain) else "", whole)
     return Asked(name, key)
 
 
@@ -227,10 +264,14 @@ def asked_for(ing, *, prose: bool = False) -> Asked:
     line, qualifier, note = (
         str(getattr(ing, field, None) or "").strip()
         for field in ("display", "qualifier", "note"))
+    # A name is one line, whatever the note was.
+    qualifier, note = (", ".join(filter(None, map(str.strip, text.splitlines())))
+                       for text in (qualifier, note))
     food = getattr(ing, "food", None)
     if line and not prose:
-        line = (units.parse_line(line)["rest"] or line).strip()
-        line = line.removeprefix("of ")
+        rest = units.parse_line(line)["rest"].strip()
+        # ("1% milk" is not one of anything.)
+        line = line if not rest or rest[0] == "%" else rest.removeprefix("of ")
     name = str(getattr(food, "name", None) or "")
     return _asked(line or name, name,
                   tuple(food_resolve.aliases_of(food)) if food else (),

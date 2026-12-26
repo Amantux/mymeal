@@ -9,7 +9,7 @@ whether to hit Update — not for developers reading a diff.
 - **Allergy fix.** "Vegan butter" in a recipe went on the shopping list as
   "butter", "soya milk" as "milk", and both were added up with the ordinary one.
   The list now shortens a food's name only when it knows that every word it
-  leaves out is harmless, such as "large", "chopped", "unsalted" or "Greek".
+  leaves out is harmless, such as "large", "chopped" or "Greek".
   Any other word stays, also one it has never seen, and the item gets a line of
   its own. It does not matter whether the recipe says it in the line, in
   brackets, as the variety or in the note. The same goes for what Edibl is told.

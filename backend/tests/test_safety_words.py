@@ -131,6 +131,11 @@ def test_two_spellings_of_one_thing_are_one_row(texts):
     assert len(_listed(*map(_plain_row, texts))) == 1
 
 
+def test_two_strengths_of_milk_are_two_rows():
+    assert len(_listed(*map(_plain_row, (
+        "1 l 1% milk", "1 l 2% milk", "1 l milk")))) == 3
+
+
 def test_a_choice_is_not_added_to_what_it_offers():
     assert len(_listed(_plain_row("1 l milk, whole or oat"),
                        _plain_row("1 l oat milk"), _plain_row("1 l milk"))) == 3
@@ -221,6 +226,13 @@ def test_two_of_the_same_are_one_purchase(auth_client):
     ("200 g pasta made from lentils", "pasta made from lentils"),
     ("200 g rice, water, salt", "rice (water, salt)"),
     ("Salt and pepper", "Salt and pepper"),
+    ("500 ml unsalted stock", "unsalted stock"),
+    ("50 g half-fat cheddar", "half-fat cheddar"),
+    ("200 ml A2 milk", "A2 milk"), ("200 ml 1% milk", "1% milk"),
+    ("1% milk", "1% milk"),
+    ("200 ml milk (1%)", "milk (1%)"),
+    ("1 tbsp black vinegar", "black vinegar"),
+    ("50 g butter 🌱", "butter 🌱"), ("50 g butter, 🌱", "🌱 butter"),
     ("1 bottle of lactose-free milk", "lactose-free milk"),
     ("50 g butter or vegan butter, melted", "butter or vegan butter"),
     ("200 g tin sardines in soya oil", "tin sardines in soya oil"),
@@ -253,6 +265,11 @@ def test_wherever_the_row_says_it(auth_client, row, display):
     ("1 tsp freshly ground black pepper", "black pepper"),
     ("200 g raw king prawns", "prawns"), ("200 g shrimp", "prawns"),
     ("50 g butter, for the sauce", "butter"),
+    ("50 g salted butter", "butter"), ("1 egg, beaten, to glaze", "egg"),
+    ("1 egg, for glazing", "egg"), ("200 g garden peas", "peas"),
+    ("2 tbsp smooth peanut butter", "peanut butter"),
+    ("4 rashers streaky bacon", "bacon"),
+    ("½ onion – chopped", "onion"), ("1½ cups milk, at 20°C", "milk"),
     ({"display": "50 g butter", "note": "Use the best you can find"}, "butter"),
     ("200 g rice", "rice"), ("250 ml oat milk", "oat milk"),
 ])
@@ -262,13 +279,56 @@ def test_any_other_variety_is_dropped_as_before(auth_client, text, display):
     assert item["display"] == display
 
 
-def test_a_long_note_fits_the_column(auth_client):
-    note = "or the vegan one " * 30
-    (item,) = _from_recipes(auth_client, _save(
-        auth_client, {"display": "50 g butter", "note": note.strip()}))
+LONG = "Use whichever brand the shop on the corner happens to stock that week, "
 
-    assert item["display"].startswith("butter (or the vegan one")
-    assert len(item["display"]) == ShoppingListItem.display.type.length
+
+@pytest.mark.parametrize("last", [
+    "must be vegan", "must not be gluten-free", "ask for glorfan", "🌱"])
+@pytest.mark.parametrize("times", [2, 4, 6])
+@pytest.mark.parametrize("way", [
+    "note", "line", "one long line", "prose", "linked"])
+def test_the_last_word_of_a_long_text_is_still_there(
+        auth_client, app, last, times, way):
+    text = LONG * times + last
+    assert way != "note" or len(text) <= 512
+    row = {
+        "note": {"display": "50 g butter", "note": text},
+        "linked": _editor("50", "g", "butter", note=text),
+        "line": {"display": f"50 g butter, {text}"},
+        "one long line": {"display": f"50 g butter {text.replace(',', '')}"},
+        "prose": {"display": f"some butter, {text}", "freeText": True}}[way]
+    recipe = _save(auth_client, row)
+
+    (item,), told = _from_plan(auth_client, recipe)
+
+    for name in (item["display"], *told):
+        assert set(re.findall(r"\w+|🌱", last)) - {"for"} <= set(
+            re.findall(r"\w+|🌱", name)), name
+        assert "butter" in name
+        assert "not" not in last or re.search(r"not (be )?gluten", name), name
+        assert len(name) <= ShoppingListItem.display.type.length
+
+
+def test_a_known_claim_in_the_middle_of_a_long_note_is_still_there():
+    note = f"{LONG * 3} it must be vegan of course, {LONG * 3}"
+    name = _ingredient_name(_plain_row("50 g butter", note=note))
+
+    assert "must be vegan" in name and len(name) <= 255
+
+
+def test_harmless_words_go_first_when_there_is_no_room():
+    note = "the best you can find, " * 10 + "glorfan, " + "chopped small, " * 14
+    name = _ingredient_name(_plain_row("50 g butter", note=note))
+
+    assert name == "butter (glorfan)"
+
+
+def test_a_name_is_one_line():
+    for note in ("vegan\nany brand", "vegan\r\n\r\nany brand", "\nvegan\n"):
+        for prose in (False, True):
+            (name,) = _listed(_plain_row("50 g butter", note=note,
+                                         free_text=prose))
+            assert "vegan" in name and len(name.splitlines()) == 1
 
 
 def test_a_linked_recipe_keeps_it_too(auth_client):
