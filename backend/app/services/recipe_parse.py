@@ -143,6 +143,20 @@ _REPLACED_TAGS = frozenset({
 _LEAD_IN_TAGS = frozenset({"b", "strong", "em", "i", "u", "span", "mark"})
 
 _WS_RUN = re.compile(r"\s+")
+# What a reader sees as a gap between two words, and the parser keeps as two
+# spaces: FoodCore reads "rice  milk" as two foods and "rice milk" as one.
+# Spaces and tabs count only where the page shows them (see _preserves_newlines).
+_NBSP_GAP = re.compile(r"[^\S\n]*\xa0\s*\xa0\s*")
+_PRE_GAP = re.compile(r"[^\S\n]*\t[^\S\n]*|[^\S\n]{2,}")
+_GAP = "\x00"        # stands for the gap while whitespace is collapsed
+
+
+def _one_line(text: str) -> str:
+    """``text`` with its whitespace collapsed, but for the gaps a reader sees."""
+    text = _WS_RUN.sub(" ", _NBSP_GAP.sub(_GAP, text))
+    return re.sub(rf" ?{_GAP}[ {_GAP}]*", "  ", text).strip()
+
+
 # An element that preserves its own newlines: <pre>, or anything the author
 # styled with white-space:pre*. The styled case is not exotic — it is how the
 # clipboard's text/html flavour represents a copied PLAIN-TEXT recipe, and
@@ -337,8 +351,8 @@ def _needs_join_space(left: str, right: str) -> bool:
 def _flatten_blocks(root) -> list[str]:
     """Visible text as one line per BLOCK element, inline descendants joined in.
 
-    Whitespace inside a block is collapsed, because HTML says it is
-    insignificant: a pretty-printed ``<li>\\n  <span>240 grams</span>\\n
+    Whitespace inside a block is collapsed (but for ``_one_line``'s gaps),
+    because HTML says it is insignificant: a pretty-printed ``<li>\\n  <span>240 grams</span>\\n
     <span>Egg Whites</span>\\n</li>`` has to yield the same single line as the
     minified spelling, and splitting on the source's own newlines is what made
     those two disagree.
@@ -353,7 +367,7 @@ def _flatten_blocks(root) -> list[str]:
     pre = [0]              # depth of enclosing newline-preserving elements
 
     def flush() -> None:
-        line = _WS_RUN.sub(" ", "".join(buf)).strip()
+        line = _one_line("".join(buf))
         buf.clear()
         tail[0] = ""
         glue[0] = False
@@ -370,6 +384,8 @@ def _flatten_blocks(root) -> list[str]:
         tail[0] = text[-8:]
 
     def add(text: str) -> None:
+        if pre[0]:
+            text = _PRE_GAP.sub(_GAP, text)
         if not pre[0] or "\n" not in text:
             emit(text)
             return
@@ -424,7 +440,7 @@ def _flatten_blocks(root) -> list[str]:
         if not inline:
             flush()
             stack.append(_FLUSH)
-        elif (name in _LEAD_IN_TAGS and not "".join(buf).strip()
+        elif (name in _LEAD_IN_TAGS and not _one_line("".join(buf))
                 and _is_lead_in_heading(child.get_text(" ").strip())
                 and not _is_definition_label(
                     child.get_text(" ").strip(), _rest_of_block(child))):
@@ -549,7 +565,7 @@ def _itemprop_values(root, name: str) -> list[str]:
         # visible element carries it as text.
         val = (el.get("content") or el.get("datetime") or el.get_text(" ")).strip()
         if val:
-            out.append(re.sub(r"\s+", " ", val))
+            out.append(_one_line(val))
     return out
 
 

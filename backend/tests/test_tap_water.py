@@ -451,3 +451,28 @@ def test_nor_over_mcp(mcp_api, args, added):  # noqa: F811
 
     assert _fn(mcp_server.get_shopping_list)()["items"] == added
     assert said.startswith("Added" if added else "Left out")
+
+
+@pytest.mark.parametrize("row", [
+    {"display": "1 cup vegan coconut water"},
+    {"display": "1 cup coconut water", "note": "vegan"},
+    {"display": "1 cup coconut water", "qualifier": "vegan"},
+    {"display": "2 cups water, for cooking, vegan pasta"},
+    {"display": "500 ml water to boil 200 g vegan pasta"},
+    {"display": "water for boiling", "note": "vegan pasta"},
+])
+def test_a_water_that_is_bought_keeps_who_may_have_it(app, row):
+    from types import SimpleNamespace
+
+    from app.services import plan_ingredients, shopping
+    for food in ("water", None):
+        ing = SimpleNamespace(**{
+            "note": "", "qualifier": "", "quantity": 1, "unit": None,
+            "free_text": False, "ref_recipe": None, "ref_recipe_id": None,
+            "food_id": food, "food": food and SimpleNamespace(
+                name=food, aliases="", aisle=""), **row})
+        listed = shopping.build_from_recipes(
+            [SimpleNamespace(id="r", ingredients=[ing])])
+
+        assert "vegan" in listed[0]["display"] and listed[0]["foodId"] is None
+        assert "vegan" in plan_ingredients._ingredient_name(ing)

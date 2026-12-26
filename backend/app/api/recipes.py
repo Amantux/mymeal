@@ -284,6 +284,15 @@ def _set_ingredients(recipe: Recipe, rows):
     for i, row in enumerate((rows or [])[:MAX_INGREDIENT_ROWS]):
         display = str(row.get("display", ""))[:_DISPLAY_LEN]
         qty = row.get("quantity")
+        food_text = str(row.get("food") or "").strip()
+        if not display and not row.get("foodId") and (
+                "," in food_text or food_text != " ".join(food_text.split())):
+            # A food's name keeps neither, so "rice, milk" would be saved as
+            # rice and "rice  milk" as rice milk. The line keeps both.
+            amount = units.format_qty(qty) if isinstance(qty, (int, float)) \
+                and qty > 0 else str(qty or "").strip()
+            display = " ".join(x for x in (
+                amount, str(row.get("unit") or "").strip(), food_text) if x)[:_DISPLAY_LEN]
         # The author declared this line to be PROSE ("a good knob of butter, for
         # finishing"). Every catalog write below is skipped for it, because
         # find-or-creating that line would put the whole sentence in the shared
@@ -710,8 +719,9 @@ def _safety_lines(recipe, seen=None, depth=0, budget=None):
     stays as its own line and screens as text, which is the honest answer.
 
     EVERY ROW IS REPRESENTED. There is no `continue` in this function, and
-    there must never be one: a dropped line is indistinguishable from a clean
-    line, and the whole feature exists to keep those apart.
+    there must never be one (`noted_lines` never returns nothing): a dropped
+    line is indistinguishable from a clean line, and the whole feature exists
+    to keep those apart.
     """
     from ..services import components, food_reference, units
 
@@ -729,16 +739,17 @@ def _safety_lines(recipe, seen=None, depth=0, budget=None):
                 and budget["n"] < components.MAX_COMPONENT_EXPANSIONS):
             budget["n"] += 1
             kids = tuple(_safety_lines(ref, seen | {ref_id}, depth + 1, budget))
-        rows.append(food_reference.SafetyLine(
-            text=text,
-            # `parse_line`, not `annotations`: annotations deliberately
-            # SUPPRESSES the flag when the word "optional" is still visible in
-            # the rendered text, which is right for display and wrong here —
-            # "(optional) 50 g peanuts" and "50 g peanuts, optional" would
-            # otherwise screen to different states for the same fact.
-            optional=bool(units.parse_line(text).get("optional")),
-            components=kids,
-        ))
+        note = getattr(ing, "note", "") or ""
+        # `parse_line`, not `annotations`: annotations deliberately SUPPRESSES
+        # the flag when the word "optional" is still visible in the rendered
+        # text, which is right for display and wrong here — "(optional) 50 g
+        # peanuts" and "50 g peanuts, optional" would otherwise screen to
+        # different states for the same fact. The note only when that is all
+        # it says, so that "nuts optional" does not make the eggs so.
+        optional = (units.parse_line(text).get("optional")
+                    or note.strip(" ,;.()").lower() == "optional")
+        rows.extend(food_reference.noted_lines(
+            text, note, bool(optional), kids))
     return rows
 
 
