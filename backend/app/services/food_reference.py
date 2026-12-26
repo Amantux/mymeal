@@ -812,16 +812,16 @@ def _reference_food(ds, food_text: str, canonical: str,
     # life of the process. No food has sixty-four words in its name.
     if len(set(text.split())) > 64:
         return None
-    food = _matched_food(ds, text)
+    food = _matched_food(ds, text, text_states)
     if food is not None:
-        return _without_unrequested_state(food, text_states)
+        return food
     # The canonical name is only a safe substitute for the written one when
     # canonicalisation did not drop a word that changes the MASS.
     stripped = bool(text_states - _declared_states(canonical))
     if canonical and canonical != text.lower() and not stripped:
-        food = _matched_food(ds, canonical)
+        food = _matched_food(ds, canonical, text_states)
         if food is not None:
-            return _without_unrequested_state(food, text_states)
+            return food
     # The vocabulary is keyed on exact phrases, so asking it about the text as
     # written is safe even when a state word was stripped: "cooked rice" is
     # itself one of its keys, and "dried onions" is not a key at all.
@@ -831,7 +831,7 @@ def _reference_food(ds, food_text: str, canonical: str,
     return food
 
 
-def _matched_food(ds, query: str):
+def _matched_food(ds, query: str, text_states: frozenset[str]):
     """foodcore's confident match for `query`, or None — with an evidence floor.
 
     ``resolve_food`` calls a LONE candidate confident whatever it scored, and
@@ -859,18 +859,21 @@ def _matched_food(ds, query: str):
     ``test_the_two_score_scales_still_mean_the_same_thing`` so a library change
     to either scale fails a test instead of silently moving the floor.
 
-    What it costs, measured: three conversions this seam could otherwise make
-    (garlic powder 3.1 g/tsp, powdered sugar 120 g/cup, cream of tartar
-    144 g/cup), each of which is a lone score-50 row that happens to be right.
-    None of them is a regression — all three fall back to exactly what shipped
-    before — and all three are words foodcore's household vocabulary should
-    cover, which is the same ask the eight missing ones make.
+    foodcore 0.3.0 has the same floor (``_SCORE_HEAD_SUBSET``), so this one is
+    now the second of two.
     """
     match = ds.resolve_food(query)
     if not match.confident or not match.candidates:
         return None
     food, score = match.candidates[0]
-    return food if score >= _MIN_SCORE else None
+    if score < _MIN_SCORE:
+        return None
+    # Since foodcore 0.3.0 the matcher itself returns the reviewed foods and
+    # says so in `convention`: "sugar" is "Sugars, granulated". Exempt like the
+    # vocabulary below, and for the same reason.
+    if match.convention:
+        return food
+    return _without_unrequested_state(food, text_states)
 
 
 def _without_unrequested_state(food, text_states: frozenset[str]):
@@ -1116,6 +1119,20 @@ def declared_states(text: str) -> frozenset[str]:
     words = frozenset(
         re.split(r"[^a-z0-9]+", (text or "").lower()))
     return frozenset(words & (_STATE_WORDS | _LABEL_STATE_WORDS))
+
+
+def is_ground(food_key: str) -> bool:
+    """Whether the NAME of the food at `food_key` says that it is ground or a
+    powder: "Spices, cloves, ground". False when it cannot be shown. Never
+    raises."""
+    try:
+        ds = _dataset(None)
+        row = ds.food(food_key) if ds is not None else None
+        return row is not None and bool(
+            {"ground", "powder"} & set(re.findall(r"[a-z]+", row.name.lower())))
+    except Exception as exc:  # noqa: BLE001 - a lookup must never break a caller
+        log.debug("foodcore name lookup failed (%s)", type(exc).__name__)
+        return False
 
 
 def identity_states(food_key: str, version: str, settings=None) -> frozenset[str]:

@@ -681,6 +681,16 @@ const SAFETY_WORD = {
   unknown: 'Not screened',
 }
 
+// A diet's NAME reads as a clearance: "Contains Gluten-free", or "Gluten-free"
+// by itself in red, tells a coeliac the opposite of what was found. So a diet
+// that fails is never named without the words that say so, one by one.
+const DIET_WORD = { incompatible: 'not', uncertain: 'may not be' }
+const lowerFirst = (s) => s.charAt(0).toLowerCase() + s.slice(1)
+const upperFirst = (s) => s.charAt(0).toUpperCase() + s.slice(1)
+function dietLabel(state, label) {
+  return DIET_WORD[state] ? upperFirst(`${DIET_WORD[state]} ${lowerFirst(label)}`) : label
+}
+
 // The two QUIET states are listed explicitly and everything else falls through
 // to `unscreened`, not to `quiet`. A state this view has never heard of — a
 // future foodcore release adding one — must surface as something that wants
@@ -797,34 +807,44 @@ const containsSummary = computed(() => {
   }
   const loud = [...loudRows(safety.value.allergens), ...loudRows(safety.value.diets)]
   const unread = unreadable.value.length
-  if (!loud.length) {
-    return unread
-      ? { tone: 'unscreened', text: `${unread} ingredient${unread === 1 ? '' : 's'} unreadable` }
-      // Not "no allergens". This states the ACT, not a clearance.
-      : { tone: 'quiet', text: 'Screened, nothing flagged' }
+  if (!loud.length && !unread) {
+    // Not "no allergens". This states the ACT, not a clearance.
+    return { tone: 'quiet', text: 'Screened, nothing flagged' }
   }
-  // Worst tone wins the chip's colour, and the labels are NAMED rather than
-  // counted: "Contains milk" is what a reader needs at a glance, where
-  // "2 flagged" would make them open the panel to find out which.
-  //
-  // The priority list is explicit and the lead group is derived from the tone
-  // that was actually FOUND. The first version hardcoded `bad ? 'bad' : 'warn'`
-  // and crashed on a recipe whose only loud rows were `unscreened`: no row
-  // matched 'warn', the lead group came back empty, and `lead[0].state` threw
-  // inside a computed. Caught by the existing suite as an unhandled rejection,
-  // which is the one way a broken computed shows up without a test aimed at it.
-  const TONE_ORDER = ['bad', 'warn', 'unscreened', 'quiet']
-  const worst = TONE_ORDER.find((t) => loud.some((r) => safetyTone(r.state) === t))
-  const lead = loud.filter((r) => safetyTone(r.state) === worst)
-  if (!lead.length) return { tone: 'unscreened', text: 'Screened — see detail' }
-  const all = lead.flatMap((r) => r.labels)
-  const labels = all.slice(0, 3)
-  const word = SAFETY_WORD[lead[0].state] || lead[0].state
-  const tail = unread ? ` · ${unread} unreadable` : ''
-  return {
-    tone: worst,
-    text: `${word} ${labels.join(', ')}${all.length > labels.length ? ` +${all.length - labels.length}` : ''}${tail}`,
+  // The labels are NAMED rather than counted: "Contains milk" is what a reader
+  // needs at a glance, where "2 flagged" would make them open the panel to find
+  // out which. Allergens and diets are two halves with words of their own, each
+  // led by its own worst state, and the worst of the two gives the colour.
+  const TONE_ORDER = ['bad', 'warn', 'unscreened']
+  const worstOf = (rows) => TONE_ORDER.find((t) => rows.some((r) => safetyTone(r.state) === t))
+  const lead = (rows) => {
+    const worst = worstOf(rows)
+    return (rows || []).filter((r) => safetyTone(r.state) === worst)
   }
+  const cut = (all, n, join) => all.slice(0, n).join(join)
+    + (all.length > n ? ` +${all.length - n} more` : '')
+  const allergens = lead(loudRows(safety.value.allergens))
+  const diets = lead((safety.value.diets || []).filter((d) => !QUIET_STATES.includes(d.state)))
+  const tone = worstOf(loud) || 'unscreened'
+  // With nothing found, eighteen unscreened names say less than which lines
+  // were not read, and why there are eighteen.
+  if (tone === 'unscreened') {
+    return {
+      tone,
+      text: unread ? `${unreadCount.value} not fully read` : 'Not screened — see detail',
+    }
+  }
+  const parts = []
+  if (allergens.length && safetyTone(allergens[0].state) !== 'unscreened') {
+    parts.push(`${SAFETY_WORD[allergens[0].state]} ${
+      cut(allergens.flatMap((r) => r.labels).map(lowerFirst), 3, ', ')}`)
+  }
+  if (diets.length && safetyTone(diets[0].state) !== 'unscreened') {
+    parts.push(upperFirst(cut(
+      diets.map((d) => lowerFirst(dietLabel(d.state, d.label))), 2, ', ')))
+  }
+  if (unread) parts.push(`${unread} not fully read`)
+  return { tone, text: parts.join(' · ') }
 })
 
 const allergensLoud = computed(() => loudRows(safety.value?.allergens))
@@ -846,6 +866,11 @@ const advisoryDiets = computed(() =>
 // Lines the engine could not fully read, with its reason for each.
 const unreadable = computed(() =>
   (safety.value?.coverage || []).filter((c) => (c.unscreened || []).length))
+
+const unreadCount = computed(() => {
+  const total = safety.value?.screenedLines
+  return `${unreadable.value.length} of ${total} ingredient${total === 1 ? '' : 's'}`
+})
 
 // The scope statement. Every number in it is reported by the server; none of
 // it is this component's opinion about how trustworthy the panel is.
@@ -1567,8 +1592,7 @@ const imageSrc = computed(() =>
                the reader might take at face value. -->
           <div v-if="!safety.fullyScreened" class="sf-notice">
             <strong>
-              {{ unreadable.length }} of {{ safety.screenedLines }} ingredient{{ safety.screenedLines === 1 ? '' : 's' }}
-              could not be read.
+              {{ unreadCount }} could not be fully read.
             </strong>
             Nothing below rules out an allergen in {{ unreadable.length === 1 ? 'it' : 'them' }} — check the label yourself.
             <ul class="sf-reasons">
@@ -1597,7 +1621,7 @@ const imageSrc = computed(() =>
                      which is the part a cook would act on. -->
                 <span v-if="row.extra" class="muted sf-why sf-note">{{ row.extra }}</span>
                 <span v-else-if="!row.why && row.state === 'unknown'" class="muted sf-why">
-                  no rule could be applied to {{ unreadable.length === 1 ? 'the unreadable ingredient' : 'the unreadable ingredients' }} above
+                  not ruled out: {{ unreadable.length === 1 ? 'an ingredient' : 'the ingredients' }} listed above could not be fully read
                 </span>
               </dd>
             </template>
@@ -1634,13 +1658,13 @@ const imageSrc = computed(() =>
                 {{ SAFETY_WORD[row.state] || row.state }}
               </dt>
               <dd :class="['sf-dd', 'sf-tone-' + safetyTone(row.state)]">
-                <span class="sf-labels">{{ row.labels.join(' · ') }}</span>
+                <span class="sf-labels">{{ row.labels.map((l) => dietLabel(row.state, l)).join(' · ') }}</span>
                 <span v-if="row.why" class="muted sf-why">{{ row.why }}</span>
                 <!-- Same fallback the allergen rows get. Without it this row
                      stood alone with no qualifier at all, and on a phone it can
                      sit a screen and a half below the notice that explains it. -->
                 <span v-else-if="row.state === 'unknown'" class="muted sf-why">
-                  no rule could be applied to {{ unreadable.length === 1 ? 'the unreadable ingredient' : 'the unreadable ingredients' }} above
+                  not ruled out: {{ unreadable.length === 1 ? 'an ingredient' : 'the ingredients' }} listed above could not be fully read
                 </span>
               </dd>
             </template>

@@ -521,7 +521,7 @@ describe('diet advisories', () => {
     // counted: "1 flagged" would force a reader to open the panel to find out
     // whether it is the thing they react to.
     expect(chip(w).text()).toContain('Contains')
-    expect(chip(w).text()).toContain('Milk')
+    expect(chip(w).text()).toContain('milk')
     expect(chip(w).classes()).toContain('sf-tone-bad')
   })
 
@@ -542,7 +542,7 @@ describe('diet advisories', () => {
     // "Contains Milk", not "May contain Tree nuts" — the summary must lead
     // with the strongest claim, not with whichever row sorted first.
     expect(chip(w).text()).toContain('Contains')
-    expect(chip(w).text()).toContain('Milk')
+    expect(chip(w).text()).toContain('milk')
     expect(chip(w).classes()).toContain('sf-tone-bad')
   })
 
@@ -569,8 +569,96 @@ describe('diet advisories', () => {
 
     // With nothing flagged, "screened, nothing flagged" would be a half-truth
     // while a line went unread — so the unread count takes the lead instead.
-    expect(chip(w).text()).toContain('unreadable')
+    expect(chip(w).text()).toBe('1 of 2 ingredients not fully read')
     expect(chip(w).classes()).toContain('sf-tone-unscreened')
+  })
+
+  // "Contains Wheat, Gluten-free" was the closed panel of a garlic baguette.
+  const DIETS = ['Vegan', 'Vegetarian', 'Pescatarian', 'Gluten-free',
+                 'Dairy-free', 'Keto', 'Low-carb', 'Paleo', 'Whole30']
+  const A_STATES = ['contains', 'may_contain', 'unknown', 'no_known_ingredient_identified']
+  const D_STATES = ['incompatible', 'uncertain', 'unknown', 'no_conflict_identified']
+  const SAYS = { incompatible: 'not', uncertain: 'may not be' }
+
+  test.each(A_STATES.flatMap((a) => D_STATES.map((d) => [a, d])))(
+    'allergen %s and diet %s keep words of their own', async (a, d) => {
+      for (const name of DIETS) {
+        const w = await mountWith({ ...SCREENED,
+          allergens: [allergen('wheat', 'Wheat', a), allergen('milk', 'Milk', 'unknown')],
+          diets: [allergen('x', name, d), allergen('y', 'Halal', 'unknown')],
+        })
+        const text = chip(w).text().toLowerCase()
+        const open = w.find('#contains-body').text().toLowerCase()
+        const diet = name.toLowerCase()
+
+        const [first] = text.split(' · ')
+        if (a === 'contains') expect(first).toBe('contains wheat')
+        if (a === 'may_contain') expect(first).toBe('may contain wheat')
+        for (const part of text.split(' · ')) {
+          if (/contain/.test(part)) expect(part).not.toContain(diet)
+        }
+        if (SAYS[d]) {
+          expect(text).toContain(`${SAYS[d]} ${diet}`)
+          expect(open).toContain(`${SAYS[d]} ${diet}`)
+          for (const t of [text, open]) {
+            expect(t.split(diet)).toHaveLength(t.split(`${SAYS[d]} ${diet}`).length)
+          }
+        } else {
+          expect(text).not.toContain(diet)
+        }
+      }
+    })
+
+  test('several failed diets each say so, also behind an allergen', async () => {
+    const w = await mountWith({ ...SCREENED,
+      allergens: [allergen('milk', 'Milk', 'may_contain')],
+      diets: ['Vegan', 'Dairy-free', 'Paleo']
+        .map((l) => allergen(l, l, 'incompatible')),
+    })
+
+    // "May contain" is not lost behind a diet that is certain to fail.
+    expect(chip(w).text()).toBe('May contain milk · Not vegan, not dairy-free +1 more')
+    expect(chip(w).classes()).toContain('sf-tone-bad')
+    await w.get('.sf-toggle').trigger('click')
+    expect(w.findAll('.sf-rows').at(1).text())
+      .toContain('Not dairy-free · Not paleo · Not vegan')
+  })
+
+  test('many undecided allergens say how many ingredients were not read', async () => {
+    const w = await mountWith({
+      ...SCREENED, fullyScreened: false, screenedLines: 5,
+      allergens: ['Egg', 'Fish', 'Milk', 'Peanuts', 'Soy']
+        .map((l) => allergen(l.toLowerCase(), l, 'unknown')),
+      diets: [allergen('vegan', 'Vegan', 'unknown')],
+      coverage: [
+        { ingredient: '牛奶', recognised: [], unscreened: ['unrecognised: 牛奶'] },
+        { ingredient: 'milk 牛奶', recognised: ['milk'], unscreened: ['unrecognised: 牛奶'] },
+        { ingredient: '1 cup rice', recognised: ['rice'], unscreened: [] },
+      ],
+    })
+
+    expect(chip(w).text()).toBe('2 of 5 ingredients not fully read')
+    expect(chip(w).classes()).toContain('sf-tone-unscreened')
+
+    await w.get('.sf-toggle').trigger('click')
+    const notice = w.find('.sf-notice').text()
+    expect(notice).toContain('2 of 5 ingredients could not be fully read.')
+    expect(w.findAll('.sf-notice .sf-line').map((l) => l.text()))
+      .toEqual(['牛奶', 'milk 牛奶'])
+    // Neither an allergen nor a diet is in the quiet, "nothing found" line.
+    expect(w.findAll('.sf-quiet')).toHaveLength(0)
+  })
+
+  test('a finding still leads, with the lines that were not read beside it', async () => {
+    const w = await mountWith({
+      ...SCREENED, fullyScreened: false, screenedLines: 1,
+      allergens: [allergen('milk', 'Milk', 'contains'), allergen('egg', 'Egg', 'unknown')],
+      coverage: [{ ingredient: '🥜 butter', recognised: ['butter'],
+                   unscreened: ['unrecognised: 🥜'] }],
+    })
+
+    expect(chip(w).text()).toBe('Contains milk · 1 not fully read')
+    expect(chip(w).classes()).toContain('sf-tone-bad')
   })
 
   test('an unscreened-only verdict summarises without crashing', async () => {

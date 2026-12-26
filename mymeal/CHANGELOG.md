@@ -4,7 +4,7 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
-## 1.2.76
+## 1.2.77
 
 - **OpenAI shuts down `gpt-4o-mini` on 14 January 2027, so myMeal now uses `gpt-6-luna`.**
   It costs less per token. OpenAI also shuts down `gpt-4o`, `gpt-4.1` and `gpt-4.1-mini`
@@ -14,6 +14,24 @@ whether to hit Update — not for developers reading a diff.
   is one of these four, a warning shows beside it: choose `gpt-6-luna` before that date.
 - When an AI service says it has no such model, myMeal now tells you so, and which setting
   to change.
+
+## 1.2.75
+
+- **Allergy fix.** An ingredient written in another alphabet, such as "牛奶" or
+  "молоко" (both are milk), was treated as if it had been read and nothing was
+  found in it. The recipe could look free of milk and right for every diet. It
+  now says that the ingredient was not read, and rules nothing out.
+- **The closed "What this contains" panel no longer mixes allergens and diets.**
+  A garlic baguette showed "Contains Wheat, Gluten-free". It now shows "Contains
+  wheat · Not gluten-free".
+- "What this contains" says how many ingredients could not be fully read, and
+  names each one, also when only a part of it was not understood.
+- More spoons and cups are weighed: most ground spices, tomato paste, oyster and
+  Worcestershire sauce, treacle, sultanas and more. A few weights are closer to
+  the real thing, such as a cup of icing sugar or a teaspoon of parmesan.
+- "What can I cook" does not take a ground spice for the plant, the seeds or the
+  jar of sauce, or the other way round: ground cumin and cumin seeds, ground
+  mustard and yellow mustard, ground fennel and a fennel bulb.
 
 ## 1.2.74
 
