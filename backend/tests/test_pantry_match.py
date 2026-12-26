@@ -1046,7 +1046,7 @@ def test_a_line_with_no_amount_is_satisfied_by_any_lot_even_an_unmeasured_one(
 
 @pytest.mark.parametrize("written", [
     "salt, to taste", "olive oil, for frying", "flour, for dusting",
-    "butter, for greasing", "fresh basil", "Salt"])
+    "butter, for greasing", "fresh spinach", "Salt"])
 def test_these_lines_state_no_amount(written):
     name = written.split(",")[0].replace("fresh ", "")
     got = line(written, [lot(name.capitalize(), None, "g", kind="presence")])

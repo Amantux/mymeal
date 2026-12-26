@@ -4,6 +4,30 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
+## 1.2.80
+
+- **"What can I cook" tells fresh from dried.** Dried pasta no longer counts for
+  a recipe that wants fresh pasta, nor packet breadcrumbs for fresh ones. When a
+  jar just says "Thyme" and the recipe asks for fresh thyme, myMeal says that it
+  cannot tell. To settle it, name the item "Fresh thyme" or "Dried thyme" in
+  Edibl. For *dried* oregano, thyme, sage, rosemary or marjoram, the plain name
+  is enough, unless you keep it as a bunch, a plant or a pot.
+- **Tap water stays off your shopping list**, whether it comes from a recipe, a
+  meal plan or the assistant. The recipe still shows it, and water you add
+  yourself stays. Sparkling, coconut, rose and orange blossom water, and ice,
+  are still listed, now under their own names instead of just "water".
+- "Ice water" and "ice-cold water" in a recipe count as tap water.
+- A line with water and also something to buy, such as "500 ml water to boil 200 g
+  pasta", stays on the list whole. So does water with a note such as "for cooking,
+  rice".
+- "1 bottle of water" is listed as "water", not as "of water".
+- "What can I cook" names a missing ingredient in full, also when "vegan" stands
+  only in its note or in the food you chose for it, so that the assistant does not
+  put plain butter on your list.
+- "Water to cook pasta" with "gluten-free" beside it keeps that word on the
+  shopping list and in what Edibl is told. "Water, sugar" is no longer listed as
+  "sugar water".
+
 ## 1.2.79
 
 - **Allergy fix.** "Vegan butter" in a recipe went on the shopping list as

@@ -11,6 +11,7 @@ from test_mcp_recipe_tools import _fn, mcp_api  # noqa: F401
 
 from app.extensions import db
 from app.models import Recipe, ShoppingListItem
+from app.services import inventory
 from app.services.ai import agent
 from app.services.plan_ingredients import _ingredient_name
 from app.services.shopping import build_from_recipes
@@ -357,3 +358,30 @@ def test_what_is_added_by_itself_is_left_as_it_was(auth_client, app, mcp_api):  
     assert _fn(mcp_server.get_shopping_list)()["items"] is not None
     got = auth_client.get(f"/api/v1/shopping-lists/{made['id']}").get_json()
     assert [i["display"] for i in got["items"]] == ["vegan cheese"] * 2
+
+
+@pytest.mark.parametrize("row, line", [
+    ({"display": "1 cup vegan butter"}, "1 cup vegan butter"),
+    ({"display": "1 cup butter", "note": "vegan"}, "1 cup butter, vegan"),
+    ({"display": "1 cup butter", "qualifier": "vegan"}, "1 cup butter, vegan"),
+    ({"display": "1 cup butter", "note": "softened"}, "1 cup butter"),
+    ({"display": "1 cup butter, vegan", "note": "vegan"}, "1 cup butter, vegan"),
+])
+def test_what_is_missing_for_a_recipe_is_named_in_full(auth_client, app, row, line):
+    """What the assistant is told is missing is what it puts on the list."""
+    recipe = _save(auth_client, row)
+    with app.app_context():
+        (got,) = inventory.rank_recipes([db.session.get(Recipe, recipe)], [])
+        told = agent._without_tap_water(got)
+
+    assert got["missing"] == told["missing"] == [line]
+    assert got["ingredients"][0]["ingredient"] == line
+
+
+def test_whoever_adds_an_item_is_told_to_keep_its_words():
+    tools = {t["name"]: t["description"]
+             for t in [*agent.TOOLS, *agent._EDIBL_TOOLS]}
+    for text in (tools["add_to_shopping_list"], tools["edibl_add_to_shopping"],
+                 mcp_server.add_to_shopping_list.__doc__ or
+                 mcp_server.add_to_shopping_list.description):
+        assert "vegan butter" in text
