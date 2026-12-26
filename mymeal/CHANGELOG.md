@@ -9,6 +9,7 @@ whether to hit Update — not for developers reading a diff.
 - **OpenAI shuts down `gpt-4o-mini` on 14 January 2027, so myMeal now uses `gpt-6-luna`.**
   It costs less per token. OpenAI also shuts down `gpt-4o`, `gpt-4.1` and `gpt-4.1-mini`
   that day. Nothing changes if your base URL is another server, such as LiteLLM or Azure.
+  If that server passes requests on to OpenAI, see the documentation.
 - **Do you use OpenAI? Look at Settings → AI provider → Model.** myMeal keeps a saved
   model, and the old default was saved with it whenever you saved that form. If the model
   is one of these four, a warning shows below it. Before that date, select
