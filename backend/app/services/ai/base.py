@@ -41,20 +41,27 @@ class ModelNotFound(ProviderError):
     answer, so a job stops instead of skipping the item. ``str()`` is for the person."""
 
 
+# "The model `x` does not exist" (OpenAI, vLLM), "model 'x' not found" (Ollama) and
+# "model: x" (Anthropic), but not a path with "/models/" in it.
+_NO_MODEL = re.compile(r"^model: \S|(?<![/\w])model:?\s+\S+\s+(?:does not exist|not found)", re.I)
+
+
 def _says_no_such_model(exc: BaseException) -> bool:
-    """OpenAI: code "model_not_found". Anthropic and Ollama: a 404 about a "model"."""
     response = getattr(exc, "response", None)
     if getattr(response, "status_code", None) not in (400, 403, 404):
         return False
     try:
-        error = response.json().get("error")
+        body = response.json()
+        error = body.get("error") or body              # vLLM may send it flat
     except (ValueError, AttributeError, RuntimeError):   # RuntimeError: a body not read
         return False
     if isinstance(error, dict):
-        if error.get("code") == "model_not_found":
+        if error.get("code") in ("model_not_found", "DeploymentNotFound"):   # OpenAI, Azure
             return True
         error = error.get("message")
-    return response.status_code == 404 and "model" in str(error or "").lower()
+    error = str(error or "")
+    return ("invalid model name" in error.lower()      # LiteLLM, with a 400
+            or response.status_code == 404 and bool(_NO_MODEL.search(error)))
 
 
 # Anything that looks like a credential in upstream error text. Providers echo

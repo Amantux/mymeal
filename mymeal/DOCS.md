@@ -134,7 +134,8 @@ provider status but does not edit it):
 - **`claude`** / **`openai`** — better quality, but recipe text and your
   question are sent to that provider. Requires an API key (`MYMEAL_ANTHROPIC_API_KEY`
   / `MYMEAL_OPENAI_API_KEY`) and costs money per request. OpenAI uses `gpt-6-luna`
-  unless you choose another model. OpenAI shuts `gpt-4o-mini`, `gpt-4o`, `gpt-4.1` and
+  unless you choose another model; another server at `MYMEAL_OPENAI_BASE_URL` is asked for
+  `gpt-4o-mini`, as before. OpenAI shuts `gpt-4o-mini`, `gpt-4o`, `gpt-4.1` and
   `gpt-4.1-mini` down on 14 January 2027.
 
 Recipe import tries the page's embedded structured data **first** and only falls

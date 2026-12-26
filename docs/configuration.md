@@ -74,7 +74,7 @@ docker compose run --rm app python3 -m app.config_check
 | `MYMEAL_ANTHROPIC_API_KEY` | string | `_(empty)_` | **yes** | yes | API key for the claude provider. HA option: `anthropic_api_key`. Supports `MYMEAL_ANTHROPIC_API_KEY_FILE`. |
 | `MYMEAL_CLAUDE_MODEL` | string | `claude-opus-4-8` | no | yes | Model for the claude provider. HA option: `claude_model`. |
 | `MYMEAL_OPENAI_API_KEY` | string | `_(empty)_` | **yes** | yes | API key for the openai provider. HA option: `openai_api_key`. Supports `MYMEAL_OPENAI_API_KEY_FILE`. |
-| `MYMEAL_OPENAI_MODEL` | string | `gpt-6-luna` | no | yes | Model for the openai provider. HA option: `openai_model`. |
+| `MYMEAL_OPENAI_MODEL` | string | `_(empty)_` | no | yes | Model for the openai provider. Blank = gpt-6-luna at OpenAI, gpt-4o-mini at another OPENAI_BASE_URL. HA option: `openai_model`. |
 | `MYMEAL_OPENAI_BASE_URL` | string | `_(empty)_` | no | yes | Override the OpenAI API base URL (for compatible gateways / local SLM servers such as LM Studio, vLLM, llama.cpp). HA option: `openai_base_url`. |
 | `MYMEAL_OLLAMA_HOST` | url | `http://localhost:11434` | no | yes | Base URL of the Ollama server. A local server needs no key; set OLLAMA_API_KEY for Ollama Cloud or a secured/proxied instance. HA option: `ollama_host`. |
 | `MYMEAL_OLLAMA_MODEL` | string | `llama3.1` | no | yes | Model for the ollama provider. HA option: `ollama_model`. |

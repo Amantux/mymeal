@@ -12,7 +12,7 @@ import os
 
 from .base import AIProvider, ChatResult, ProviderError, ToolCall
 from .openai_models import (
-    DEFAULT_MODEL, asks_openai, chat_params, image_params, is_shut_down,
+    DEFAULT_MODEL, asks_openai, chat_params, default_model, image_params, is_shut_down,
 )
 
 
@@ -26,9 +26,9 @@ class OpenAIProvider(AIProvider):
         self.api_key = cfg.OPENAI_API_KEY or os.environ.get(
             "OPENAI_API_KEY"
         )
-        self.model = cfg.OPENAI_MODEL
         self.timeout = cfg.AI_TIMEOUT_SECONDS
         self.base_url = cfg.OPENAI_BASE_URL or None  # optional override
+        self.model = cfg.OPENAI_MODEL or default_model(self.base_url)
         self._client = None
 
     def available(self) -> bool:
@@ -80,7 +80,7 @@ class OpenAIProvider(AIProvider):
                     {"role": "user", "content": [
                         {"type": "text", "text": prompt},
                         {"type": "image_url", "image_url": {
-                            "url": data_uri, **image_params(self.model)}},
+                            "url": data_uri, **image_params(self.model, self.base_url)}},
                     ]},
                 ],
             )

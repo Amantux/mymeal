@@ -169,13 +169,14 @@ def _nutrition_job(job: Job) -> dict:
 
     recipes = missing_q().order_by(Recipe.created_at.asc()).limit(_NUTRITION_MAX).all()
     bump(job, done=0, total=len(recipes))
-    estimated = 0
+    estimated, model_gone = 0, ""
     for i, recipe in enumerate(recipes, 1):
         lines = [ing.display for ing in recipe.ingredients]
         try:
             nutrition = nutrition_for_recipe(lines, recipe.servings, provider)
         except ModelNotFound as exc:   # so for every recipe: go on without a model
-            nutrition, provider, _provider_error = None, None, str(exc)
+            nutrition, provider = None, None
+            model_gone = _provider_error = str(exc)
         except ProviderError:
             nutrition = None
         if nutrition:
@@ -186,7 +187,8 @@ def _nutrition_job(job: Job) -> dict:
         # Nothing computed and no model to fall back on: report WHY instead of
         # a silent zero-result run.
         raise JobError(_provider_error)
-    return {"estimated": estimated, "scanned": len(recipes), "remaining": missing_q().count()}
+    return {"estimated": estimated, "scanned": len(recipes), "remaining": missing_q().count(),
+            **({"problem": model_gone} if model_gone else {})}
 
 
 @register("categorize")
