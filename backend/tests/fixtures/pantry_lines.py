@@ -480,6 +480,9 @@ ROWS = [
     ({"display": "flour, sifted", "quantity": 200, "unit": "g"},
      [("Flour", 500, "g")], ENOUGH),
     ({"display": "eggs", "quantity": 24, "unit": "count"}, EGG, SHORT),
+    # a unit row that says "count" is a bare count, as its text is
+    ({"display": "2 eggs", "quantity": 2, "unit": "count"},
+     [("Eggs", 6, "count")], ENOUGH),
     # a number that is no amount is an amount asked for all the same
     ({"display": "eggs", "quantity": -3, "unit": None}, EGG, UNKNOWN),
     # the editor's own row: the note is already in the line it composed

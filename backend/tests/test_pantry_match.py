@@ -31,7 +31,7 @@ from types import SimpleNamespace
 import foodcore
 import pytest
 
-from app.services import food_reference, inventory, units
+from app.services import food_reference, food_resolve, inventory, units
 
 VERSION = "April 2025"
 
@@ -44,6 +44,7 @@ EGG = "usda:171287"
 RICE_COOKED = "usda:168878"
 MUSHROOM_DRIED = "usda:168436"
 QUINOA = "usda:qn7"                # a provider id with letters in it
+TEFF = "usda:168917"               # a food myMeal's own lexicon does not list
 
 
 def _food(key, name):
@@ -71,6 +72,7 @@ def dataset(tmp_path, monkeypatch):
         _food(RICE_COOKED, "Rice, white, long-grain, regular, enriched, cooked"),
         _food(MUSHROOM_DRIED, "Mushrooms, shiitake, dried"),
         _food(QUINOA, "Quinoa, uncooked"),
+        _food(TEFF, "Teff, uncooked"),
     ]
     portions = [
         _portion(HONEY, "cup", 339.0),
@@ -294,7 +296,7 @@ def test_the_index_holds_every_food_foodcore_built():
 
     assert set(index.keys) == {HONEY, MILK, FLOUR, BUTTER_SALTED,
                                BUTTER_UNSALTED, EGG, RICE_COOKED,
-                               MUSHROOM_DRIED, QUINOA}
+                               MUSHROOM_DRIED, QUINOA, TEFF}
     assert {index.keys[p] for p in index.covering("butter")} == {
         BUTTER_SALTED, BUTTER_UNSALTED}
     assert {index.keys[p] for p in index.covering("salted butter")} == {
@@ -800,10 +802,11 @@ def test_a_food_the_lexicon_has_never_heard_of_counts_by_its_own_food_row():
 
 
 def test_a_food_only_foodcore_knows_is_vouched_for_by_its_foodcore_name():
-    """"Quinoa" is not in myMeal's lexicon and the jar is not called quinoa.
+    """"Teff" is not in myMeal's lexicon and the jar is not called teff.
     The line resolves to the jar's key, and the line's words are words of the
     name foodcore gives that food — so they name it, and nothing else."""
-    got = line("200 g quinoa, rinsed", [grams("Andean grain", 500, key=QUINOA)])
+    assert not food_resolve.is_known("teff")
+    got = line("200 g teff, rinsed", [grams("Highland grain", 500, key=TEFF)])
 
     assert (got["matchedOn"], got["quantity"], got["basis"]) == (
         "identity", "enough", "compared")
