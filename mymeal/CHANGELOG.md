@@ -4,6 +4,19 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
+## 1.2.77
+
+- **"What can I cook" tells fresh from dried.** Dried pasta no longer counts for
+  a recipe that wants fresh pasta, nor packet breadcrumbs for fresh ones. When a
+  jar just says "Thyme" and the recipe asks for fresh thyme, myMeal says that it
+  cannot tell. To settle it, name the item "Fresh thyme" or "Dried thyme" in
+  Edibl.
+- **Tap water stays off your shopping list**, whether it comes from a recipe, a
+  meal plan or the assistant. The recipe still shows it, and water you add
+  yourself stays. Sparkling, coconut, rose and orange blossom water, and ice,
+  are still listed, now under their own names instead of just "water".
+- "Ice water" and "ice-cold water" in a recipe count as tap water.
+
 ## 1.2.75
 
 - **Allergy fix.** An ingredient written in another alphabet, such as "牛奶" or

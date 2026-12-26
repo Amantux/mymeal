@@ -928,16 +928,32 @@ def _keys_of_food(ing, name: str) -> frozenset[str]:
     return frozenset({key, *map(_plain_key, food_resolve.aliases_of(food))})
 
 
+def asks_only_for_tap_water(ing) -> bool:
+    """Whether this row is plain water and nothing else: there is none to buy.
+    (Not "water or stock": somebody may want to buy the stock.)"""
+    return _tap_water(ing) == ""
+
+
+def named_beyond_water(ing) -> str:
+    """The words for a row whose food is stored as "water" although it asks
+    for another one, "rose" being kept as its qualifier; else ""."""
+    food = getattr(getattr(ing, "food", None), "name", "") or ""
+    if not tap_water.is_tap_water(food):
+        return ""
+    return (getattr(ing, "display", "") or "").strip() or " ".join(
+        [getattr(ing, "qualifier", "") or "", food]).strip()
+
+
 def _tap_water(ing) -> str | None:
     """"" when tap water is all this row asks for; the other food when it is
     one side of a choice the row leaves open ("1 cup water or stock"); None
     when it is neither. The other side has to be one food the lexicon lists,
     so that "flour and salt or water" is not taken for one."""
-    text = (getattr(ing, "display", "") or "").strip()
+    food = getattr(getattr(ing, "food", None), "name", "") or ""
+    text = (getattr(ing, "display", "") or "").strip() or food
     if "water" not in text.lower():
         return None
     # The row's other fields can still say that it is another water.
-    food = getattr(getattr(ing, "food", None), "name", "") or ""
     if not _letters(food) <= _letters(text) or not all(
             beside.lower() in text.lower() or tap_water.says_no_other(beside)
             for beside in _beside_the_line(ing)):

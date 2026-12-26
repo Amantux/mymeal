@@ -18,6 +18,7 @@ from ...models import Recipe, MealPlanEntry, ShoppingList, ShoppingListItem
 from ..edibl import EdiblClient
 from ..inventory import rank_recipes
 from ..preferences import preferences_text
+from ..tap_water import is_tap_water
 from .base import AIProvider
 
 _log = logging.getLogger("mymeal.chat")
@@ -50,6 +51,19 @@ _EDIBL_PROMPT = (
     "hand, add or use up pantry stock, and add to Edibl's shopping list using the "
     "edibl_* tools."
 )
+
+#: Tap water is nothing to buy, so a line copied from a recipe leaves it out. A
+#: person who wants water on the list says so, and gets it.
+_ASKED_FOR = {
+    "type": "boolean",
+    "description": "True only when the user named this item themselves, not "
+                   "when it comes from a recipe or a plan.",
+}
+_WATER_LEFT_OUT = {
+    "leftOut": "tap water",
+    "why": "Nobody buys tap water. If the user asked for it themselves, call "
+           "this again with asked_for_by_name true.",
+}
 
 TOOLS = [
     {
@@ -107,7 +121,8 @@ TOOLS = [
         "description": "Add an item to the user's shopping list.",
         "parameters": {
             "type": "object",
-            "properties": {"item": {"type": "string"}},
+            "properties": {"item": {"type": "string"},
+                           "asked_for_by_name": _ASKED_FOR},
             "required": ["item"],
         },
     },
@@ -286,6 +301,8 @@ def execute_tool(gid: str, name: str, args: dict):
         item_text = str(args.get("item", "")).strip()
         if not item_text:
             return {"error": "no item given"}
+        if is_tap_water(item_text) and args.get("asked_for_by_name") is not True:
+            return _WATER_LEFT_OUT
         sl = (
             db.session.query(ShoppingList)
             .filter_by(group_id=gid)
@@ -523,7 +540,8 @@ _EDIBL_TOOLS = [
      "description": "Add an item to Edibl's shopping list.",
      "parameters": {"type": "object", "properties": {
          "name": {"type": "string"}, "quantity": {"type": "number"},
-         "unit": {"type": "string"}}, "required": ["name"]}},
+         "unit": {"type": "string"}, "asked_for_by_name": _ASKED_FOR},
+         "required": ["name"]}},
 ]
 
 
@@ -611,6 +629,9 @@ def _edibl_tool(name: str, args: dict):
                 "amount": data.get("consumedAmount")}
 
     if name == "edibl_add_to_shopping":
+        if is_tap_water(str(args.get("name", ""))) \
+                and args.get("asked_for_by_name") is not True:
+            return _WATER_LEFT_OUT
         res = client.add_shopping(str(args.get("name", "")).strip(),
                                   quantity=args.get("quantity") or 1,
                                   unit=args.get("unit") or "count")

@@ -1,12 +1,15 @@
 """Plain tap water is there, in any amount. No other water is, and no other
 food that shares its line."""
+from datetime import date
 from types import SimpleNamespace
 
+import mcp_server
 import pytest
+from test_mcp_recipe_tools import _fn, mcp_api  # noqa: F401
 from test_pantry_match import _Recipe, count, grams, lot, ml
 
 from app.extensions import db
-from app.models import Recipe
+from app.models import Recipe, ShoppingListItem
 from app.services import inventory
 from app.services.ai import agent
 
@@ -29,6 +32,7 @@ def _suggest(*lines, stock=(), **row):
     "5000 litres water", "water, as needed", "water for boiling",
     "water for the pasta", "water, to cover", "water to thin the sauce",
     "2 litres water, plus more for cooking",
+    "3 tbsp ice water", "3 tbsp ice-cold water", "ice cold water",
 ])
 def test_plain_water_is_assumed_in_any_amount(text):
     got = _suggest(text)
@@ -96,7 +100,8 @@ def test_the_assistant_is_not_told_that_water_is_missing(
     "water from the chickpea can",
     # not water
     "1 can tuna in water", "1 can water chestnuts", "water chestnuts, sliced",
-    "water crackers or stock", "watermelon", "ice", "ice cubes", "ice water",
+    "water crackers or stock", "watermelon", "ice", "ice cubes",
+    "ice and water", "ice, water", "crushed ice water",
     # and something else besides
     "salt and water", "water & 2 eggs", "2 eggs, water", "water, pasta",
     "water with lemon", "water and rice for cooking",
@@ -169,7 +174,6 @@ def test_a_lot_of_water_is_still_compared_first():
 
 
 def test_the_assumption_stays_out_of_shopping_lists(auth_client):
-    """A recipe's lines go on the list as they always have, water with them."""
     recipe = auth_client.post("/api/v1/recipes", json={
         "name": "Rice", "ingredients": [
             {"display": "500 ml water"}, {"display": "200 g rice"}]}).get_json()
@@ -181,4 +185,157 @@ def test_the_assumption_stays_out_of_shopping_lists(auth_client):
     got = auth_client.get(f"/api/v1/shopping-lists/{made['id']}")
 
     assert "assumed" not in got.get_data(as_text=True)
-    assert len(got.get_json()["items"]) == 2
+    assert [i["display"] for i in got.get_json()["items"]] == ["rice"]
+
+
+# --- shopping lists ---------------------------------------------------------
+
+_WATERS = ["500 ml water", "2 tbsp cold water", "boiling water",
+           "1 l water, plus extra", "3 tbsp ice-cold water"]
+_KEPT = ["200 ml sparkling water", "100 ml coconut water", "1 tsp rose water",
+         "1 tbsp orange blossom water", "200 g ice", "1 l stock or water"]
+
+
+def _recipe(client, *lines, name="Bread", **more):
+    return client.post("/api/v1/recipes", json={
+        "name": name, "ingredients": [{"display": t} for t in lines],
+        **more}).get_json()
+
+
+def _new_list(client):
+    return client.post(
+        "/api/v1/shopping-lists", json={"name": "L"}).get_json()["id"]
+
+
+def _names(items):
+    return sorted(i["display"] for i in items)
+
+
+def test_a_recipe_puts_every_line_but_tap_water_on_the_list(auth_client):
+    recipe = _recipe(auth_client, "200 g flour", *_WATERS, *_KEPT)
+
+    got = auth_client.post(
+        f"/api/v1/shopping-lists/{_new_list(auth_client)}/from-recipes",
+        json={"recipeIds": [recipe["id"]]}).get_json()
+
+    assert got["added"] == len(got["items"]) == 1 + len(_KEPT)
+    assert _names(got["items"]) == [
+        "coconut water", "flour", "ice", "orange blossom water", "rose water",
+        "sparkling water", "stock or water"]
+    # ...and the recipe still shows it.
+    shown = auth_client.get(f"/api/v1/recipes/{recipe['id']}").get_json()
+    assert all(i["display"].startswith(text) for i, text in zip(
+        shown["ingredients"][1:], _WATERS, strict=False))
+
+
+@pytest.mark.parametrize("row, bought", [
+    ({"display": "250 ml water", "food": "Water"}, []),
+    ({"food": "Water", "quantity": 250, "unit": "ml"}, []),
+    ({"display": "water, for the pan", "freeText": True}, []),
+    ({"display": "250 ml water", "note": "coconut"}, ["water"]),
+    ({"food": "Rose water", "quantity": 5, "unit": "ml"}, ["rose water"]),
+    ({"display": "sparkling water", "food": "Water"}, ["sparkling water"]),
+])
+def test_water_however_its_row_was_saved(auth_client, row, bought):
+    recipe = auth_client.post("/api/v1/recipes", json={
+        "name": "R", "ingredients": [row]}).get_json()
+
+    got = auth_client.post(
+        f"/api/v1/shopping-lists/{_new_list(auth_client)}/from-recipes",
+        json={"recipeIds": [recipe["id"]]}).get_json()
+
+    assert _names(got["items"]) == bought
+
+
+def test_the_name_edibl_is_told_is_the_water_the_line_means(auth_client):
+    recipe = auth_client.post("/api/v1/recipes", json={
+        "name": "R", "ingredients": [
+            {"display": "sparkling water", "food": "Water"}]}).get_json()
+    auth_client.post("/api/v1/mealplans", json={
+        "date": date.today().isoformat(), "recipeId": recipe["id"],
+        "meal": "dinner"})
+
+    (told,) = auth_client.get("/api/v1/plan/ingredients").get_json()["items"]
+
+    assert told["name"] == "sparkling water"
+
+
+def test_a_plan_buys_no_tap_water_nor_tells_edibl_to(auth_client):
+    stock = _recipe(auth_client, "2 l cold water", "2 carrots", name="Stock")
+    soup = auth_client.post("/api/v1/recipes", json={
+        "name": "Soup", "ingredients": [
+            {"display": "1 onion"}, {"display": "100 ml water"},
+            {"display": "Stock", "refRecipeId": stock["id"]}]}).get_json()
+    today = date.today().isoformat()
+    auth_client.post("/api/v1/mealplans", json={
+        "date": today, "recipeId": soup["id"], "meal": "dinner"})
+
+    got = auth_client.post(
+        f"/api/v1/shopping-lists/{_new_list(auth_client)}/from-mealplan",
+        json={"start": today, "end": today}).get_json()
+    told = auth_client.get("/api/v1/plan/ingredients").get_json()["items"]
+
+    assert len(got["items"]) == len(told) == 2
+    assert not [i for i in _names(got["items"]) if "water" in i]
+    assert not [i for i in told if "water" in i["name"]]
+
+
+def test_water_added_by_hand_stays(auth_client):
+    sl = _new_list(auth_client)
+    auth_client.post(f"/api/v1/shopping-lists/{sl}/items",
+                     json={"display": "water"})
+    auth_client.post(f"/api/v1/shopping-lists/{sl}/bulk-items",
+                     json={"lines": ["2 l water"]})
+    recipe = _recipe(auth_client, "1 l water")
+    got = auth_client.post(f"/api/v1/shopping-lists/{sl}/from-recipes",
+                           json={"recipeIds": [recipe["id"]]}).get_json()
+
+    assert _names(got["items"]) == ["water", "water"]
+
+
+@pytest.mark.parametrize("args, added", [
+    ({"item": "500 ml cold water"}, False),
+    ({"item": "water", "asked_for_by_name": "false"}, False),
+    ({"item": "water", "asked_for_by_name": True}, True),
+    ({"item": "sparkling water"}, True), ({"item": "ice"}, True),
+])
+def test_the_assistant_adds_water_only_for_somebody_who_asked(
+        auth_client, app, args, added):
+    recipe = _recipe(auth_client, "1 egg")
+    with app.app_context():
+        gid = db.session.get(Recipe, recipe["id"]).group_id
+        got = agent.execute_tool(gid, "add_to_shopping_list", args)
+
+        assert ("added" in got, got.get("leftOut")) == (
+            added, None if added else "tap water")
+        assert db.session.query(ShoppingListItem).count() == added
+
+
+@pytest.mark.parametrize("args, added", [
+    ({"name": "cold water"}, False),
+    ({"name": "water", "asked_for_by_name": True}, True),
+    ({"name": "rose water"}, True),
+])
+def test_nor_to_the_list_in_edibl(app, monkeypatch, args, added):
+    asked = []
+    monkeypatch.setattr(agent.EdiblClient, "from_settings", classmethod(
+        lambda cls: SimpleNamespace(
+            configured=True, add_shopping=lambda name, **k: asked.append(name)
+            or {"ok": True, "data": {"id": "1"}})))
+    with app.app_context():
+        got = agent.execute_tool("g", "edibl_add_to_shopping", args)
+
+    assert ("addedToShopping" in got) is added
+    assert asked == ([args["name"]] if added else [])
+
+
+@pytest.mark.parametrize("args, added", [
+    (("1 cup boiling water",), []),
+    (("water", True), ["water"]),
+    (("tonic water",), ["tonic water"]),
+])
+def test_nor_over_mcp(mcp_api, args, added):  # noqa: F811
+    said = _fn(mcp_server.add_to_shopping_list)(*args)
+
+    assert _fn(mcp_server.get_shopping_list)()["items"] == added
+    assert said.startswith("Added" if added else "Left out")

@@ -287,12 +287,18 @@ def get_shopping_list() -> dict:
 
 
 @mcp.tool()
-def add_to_shopping_list(item: str) -> str:
-    """Add an item to the shopping list."""
+def add_to_shopping_list(item: str, asked_for_by_name: bool = False) -> str:
+    """Add an item to the shopping list. Tap water is left out, because nobody
+    buys it, unless asked_for_by_name is true: set that only when the user named
+    the item themselves, not when it comes from a recipe or a plan."""
     if not item.strip():
         return "Tell me what to add."
     sl = _default_list()
-    _post(f"/shopping-lists/{sl['id']}/items", {"display": item})
+    added = _post(f"/shopping-lists/{sl['id']}/items", {
+        "display": item, "unlessTapWater": not asked_for_by_name})
+    if added.get("leftOut"):
+        return (f"Left out {item}: it comes from the tap. If the user asked "
+                "for it, add it with asked_for_by_name.")
     return f"Added {item} to {sl['name']}."
 
 

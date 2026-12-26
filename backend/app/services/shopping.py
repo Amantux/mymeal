@@ -14,6 +14,7 @@ from .components import (  # noqa: F401 — re-exported for callers/tests
     _MAX_COMPONENT_EXPANSIONS,
     iter_leaf_ingredients,
 )
+from .inventory import asks_only_for_tap_water, named_beyond_water
 from .units import parse_line
 
 
@@ -37,12 +38,16 @@ def build_from_entries(pairs) -> list[dict]:
             text = (ing.display or "").strip()
             if not text and not ing.food:
                 continue
+            if asks_only_for_tap_water(ing):
+                continue
             # The display line leads with the quantity ("6 bone-in chicken
             # thighs"), but the item stores quantity/unit separately and the UI
             # prepends them — so strip the qty/unit from the name here, else it
             # renders doubled ("6 6 bone-in…"). A structured food already has a
             # clean name. Group by that name so "6 X" and "3 X" consolidate.
-            if ing.food:
+            water = named_beyond_water(ing)
+            text = water or text
+            if ing.food and not water:
                 name = ing.food.name
                 food_key = ing.food_id
                 aisle = ing.food.aisle
@@ -65,6 +70,10 @@ def build_from_entries(pairs) -> list[dict]:
                 # different foods (peanut butter vs butter) canonicalise apart
                 # and correctly stay separate purchases.
                 canonical = food_resolve.match_key(name)
+                # Rose, tonic and sparkling water all canonicalise to "water",
+                # and the plain one is not bought: each is its own purchase.
+                if canonical == "water":
+                    canonical = ""
                 food_key = canonical or name.lower()
                 # Buy the canonical thing: the variety belongs to the recipe
                 # line, not to what goes in the trolley. Only rename a food we

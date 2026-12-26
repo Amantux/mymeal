@@ -14,12 +14,13 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from .components import iter_leaf_ingredients
+from .inventory import asks_only_for_tap_water, named_beyond_water
 
 
 def _ingredient_name(ing) -> str:
     """Prefer the canonical food name; fall back to the free-text display."""
     if ing.food and ing.food.name:
-        return ing.food.name
+        return named_beyond_water(ing) or ing.food.name
     return (ing.display or "").strip()
 
 
@@ -59,7 +60,8 @@ def flatten_plan(entries) -> list[dict]:
         # the per-serving `mult`.
         for ing, cmult in iter_leaf_ingredients(recipe, mult):
             name = _ingredient_name(ing)
-            if not name:
+            # What Edibl is told is needed, it may tell somebody to buy.
+            if not name or asks_only_for_tap_water(ing):
                 continue
             qty = (ing.quantity or 0) * cmult
             items.append({

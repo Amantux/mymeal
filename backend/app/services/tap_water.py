@@ -1,10 +1,11 @@
 """Whether a recipe line asks for water from the tap, and for nothing else.
 
-Nobody records tap water in a pantry, so "what can I cook" takes it to be there
-in any amount. That skips every other check, so the line is read the way
-``inventory`` reads any line it calls ``enough``: each word has to be on a
-closed list, and one that is not ("coconut", "tonic", "pasta", "chestnuts",
-"reserved") makes it some other water, or some other food.
+Nobody records tap water in a pantry, or buys it, so "what can I cook" takes it
+to be there in any amount and a shopping list leaves it out. That skips every
+other check, so the line is read the way ``inventory`` reads any line it calls
+``enough``: each word has to be on a closed list, and one that is not
+("coconut", "tonic", "pasta", "chestnuts", "reserved") makes it some other
+water, or some other food.
 """
 from __future__ import annotations
 
@@ -13,7 +14,8 @@ import unicodedata
 
 from . import units
 
-#: What tap water may be before it is used. Not "ice": ice is made.
+#: What tap water may be before it is used. Not "ice", which is made, or bought
+#: by the bag: only "ice water" and "ice-cold water" are water (``_ICED_RE``).
 _KINDS = frozenset({
     "tap", "plain", "cold", "cool", "cooled", "warm", "lukewarm", "tepid",
     "hot", "hand", "boiling", "boiled", "simmering", "iced", "freshly", "just",
@@ -46,6 +48,7 @@ _PURPOSES = frozenset({
     "beans", "lentils", "yeast", "dough", "batter", "sauce", "gravy", "paste",
     "slurry", "pan", "pot", "pastry", "consistency", "it", "them",
 })
+_ICED_RE = re.compile(r"\bice[ -](?=(?:cold )?water\b)", re.IGNORECASE)
 _WORD_RE = re.compile(r"[a-z]+")
 _PUNCTUATION_RE = re.compile(r"[\s\d,.;:()/~°'’\"–—-]+")
 
@@ -87,7 +90,7 @@ def says_no_other(text: str) -> bool:
 
 def is_tap_water(text: str) -> bool:
     """Whether `text` — a whole line, or one side of an "or" — is tap water."""
-    words = _words(text)
+    words = _words(_ICED_RE.sub("iced ", text))
     if not words or "water" not in words:
         return False
     at = words.index("water")
