@@ -196,6 +196,11 @@ def test_key_ok_scope_gate(noauth_app, monkeypatch):
     c = _owner_client(noauth_app)
     raw = {s: _mint(c, scope=s, name=s).get_json()["token"] for s in ("full", "rest", "mcp")}
     monkeypatch.setattr(mcp_server, "_get_app", lambda: noauth_app)
+    # The sidecar acts as the household these keys were minted in (see
+    # test_mcp_household.py for the real outbound lookup and the cross-household cases).
+    gid = c.get("/api/v1/users/self", headers=_hdr("owner"),
+                environ_overrides=SUP).get_json()["item"]["groupId"]
+    monkeypatch.setattr(mcp_server, "_outbound_group_id", lambda: gid)
     assert mcp_server._key_ok(raw["mcp"]) is True
     assert mcp_server._key_ok(raw["full"]) is True
     assert mcp_server._key_ok(raw["rest"]) is False       # rest key can't reach MCP

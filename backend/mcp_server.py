@@ -10,8 +10,10 @@ Run:  python mcp_server.py    (serves SSE on MYMEAL_MCP_HOST:MYMEAL_MCP_PORT/sse
 import datetime
 import hmac
 import json
+import logging
 import os
 import sys
+import time
 
 import httpx
 from mcp.server.fastmcp import FastMCP
@@ -27,15 +29,11 @@ _MCP_SETTINGS = _load_settings_mod()
 API = os.environ.get("MYMEAL_MCP_API") or _MCP_SETTINGS.mcp_api
 TOKEN = _MCP_SETTINGS.MCP_API_TOKEN or None  # only needed if app auth is enabled
 _HEADERS = {"Authorization": f"Bearer {TOKEN}"} if TOKEN else {}
-# ⚠️ SINGLE-HOUSEHOLD BY DESIGN. Every tool call is made with this ONE token, so
-# the sidecar always operates on that token's group regardless of which caller's
-# key authenticated at the guard. The ASGI guard authenticates and applies
-# read/write per the caller's key, but the data operated on is fixed. This is
-# correct for the Home Assistant deployment (one household, auth disabled behind
-# ingress) — the only supported MCP mode. A multi-tenant standalone instance
-# with external MCP would let one household's key act on this group's data; that
-# mode is explicitly unsupported and documented as such (mymeal/DOCS.md,
-# docs/mcp-tenancy.md). Do NOT expose MCP externally on a shared instance.
+# SINGLE-HOUSEHOLD, ENFORCED. Every tool call is made with this ONE token (or,
+# with none, as the REST API's shared local user), so the sidecar always operates
+# on that identity's group. The guard therefore accepts an API key only if it
+# belongs to that same household (_same_household): a key minted by any other
+# household gets 401, as an unknown key does. See docs/mcp-tenancy.md.
 _HTTP = httpx.Client(base_url=API, headers=_HEADERS, timeout=15)
 
 # The MCP SDK ships DNS-rebinding protection that, by default, rejects any
@@ -59,8 +57,8 @@ mcp = FastMCP("myMeal", **_fastmcp_kwargs)
 _COOKING: dict[str, dict] = {}
 
 
-def _get(path: str, params: dict | None = None):
-    r = _HTTP.get(path, params=params)
+def _get(path: str, params: dict | None = None, timeout=httpx.USE_CLIENT_DEFAULT):
+    r = _HTTP.get(path, params=params, timeout=timeout)
     r.raise_for_status()
     return r.json()
 
@@ -707,6 +705,57 @@ def _get_app():
     return _app
 
 
+# The household this sidecar acts as, asked of the REST API (`GET /users/self`)
+# with the sidecar's own outbound credential, so it is exactly the identity REST
+# assigns to our calls rather than a second derivation of it.
+_LOG = logging.getLogger("mymeal.mcp")
+_OUTBOUND_GROUP_ID = None
+# After a failed lookup, refuse without asking again until this monotonic time.
+# The lookup is a synchronous call made on the event loop, so a hung REST API
+# must cost one short stall per window, not one per check on every session.
+_OUTBOUND_RETRY_AT = 0.0
+_OUTBOUND_RETRY_SECONDS = 5.0
+_OUTBOUND_TIMEOUT_SECONDS = 2.0
+_now = time.monotonic
+
+
+def _outbound_group_id():
+    """Group id of the sidecar's outbound REST identity, or None if it can't be
+    determined (REST down or slow, credential rejected, or a response with no
+    group). Only a success is cached — the identity is fixed for the life of the
+    process. A failure is remembered for a few seconds and then retried, so a
+    REST API that isn't up yet costs refused requests, not a locked sidecar."""
+    global _OUTBOUND_GROUP_ID, _OUTBOUND_RETRY_AT
+    if _OUTBOUND_GROUP_ID is not None:
+        return _OUTBOUND_GROUP_ID
+    if _now() < _OUTBOUND_RETRY_AT:
+        return None
+    gid = None
+    try:
+        item = _get("/users/self", timeout=_OUTBOUND_TIMEOUT_SECONDS).get("item") or {}
+        gid = item.get("groupId") or None
+    except Exception as exc:  # noqa: BLE001 — unknown household ⇒ refuse every key
+        _LOG.warning("mymeal-mcp: could not resolve the acting household: %s",
+                     type(exc).__name__)
+    if gid is None:
+        _OUTBOUND_RETRY_AT = _now() + _OUTBOUND_RETRY_SECONDS
+        return None
+    _OUTBOUND_GROUP_ID = gid
+    return gid
+
+
+def _same_household(rec) -> bool:
+    """True only if the key belongs to the household the sidecar acts as. Fails
+    closed when either side is unknown.
+
+    Compares the key's stored ``ApiToken.group_id`` with the group of the USER
+    the outbound credential authenticates as (that is what REST scopes by). The
+    two are equal because a key is minted into its owner's group — they stay
+    equal only while no code moves a user to another household."""
+    acting = _outbound_group_id()
+    return acting is not None and rec.group_id is not None and rec.group_id == acting
+
+
 def _key_ok(raw: str) -> bool:
     """True if `raw` is a live ApiToken whose scope allows MCP (`mcp` or `full`)."""
     if not raw:
@@ -722,6 +771,11 @@ def _key_ok(raw: str) -> bool:
                 .first()
             )
             ok = rec is not None and (rec.scope or "full") in ("mcp", "full")
+            if ok and not _same_household(rec):
+                # Same 401 as an unknown key (no oracle), but say why here.
+                _LOG.warning("mymeal-mcp: refused key %s: it belongs to a different "
+                             "household than this MCP server acts as", rec.hint)
+                ok = False
             db.session.remove()
             return ok
     except Exception as exc:  # noqa: BLE001 — fail closed on any lookup error
@@ -795,7 +849,8 @@ def _key_access(raw: str) -> str | None:
                 .first()
             )
             access = None
-            if rec is not None and (rec.scope or "full") in ("mcp", "full"):
+            if (rec is not None and (rec.scope or "full") in ("mcp", "full")
+                    and _same_household(rec)):
                 access = rec.access or "write"
             db.session.remove()
             return access
@@ -885,6 +940,12 @@ def _key_scope(raw: str):
         from app.models.api_token import hash_token
         with app.app_context():
             rec = db.session.query(ApiToken).filter_by(token_hash=hash_token(raw)).first()
+            # No household check here, deliberately. This answers only "is it a
+            # debug key?": debug keys are minted by the instance admin alone and
+            # the debug tools read this instance's logs, not household data via
+            # the outbound token — a household check would only lock the admin
+            # out when their household is not the one the sidecar acts as. Every
+            # other key is household-checked in _key_ok/_key_access.
             scope = (rec.scope or "full") if rec is not None else None
             db.session.remove()
             return scope
