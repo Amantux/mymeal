@@ -12,25 +12,12 @@ const activeId = ref(null)
 const newItem = ref('')
 const bulkInput = ref('')
 
-const loading = ref(false)
-const error = ref(null)
-
 async function load() {
   lists.value = (await api.get('/shopping-lists')).items
   if (!activeId.value && lists.value.length) activeId.value = lists.value[0].id
 }
 
-async function reload() {
-  loading.value = true
-  error.value = null
-  try {
-    await load()
-  } catch (e) {
-    error.value = e.message
-  } finally {
-    loading.value = false
-  }
-}
+const { loading, error, reload } = useLoader(load)
 
 const active = computed(() => lists.value.find((l) => l.id === activeId.value) || null)
 

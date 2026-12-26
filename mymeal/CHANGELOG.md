@@ -4,7 +4,7 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
-## 1.2.76
+## 1.2.78
 
 - The closed "What this contains" panel names every allergen that was found, and
   also those that may be there: "Contains wheat · May contain milk · Not
@@ -18,7 +18,7 @@ whether to hit Update — not for developers reading a diff.
   "contains" into "may contain". Only a note that is the claim itself does, such
   as "gluten-free" or "certified vegan".
 
-## NEXT-VERSION
+## 1.2.77
 
 - **Allergy fix: "200 grams flour" is wheat flour.** It was read as "gram flour",
   which is made of chickpeas, so a recipe could show no wheat and no gluten.
@@ -34,6 +34,13 @@ whether to hit Update — not for developers reading a diff.
   so that two foods in one line are seen as two.
 - An ingredient sent by another program as just a food, "rice, milk", was saved as
   rice. The whole line is now kept.
+
+## 1.2.76
+
+- **The Shopping page shows your lists again.** Since October it said "No shopping
+  lists" when you opened it, even when there were some. Nothing was lost: what you
+  added is still on them. If you pressed "New list" to get them back, you may have
+  a few empty lists to delete.
 
 ## 1.2.75
 
