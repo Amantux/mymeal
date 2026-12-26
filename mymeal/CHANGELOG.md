@@ -4,6 +4,20 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
+## 1.2.78
+
+- The closed "What this contains" panel names every allergen that was found, and
+  also those that may be there: "Contains wheat · May contain milk · Not
+  gluten-free".
+- A note that another app keeps beside an ingredient, such as "cooked in milk"
+  beside "1 cup rice", now counts for allergens and diets.
+- So does a note typed in myMeal's own editor, or imported from Tandoor or
+  Mealie. "1 cup rice" with the note "milk" was read as rice milk, and "200 g
+  butter" with the note "beans" as butter beans; both now say they contain milk.
+- A note such as "not gluten-free" or "serve with vegan mayo" no longer turns
+  "contains" into "may contain". Only a note that is the claim itself does, such
+  as "gluten-free" or "certified vegan".
+
 ## 1.2.77
 
 - **Allergy fix: "200 grams flour" is wheat flour.** It was read as "gram flour",
