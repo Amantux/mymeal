@@ -20,6 +20,30 @@ whether to hit Update — not for developers reading a diff.
 - When a recipe gives a weight beside a cup, "1 cup (110 g) oats", that weight is
   what counts.
 
+## 1.2.77
+
+- **Allergy fix: "200 grams flour" is wheat flour.** It was read as "gram flour",
+  which is made of chickpeas, so a recipe could show no wheat and no gluten.
+  "Gram flour" and "200 g gram flour" are still chickpea flour.
+- **Two foods on one line are no longer read as a third.** "Rice, milk" was read as
+  rice milk and "butter, beans" as butter beans, both without milk. Such a line now
+  says that it was not fully read, and rules nothing out. Put each food on a line of
+  its own to get an answer.
+- **Fewer ordinary lines are "not fully read".** Notes such as "at room
+  temperature", "plus extra to serve" and "drained and rinsed" are now understood.
+- You do not have to do anything: every recipe is checked again when you open it.
+- A recipe pasted from another program keeps a tab or a wide gap between two words,
+  so that two foods in one line are seen as two.
+- An ingredient sent by another program as just a food, "rice, milk", was saved as
+  rice. The whole line is now kept.
+
+## 1.2.76
+
+- **The Shopping page shows your lists again.** Since October it said "No shopping
+  lists" when you opened it, even when there were some. Nothing was lost: what you
+  added is still on them. If you pressed "New list" to get them back, you may have
+  a few empty lists to delete.
+
 ## 1.2.75
 
 - **Allergy fix.** An ingredient written in another alphabet, such as "牛奶" or
