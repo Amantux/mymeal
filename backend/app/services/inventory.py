@@ -5,7 +5,7 @@ matching logic (which is about recipes, its own domain) but no longer stores a
 pantry. ``on_hand`` here is a list of items exactly as
 ``EdiblClient.get_stock()`` returns them — ``{"name", "quantity", "unit",
 "expiresAt"}`` plus, from an Edibl that sends them, ``foodIdentity``,
-``baseQuantity`` and ``quantityKind`` — so the matcher is agnostic to where
+``baseQuantity``, ``quantityKind`` and ``brand`` — so the matcher is agnostic to where
 the inventory came from.
 
 Two questions are answered per ingredient, and they are kept apart on purpose:
@@ -29,11 +29,12 @@ of evidence and a screen that shows one should be able to say so.
 ``unknown`` is not a politer ``enough``. A recipe is ``canMake`` only when every
 ingredient is ``enough``; one ``unknown`` withholds it.
 
-Each line also says WHY (``basis``), because one ``enough`` is not a comparison
+Each ``unknown`` line carries a ``reason`` (a code) and a ``reasonText`` (a
+sentence for the user). Each ``enough`` says on what grounds (``basis``), because one ``enough`` is not a comparison
 at all: a line that states no amount ("salt, to taste", "olive oil, for
 frying") asks only that the food be there, so having it — any lot that is not
-empty, measured or not — satisfies it. That is ``enough`` with ``basis: "no_amount_required"``,
-never dressed up as ``"compared"``. It applies only when NO amount was stated:
+empty, measured or not — satisfies it. That is ``enough`` with ``basis: "no_amount_required"``, never
+dressed up as ``"compared"``. It applies only when NO amount was stated:
 a line whose amount exists but cannot be compared is still ``unknown``. And
 either ``enough`` needs every word of the line accounted for (see "is there
 enough?" below): what cannot be read is not assumed to be harmless.
@@ -130,7 +131,7 @@ def days_left(expires_at, today: date) -> int | None:
 
 
 def _name_index(on_hand: list[dict],
-                shelf: list[dict]) -> dict[str, list[int]]:
+                shelf: list[dict] | None = None) -> dict[str, list[int]]:
     """Canonical food key -> positions of the on-hand items known by it.
 
     ``shelf`` is the same lots with their brands off (``_shelf``), known by
@@ -140,6 +141,7 @@ def _name_index(on_hand: list[dict],
     myMeal's lexicon has never heard of, where the canonical form IS the raw
     form and keeping both costs nothing.
     """
+    shelf = _shelf(on_hand) if shelf is None else shelf
     index: dict[str, list[int]] = {}
     for pos, item in enumerate(on_hand):
         raw = (item.get("name") or "").strip().lower()
@@ -514,8 +516,9 @@ def _read(text: str) -> dict:
       unit is reported as ``piece`` as well, because the row was stored before
       anybody read it so.
     * "400g can chickpeas" is 400 g of chickpeas.
-    * "2 x 400g tins", or "2 400g tins", is two times 400 g: ``size`` is ``(400, "g")``, the
-      container (if one is named) is ``piece``, and ``rest`` is the food.
+    * "2 x 400g tins", or "2 400g tins", is two times 400 g: ``size``
+      is ``(400, "g")``, the container (if one is named) is ``piece``, and
+      ``rest`` is the food.
     * "juice of 2 lemons" is 2 lemons: ``part`` is True. What the row stores
       is nothing, since the line does not open with the number.
 
@@ -928,9 +931,9 @@ def _variety(item: dict) -> frozenset[str]:
     """The words of a lot's name that may make it another food than the one it
     was matched as: "hot" chocolate, "malted" milk, "vegan" cheddar, water,
     "tonic" — and "Lurpak" butter when Edibl does not say that is the brand,
-    because nothing here can tell one from a variety. A name is matched with these dropped, which is right for "is
-    there any?" and proves nothing about how much there is of what the recipe
-    means. Words about preparation, grade and pack size are not among them.
+    because nothing here can tell one from a variety. A name is matched with
+    these dropped, which is right for "is there any?" and proves nothing about
+    how much there is of what the recipe means. Words about preparation, grade and pack size are not among them.
     """
     name = item["name"]
     food = pantry_names.plain(name)
@@ -1112,9 +1115,9 @@ def _assess(need: _Need, lots: list[tuple], claimed: dict[int, float],
 
     ``lots`` is ``[(position, item)]``; a position in ``unsure`` is on hand but
     its amount is not evidence about this line, for the reason given there (see
-    ``rank_recipes``), so it is never compared. ``claimed`` is this RECIPE's ledger —
-    position -> the fraction of that lot earlier lines have already used — and
-    is updated here, so a recipe that lists flour twice (200 g for the dough,
+    ``rank_recipes``), so it is never compared. ``claimed`` is this RECIPE's
+    ledger — position -> the fraction of that lot earlier lines have already
+    used — and is updated here, so a recipe that lists flour twice (200 g for the dough,
     50 g for dusting) is not told it has enough for each line separately out of
     the same 220 g bag. A fraction keeps the ledger free of units: two lines may
     ask for the same lot in cups and in grams.

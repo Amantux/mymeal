@@ -416,6 +416,9 @@ def test_a_line_with_another_amount_keeps_both(auth_client):
                            {"display": "tenderstem broccoli", "quantity": "ten"})
 
     assert row["display"] == "3 eggs, 2 dozen"
+    _, worded = _saved_row(auth_client, "post", "/api/v1/recipes",
+                           {"display": "a dozen eggs", "quantity": "three"})
+    assert worded["display"] == "a dozen eggs, three"
     assert inside["display"] == "ten tenderstem broccoli"
 
 

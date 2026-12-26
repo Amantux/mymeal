@@ -120,9 +120,11 @@ def plain(text: str) -> Plain:
     for pattern, new in _REWORDED:
         name = pattern.sub(new, name)
     name = _SAME.get(name, name)
+    words, whole = name.split(), food_resolve.fold(name)
     for folded, food, grades in _GRADED:
-        left = " ".join(w for w in name.split() if w not in grades)
-        if food_resolve.fold(left) == folded:
+        left = [w for w in words if w not in grades]
+        if folded == (whole if len(left) == len(words) else
+                      food_resolve.fold(" ".join(left))):
             name = food
             break
     return Plain(name, frozenset(text.split()) - frozenset(name.split()))

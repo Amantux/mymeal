@@ -2,9 +2,10 @@
 
 Whole recipes against a kitchen that holds everything for all of them: the
 twelve the rules were written beside (``fixtures/pantry_recipes.py``) and
-twenty-four they had not met (``fixtures/pantry_recipes_24.py``), kept apart. One line nobody can read withholds
-``canMake`` from its recipe, so the per-line figures elsewhere say little about
-whether the feature is of any use; this is the number that does. It is pinned
+twenty-four that were written down before this round's rules were
+(``fixtures/pantry_recipes_24.py``), kept apart. One line nobody can read
+withholds ``canMake`` from its recipe, so the per-line figures elsewhere say
+little about whether the feature is of any use; this is the number that does. It is pinned
 in both directions: a rule that is safe and useless would lower it, and the
 second half of this file is what stops it being raised by guessing.
 """

@@ -208,6 +208,9 @@ def _owned_id(gid: str, model, raw):
     return rid if exists else None
 
 
+#: A line that opens with an amount in words: "a pinch of salt".
+_WORDED_AMOUNT_RE = re.compile(
+    r"(?:an?|one|two|three|four|five|six|half|some)\b", re.IGNORECASE)
 #: An amount box holding words about the use, not an amount: "to taste".
 _NO_AMOUNT_RE = re.compile(r"(?:to|as|for|or|plus|if)\b|optional\b",
                            re.IGNORECASE)
@@ -243,7 +246,7 @@ def _say_quantity(row: dict, display: str, index: int) -> str:
     # (A row with no line is read from its fields, so the line has to hold them.)
     display = display or " ".join(
         str(row.get(part) or "") for part in ("unit", "food")).strip()
-    behind = (_NO_AMOUNT_RE.match(text)
+    behind = (_NO_AMOUNT_RE.match(text) or _WORDED_AMOUNT_RE.match(display)
               or units.parse_line(display)["qty"] is not None)
     display = (f"{display}, {text}" if behind and display
                else f"{text} {display}".strip())

@@ -28,6 +28,7 @@ Additive only. A field is never renamed or removed.
 |---|---|---|---|
 | `product.name` | string | Product name. | The name match — the fallback when either side has no food identity. |
 | `product.foodIdentity` | `{foodKey: string, datasetVersion: string}` \| `null` | The FoodCore identity persisted on the product (Edibl ADR-0006), exactly as stored. `null` = none. `datasetVersion` is the snapshot the key was chosen in; a key only means something against that snapshot. | The identity match: the pair, compared with myMeal's own snapshot. On a lot matched by name instead, which state the key's food declares (cooked, dried, canned…). |
+| `product.brand` | string \| `null` | The product's brand, as its household recorded it. `/stock` has sent it all along. | Taken off the lot's name before the name match, where it stands there as whole words. |
 | `quantity` | number \| `null` | Raw amount in `unit`. `null` for a presence / unknown lot. | Compared only with a recipe line in the very same unit. `0` is "none left". |
 | `unit` | string | Raw unit, as stored. | As above; never converted by myMeal. |
 | `baseQuantity` | `{value: number, unit: "g" \| "ml" \| "count"}` \| `null` | `quantity` + `unit` normalised to the dimension's base unit, so lots in different units add up and the consumer never learns Edibl's unit spellings. `null` — never 0 — when there is no honest number: a presence / unknown lot, a unit with no base (pack, can, serving, a level, anything unregistered), or an amount that is not finite and non-negative once converted. Never food-aware: a litre stays 1000 ml. | Every other comparison, and adding lots up. `value: 0` is "none left". |
@@ -49,6 +50,8 @@ object with a string name is skipped.
 | `quantity` | `"enough"` \| `"short"` \| `"unknown"` | Three states. `unknown` is never `enough`, and one `unknown` withholds `canMake`. |
 | `basis` | `"compared"` \| `"no_amount_required"` \| `null` | Why `quantity` is what it is. `compared`: amounts were compared (`enough` or `short`). `no_amount_required`: the line asks for no amount, or for no more than a pinch — every word of it names the food (or both foods of "salt and pepper"), or a grade of it, or says how it is prepared or what it is for ("salt, to taste", "a pinch of salt"; not "two dozen eggs", not "a pound of butter") — and the food is on hand — `enough` with nothing compared; it does not count toward `unknownCount` and does not block `canMake`. `null`: nothing was compared (`unknown`, or not on hand). |
 | `shortBy` | `{quantity: number, unit: string}` \| `null` | How much is missing, in the recipe's unit — the pack's, for a line that gives the size of a pack. `null` unless `short` with an amount to state. |
+| `reason` | string \| `null` | A code for why the line is `unknown`; `null` for every other line. `line_not_understood`, `amount_unclear`, `linked_recipe_amount`, `linked_recipe_empty`, `past_its_date`, `which_food`, `may_not_match`, `different_form`, `no_amount_in_edibl`, `cannot_compare`, `may_be_short`. |
+| `reasonText` | string \| `null` | The same as a sentence for the user, naming the lot as Edibl does: "You have Lurpak Spreadable, but myMeal can't tell which food it is. Choose its food in Edibl." |
 
 Per recipe, beside the unchanged presence fields (`haveCount`, `totalCount`,
 `missingCount`, `coverage`, `missing`): `canMake` (every line `enough`),
@@ -56,31 +59,61 @@ Per recipe, beside the unchanged presence fields (`haveCount`, `totalCount`,
 
 ## Is it of any use?
 
-Twelve ordinary recipes, 97 lines, against a kitchen that holds everything for
-all of them (`tests/fixtures/pantry_recipes.py`, written before the rules below
-that read more of them, and not changed since):
+**Between none and two thirds of ordinary recipes, depending on the recipes and
+on how the lots are named.** Two sets, each against a kitchen that holds
+everything for all of it:
 
-| Kitchen | `canMake` |
-|---|---|
-| lots named plainly, no food chosen in Edibl | **8 of 12** (it was 0) |
-| lots named plainly, each with its FoodCore food | 8 of 12 (0) |
-| 16 of 59 lots named by brand ("Lurpak Butter"), no food chosen | **0 of 12** (0) |
-| the same, each with its FoodCore food where there is one | 6 of 12 (0) |
+- *Twelve* (97 lines, `tests/fixtures/pantry_recipes.py`). The rules were
+  written with these in sight, so they flatter.
+- *Twenty-four* (186 lines, `tests/fixtures/pantry_recipes_24.py`): British,
+  American, Indian, Italian, Mexican and Chinese home cooking, committed before
+  the plain-name, brand and herb rules and not changed since. The first pass of
+  those rules made 11; two of them (a label's "No. 5" or "in water", a handful of a
+  herb) were added after seeing that, so 12 is a fitted figure too.
 
-And with any one line's lot cut below what the line needs, its recipe is
-makeable in none of them: 101 cuts, 0 wrong. One line nobody can read withholds
-a whole recipe, so this is the number to watch, not a rate per line. A test pins
-all of it, and names the lines that block the other four: "thumb-sized piece
-ginger", a 400 g can of beans against lots counted in cans, 250 g of *cooked*
-rice, and a stew with "8 chicken thighs (about 1kg)", "4 rashers bacon", "1 bay
-leaf" against "Bay leaves" and "small bunch parsley".
+| Kitchen | the 12 | the 24 before these rules | the 24 |
+|---|---|---|---|
+| lots named plainly, no food chosen in Edibl | 8 | 3 | **12** |
+| lots named plainly, each with its FoodCore food | 8 | 3 | 12 |
+| named by brand, `brand` filled in, no food chosen | 8 | 0 | **7** |
+| the same, each with its FoodCore food | 8 | 0 | 12 |
+| named by brand, `brand` left blank, no food chosen | 0 | 0 | **0** |
 
-The brand row is the cost of one rule, "the lot's own words" below: without it
-both brand kitchens make 7. Choosing the food on the product in Edibl is
-what lifts it. Edibl also has a `brand` field on the product, which it sends and
-myMeal does not read; reading it is the obvious next step and is not done here.
+A review's own twelve, which this repository does not hold, made 4 and 0 before
+these rules. With any one line's lot cut below what the line needs, its recipe
+is makeable in none of the first four kitchens: 101 and 186 cuts, 0 wrong. One line nobody
+can read withholds a whole recipe, so this is the number to watch, not a rate
+per line. A test pins all of it.
+
+What still blocks: a choice ("corn or flour tortillas", "sunflower or vegetable
+oil"); something cooked asked for by its raw name or the other way round; meat
+bought on the bone against boneless by weight; sauces by the cup that FoodCore
+publishes no weight for (oyster sauce, mayonnaise); "bacon" against rashers;
+red chilli for green; tomato paste against purée; a second brand in the name
+("Arla Cravendale Milk"); and any line that lists water, which nobody stocks.
 
 ## Decisions
+
+**A food's plain name, for this question only** (`services/pantry_names.py`).
+"250g strong cheddar" and "Mature Cheddar" are both cheddar; `food_resolve` may
+not say so, because its canonical names also decide which Food rows a household
+gets. Here both sides go through one function that drops words of strength,
+grade and plain colour, from closed lists kept *per food*: white sugar is sugar,
+white chocolate is not chocolate. Sweetened, smoked, vegan, reduced-fat and
+flavoured are on none of them. Milk's fat content is dropped only until a line
+names one: "whole milk" is not proved by skimmed.
+
+**The brand comes off, and nothing else that looks like one.** Exactly the
+product's own `brand`, as whole words, once. Not when nothing would be left
+("Marmite"), and not when it says something about the food: a word like
+"vegan", another food's name ("Coconut" milk), or one of a short list of makers
+of imitations ("Violife Mozzarella" is not mozzarella). That list cannot be
+complete; a maker it lacks, whose label does not say "vegan" either, is the
+known way for this rule to be wrong. No brand recorded, nothing removed.
+
+**Every `unknown` says why.** A code for programs, and a sentence that names the
+lot and, where there is one, the thing to do. The matcher writes it once; the
+MCP tool, the assistant and the Home Assistant sentence only repeat it.
 
 **Identity first, name as fallback.** An ingredient and a lot are the same food
 when foodcore names the ingredient's food and the lot carries the *same key from
@@ -199,7 +232,11 @@ comparison happened; it spends nothing from the lot ledger.
 - *Salt and pepper* is two foods, each looked for, reported as one line with
   the worse of the two verdicts. The list of pairs is closed and holds only
   salt with pepper, black pepper or white pepper; nothing is split on "and".
-  A lot of "Pepper" that is counted is the vegetable.
+  What seasons is black or white pepper, or a lot of one word "Pepper" that is
+  not counted; "Peppers" is the vegetable. A line that names a colour needs it.
+- *A splash or a drizzle* is at most two tablespoons, and *a handful or a small
+  bunch* of a listed herb is at most a bunch. A lot that holds that much is
+  `enough`; one that holds less is `unknown`, never `short`.
 - *Asides need no comma.* "Salt to taste" is on hand wherever "salt, to taste"
   is. This is the one change to which lots a line matches by name, and so to
   the presence fields; it only ever adds matches.
@@ -216,7 +253,7 @@ Not on hand, the line is missing like any other.
 "neutral oil", "ice water", "steamed rice" and "crusty bread" against the plain
 food (not on the list of grades); "3 eggs, plus 1 for egg wash" with a dozen in
 the box; "100 g kosher salt" against salt; "4 rashers bacon". Of 62 no-amount
-lines collected from real recipes, 12 are held back by a pantry of plain foods
+lines collected from real recipes, 6 are held back by a pantry of plain foods
 and none by one that stocks exactly what the line names.
 
 **A spoonful of a seasoning is compared by a bound.** "2 tbsp curry powder"
@@ -227,18 +264,19 @@ publishes by the spoon is table salt, 6 g to the teaspoon: 1.22 g/ml; tomato
 paste is 1.08, prepared mustard 1.01, the heaviest spice 0.75. So the error can
 only be towards needing more, and a shortfall found this way is `unknown`, for
 that line and any later one that draws on the same lot. Foods also kept fresh or
-whole under one name (ginger, garlic, coriander, cardamom) are not on the list,
-and nothing else is ever compared so. FoodCore's own weight is used where it has
+whole under one name (ginger, coriander, cardamom) are compared so only when the
+line says ground and the lot does too, and nothing else ever is. FoodCore's own weight is used where it has
 one.
 
 **The lot's own words are accounted for too.** A name is matched with its
 variety dropped, so "Hot chocolate" is on hand as chocolate, "Tonic water" as
 water and "Vegan cheddar" as cheddar. Such a lot is on hand and *not judged*
 unless the line says the word too, or the lot carries the FoodCore key of the
-line's food, or the word is harmless: preparation, or a short list of labels
-(organic, free range, extra virgin, mature; for salt, its grades). Nothing here
-can tell a brand from a variety, so "Lurpak Butter" is held back like "vegan
-butter" until its product is given its food. The other way round is checked as
+line's food, or the word is harmless: a grade of that food (above), preparation, or a short
+list of labels. "Mashed" and "ground" are not harmless: potatoes are not mash,
+and ground almonds are not almonds, in either direction. Nothing here can tell
+an unrecorded brand from a variety, so "Lurpak Butter" with no `brand` is held
+back like "vegan butter". The other way round is checked as
 well: "2 spring onions" matches a lot of onions by name, as it always has, and
 is not compared with it.
 
@@ -385,24 +423,26 @@ ingredients is now counted, and missing. `canMake`,
   it. foodcore has no public way to list its foods, so the index reads the
   dataset file's `food` table under a schema-version guard — another version
   means no index and the slower, identical path. Weighing is still paid only
-  when a mass↔volume pair turns up. Measured warm on the shipped dataset: 500
-  recipes (4,958 distinct lines) against 500 lots, 1.5 s — the name-and-
-  presence matcher it replaces took 1.95 s before `normalize` stopped
-  re-folding its seed list on every call, and takes 0.34 s after; 100 recipes
-  against 540 lots with 531 distinct keys, 0.6 s.
+  when a mass↔volume pair turns up. Names are remembered between
+  recipes and requests (`lru_cache`, bounded). Measured warm on the shipped
+  dataset, in one run on a busy machine: 500 recipes (4,958 distinct lines)
+  against 500 lots, PERFA; 100 recipes against 540 lots with 531 distinct keys,
+  PERFB. The first request after a start costs about twice that.
 - **−** Identity is narrower than a cook would like (see above), and the name
   rule still treats a variety as the same food: "vegan butter" against a lot
   *named* "Butter" is a name match, as it always was, though its amount is not
-  compared. Words on the harmless list that are not states ("ground",
-  "melted", "fresh") do compare: ground ginger against fresh ginger, by weight.
-  Nor is yield modelled: 200 g of *pitted* cherries is compared with 200 g of
+  compared. Nor is yield modelled: 200 g of *pitted* cherries is compared with 200 g of
   cherries.
-- **−** A string quantity from an API client that is more than one plain number
-  is kept whole in the row's note, as `[quantity: 2 dozen]`, because the column
-  holds a number and the row would otherwise read as two eggs. A later quantity
-  that differs replaces it, and a save whose note has no room for it is refused
-  with a 422. Apart from removing that same marker, the author's own line is
-  never rewritten.
+- **−** A quantity sent as text that is more than one plain number ("2 dozen",
+  "2,5", "three") is kept in the row's **line** (`display`), because the column
+  holds a number and the row would otherwise read as two eggs. A line that says
+  it already is left alone, one that opens with another amount gets it behind a
+  comma, and a save with no room for it is refused with a 422. A unit in the
+  amount box ("500 g") fills an empty unit. The note is the author's and is
+  never touched. The recipe editor saves a row nobody edited as the line it
+  loaded, and shows such an amount in the amount box, so an edit of another
+  field keeps it; `tests/test_editor_round_trip.py` runs the editor's own code
+  against the API, save after save.
   An amount typed into the *food* field in brackets, beside a line that states
   none, is still dropped on save and cannot be seen here.
 - **−** Against an old Edibl most stated amounts are `unknown`, so only a

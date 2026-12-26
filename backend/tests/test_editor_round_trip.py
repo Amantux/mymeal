@@ -140,23 +140,25 @@ def test_editing_the_note_does_not_turn_two_dozen_into_two(auth_client, app):
 
 
 def test_no_amount_typed_in_the_editor_is_met_by_less(auth_client, app):
-    """The rows as they stand after two saves, one at a time, against a shelf
-    that holds a little of everything."""
-    first = _saved(auth_client, None, _editor(typed=[
-        {"quantity": q, "unit": u, "food": f} for (q, u, f), _ in TYPED
-    ])["payload"])
-    again = _saved(auth_client, f"/api/v1/recipes/{first['id']}", _editor(
-        loaded=first["ingredients"])["payload"])
-    shelf = [{"name": name, "quantity": amount, "unit": unit, "expiresAt": None,
-              "baseQuantity": {"value": amount, "unit": unit}}
-             for name, amount, unit in (
-                 ("Eggs", 2, "count"), ("Flour", 2, "g"), ("Yeast", 2, "g"),
-                 ("Tomatoes", 2, "g"), ("Salt", 2, "g"))]
-    with app.app_context():
-        recipe = db.session.get(Recipe, again["id"])
-        (got,) = inventory.rank_recipes([recipe], shelf)
+    """The rows as they stand after two saves, each a recipe of its own,
+    against a shelf that holds two of everything."""
+    shelf = [{"name": name, "quantity": 2, "unit": unit, "expiresAt": None,
+              "baseQuantity": {"value": 2, "unit": unit}}
+             for name, unit in (("Eggs", "count"), ("Flour", "g"),
+                                ("Yeast", "g"), ("Tomatoes", "g"),
+                                ("Salt", "g"))]
+    enough = []
+    for (quantity, unit, food), _ in TYPED:
+        first = _saved(auth_client, None, _editor(typed=[
+            {"quantity": quantity, "unit": unit, "food": food}])["payload"])
+        again = _saved(auth_client, f"/api/v1/recipes/{first['id']}", _editor(
+            loaded=first["ingredients"])["payload"])
+        with app.app_context():
+            (got,) = inventory.rank_recipes(
+                [db.session.get(Recipe, again["id"])], shelf)
+        if got["canMake"]:
+            enough.append(again["ingredients"][0]["display"])
 
-    enough = [i["ingredient"] for i in got["ingredients"]
-              if i["quantity"] == "enough"]
-    # Two eggs, "about 2" and the low end of "2-3" are two eggs.
-    assert enough == ["2 eggs", "to taste salt", "salt"]
+    # (Two eggs are the least that "2-3 eggs" asks for.)
+    assert enough == ["2 eggs", "2-3 eggs", "about 2 eggs", "to taste salt",
+                      "salt"]
