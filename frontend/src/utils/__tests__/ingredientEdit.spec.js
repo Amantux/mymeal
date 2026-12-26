@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { rowToDisplay, ingredientToRow, rowToPayload } from '../ingredientEdit'
+import { amountOf, rowToDisplay, ingredientToRow, rowToPayload } from '../ingredientEdit'
 
 // Regression guard for the edit round-trip. The editor rebuilds every
 // ingredient from rows on save, so any serialized field ingredientToRow drops
@@ -91,6 +91,25 @@ describe('ingredient edit round-trip', () => {
     expect(p.food).toBe('')
     expect(p.unit).toBe('')
     expect(p.quantity).toBe(0)
+  })
+
+  it.each([
+    ['2', 2], ['1.5', 1.5], ['.5', 0.5], [3, 3], ['1/2', 0.5], ['1 1/2', 1.5],
+    ['1½', 1.5], ['1 ½', 1.5], ['¼', 0.25], [' 2 ', 2],
+    ['', null], [undefined, null], ['2-3', null], ['a few', null],
+    ['2 dozen', null], ['1/0', null], ['1 1/0', null], ['11/2', 5.5],
+  ])('reads %o in an amount box as %o', (typed, number) => {
+    expect(amountOf(typed)).toBe(number)
+  })
+
+  it('never sends 0 for an amount somebody typed', () => {
+    const sent = (quantity) => rowToPayload({ quantity, food: 'eggs' }, 0).quantity
+    expect(sent('1 1/2')).toBe(1.5)
+    // The API keeps what is not a number; it can only do that if it gets it.
+    expect(sent('2-3')).toBe('2-3')
+    expect(sent('a few')).toBe('a few')
+    expect(sent('')).toBe(0)
+    expect(sent('0')).toBe(0)
   })
 
   it('leaves a structured row unflagged', () => {

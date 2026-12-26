@@ -9,7 +9,7 @@
 import { ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { api } from '../api'
 import { useUI } from '../stores/ui'
-import { rowToDisplay } from '../utils/ingredientEdit'
+import { amountOf, rowToDisplay } from '../utils/ingredientEdit'
 import ComboBox from './ComboBox.vue'
 
 const props = defineProps({
@@ -300,8 +300,10 @@ function linkRow(i, r) {
       refRecipeId: r.id,
       refRecipeName: r.name,
       // A quantity of nothing becomes one, so the row reads "1 batch X"
-      // rather than "0". An existing amount is kept verbatim.
-      quantity: String(row.quantity || '').trim() || '1',
+      // rather than "0". An existing amount is kept, as the number the batch
+      // stepper shows and steps: "1 1/2" read as 1 there and was saved as 0.
+      // One that is no number ("a few") cannot be a count of batches.
+      quantity: String(amountOf(row.quantity) || 1),
       // Keep a whole-batch unit as written ("unit" stays "unit"); otherwise
       // fall back to "batch". Keeping "2 cups" here would mean two whole
       // batches of the sub-recipe on every shopping list.

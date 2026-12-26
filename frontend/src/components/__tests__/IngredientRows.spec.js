@@ -36,6 +36,7 @@ vi.mock('../../api', () => ({
 vi.mock('../../stores/ui', () => ({ useUI: () => ({ toast: vi.fn(), error: vi.fn() }) }))
 
 import IngredientRows from '../IngredientRows.vue'
+import { rowToPayload } from '../../utils/ingredientEdit'
 
 // Mount tracking with teardown. The component keeps two debounce timers alive
 // (400 ms suggestion refresh, 200 ms picker search) and only clears them in
@@ -375,6 +376,27 @@ describe('IngredientRows undo + reorder safety', () => {
     expect(row.unit).toBe('batch')
     expect(row.quantity).toBe('2')
   })
+
+  test.each([
+    ['1 1/2', '1.5', 1.5], ['1½', '1.5', 1.5], ['1/2', '0.5', 0.5],
+    ['a few', '1', 1], ['2-3', '1', 1],
+  ])('linking a row whose amount is typed %s saves the amount it shows',
+    async (typed, shown, saved) => {
+      // "1 1/2" was kept as text: the stepper read it as 1, the line said
+      // 1 1/2, and it was saved as 0.
+      const w = mountIt([{ quantity: typed, unit: 'batch', food: 'Oxtail Stock' }])
+      await flushPromises()
+
+      await w.get('[aria-label="Link this line to a recipe"]').trigger('click')
+      await flushPromises()
+      await w.get('.picker-list li').trigger('click')
+
+      const [row] = lastEmit(w)
+      expect(row.quantity).toBe(shown)
+      const payload = rowToPayload(row, 0)
+      expect(payload.quantity).toBe(saved)
+      expect(payload.display).toBe(`${shown} batch ${row.food}`)
+    })
 
   test('a blank amount becomes one rather than zero', async () => {
     const w = mountIt([{ quantity: '', unit: '', food: 'Oxtail Stock' }])

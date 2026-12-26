@@ -54,12 +54,27 @@ export function ingredientToRow(i) {
   return { quantity: '', unit: '', food: i.display || '', freeText: false, ...carried }
 }
 
+const VULGAR = { '½': 1 / 2, '⅓': 1 / 3, '⅔': 2 / 3, '¼': 1 / 4, '¾': 3 / 4, '⅛': 1 / 8, '⅜': 3 / 8, '⅝': 5 / 8, '⅞': 7 / 8 }
+
+// The number an amount box holds, or null when it holds something else ("2-3",
+// "a few"). "1 1/2" and "1½" are numbers to a cook and NaN to Number().
+export function amountOf(text) {
+  const t = String(text ?? '').trim()
+  if (/^(\d+\.?\d*|\.\d+)$/.test(t)) return Number(t)
+  const m = t.match(/^(?:(\d+)(?:\s+|(?=[^\d/\s])))?(?:(\d+)\/(\d+)|([½⅓⅔¼¾⅛⅜⅝⅞]))$/)
+  if (!m || Number(m[3]) === 0) return null
+  return Number(m[1] || 0) + (m[4] ? VULGAR[m[4]] : Number(m[2]) / Number(m[3]))
+}
+
 // Turn an editor row back into the shape PUT /recipes/:id accepts. Every field
 // the serializer emits and the API stores must appear here, or editing wipes it.
 export function rowToPayload(r, position) {
   const freeText = !!r.freeText
   return {
-    display: rowToDisplay(r), quantity: freeText ? 0 : Number(r.quantity) || 0,
+    // An amount that is not a number goes as it was typed: the API keeps what
+    // its number column cannot hold. A 0 here said "no amount" for "1 1/2".
+    display: rowToDisplay(r),
+    quantity: freeText ? 0 : amountOf(r.quantity) ?? (String(r.quantity ?? '').trim() || 0),
     // Blanked for a free-text row rather than merely ignored server-side: a row
     // toggled INTO the lane still carries whatever food/unit it had before, and
     // the catalog must not be able to grow from a field the author has stopped
