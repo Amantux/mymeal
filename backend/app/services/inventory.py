@@ -1490,6 +1490,16 @@ def rank_recipes(recipes: list, on_hand: list[dict],
                     p for p in proven if p not in by_identity and not
                     _letters(shelf[p]["name"]) & {"ground", "powder"})
                 proven -= unground
+            # USDA has one food for cumin and for its seeds, so a shared key
+            # does not say which of the two a jar is. Its name does.
+            if by_identity and identity == identity_to_match(
+                    key[:-5] if key.endswith(" seed") else f"{key} seed"):
+                other_form = frozenset(
+                    p for p in proven if p in by_identity
+                    and key.endswith(" seed") != bool(
+                        _letters(shelf[p]["name"]) & {"seed", "seeds"}))
+                unground |= other_form
+                proven -= other_form
 
         def unproven(pos):
             extra = variety(pos) - said

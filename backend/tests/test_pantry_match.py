@@ -2181,6 +2181,28 @@ def shipped(monkeypatch):
     food_reference.reset_cache()
 
 
+@pytest.mark.parametrize("text, lot, quantity", [
+    ("1 tsp cumin seeds", "Cumin seeds", "enough"),
+    ("1 tsp cumin seeds", "Ground cumin", "unknown"),
+    ("1 tsp cumin seeds", "Cumin", "unknown"),
+    ("1 tsp ground cumin", "Ground cumin", "enough"),
+    ("1 tsp ground cumin", "Whole cumin seeds", "unknown"),
+    ("1 tsp cumin", "Ground cumin", "enough"),
+    ("1 tsp cumin", "Cumin seeds", "unknown"),
+])
+def test_ground_cumin_is_not_cumin_seeds_although_usda_has_one_food(
+        shipped, text, lot, quantity):
+    key, version = food_reference.food_identity(lot)
+    jar = grams(lot, 100, key=key)
+    jar["foodIdentity"]["datasetVersion"] = version
+
+    got = line(text, [jar])
+
+    assert (got["matchedOn"], got["quantity"]) == ("identity", quantity)
+    if quantity == "unknown":
+        assert got["reason"] == "different_form"
+
+
 def test_a_british_word_foodcore_translates_is_not_refused_for_its_state(shipped):
     """"Tinned haricot beans" is read as canned navy beans. "Canned" is what
     the line said, in another word, and foodcore's `convention` says so."""
