@@ -15,10 +15,10 @@ def _tool(monkeypatch, suggestions):
     return getattr(tool, "fn", tool)()      # FastMCP wraps each tool
 
 
-def _line(ingredient, quantity, short_by=None, on_hand=True):
+def _line(ingredient, quantity, short_by=None, on_hand=True, why=None):
     return {"ingredient": ingredient, "onHand": on_hand,
             "matchedOn": "name" if on_hand else None, "quantity": quantity,
-            "shortBy": short_by}
+            "shortBy": short_by, "reasonText": why}
 
 
 BIG_BATCH = {
@@ -46,6 +46,20 @@ def test_short_and_unchecked_amounts_are_named_not_folded_into_on_hand(monkeypat
     assert out["notEnough"] == ["3 cups honey (short by 1.525 cup)",
                                 "8 eggs (short by 2)"]
     assert out["amountNotChecked"] == ["500 g flour"]
+
+
+def test_a_line_that_was_not_checked_says_why(monkeypatch):
+    (out,) = _tool(monkeypatch, [{
+        "name": "Bread", "haveCount": 1, "totalCount": 2, "canMake": False,
+        "ingredients": [
+            _line("500 g flour", "unknown", why="You have Flour, but Edibl has "
+                                                "no exact amount for it."),
+            _line("1 batch Glaze", "unknown", on_hand=False,
+                  why="This links to a recipe that has no ingredients yet.")]}])
+
+    assert out["amountNotChecked"] == [
+        "500 g flour: You have Flour, but Edibl has no exact amount for it.",
+        "1 batch Glaze: This links to a recipe that has no ingredients yet."]
 
 
 def test_everything_on_hand_and_not_enough_of_one_is_not_makeable(monkeypatch):

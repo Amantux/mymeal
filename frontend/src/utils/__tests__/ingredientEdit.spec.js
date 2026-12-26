@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { amountOf, rowToDisplay, ingredientToRow, rowToPayload } from '../ingredientEdit'
+import { amountOf, rowToDisplay, ingredientToRow, rowToPayload, withLine } from '../ingredientEdit'
 
 // Regression guard for the edit round-trip. The editor rebuilds every
 // ingredient from rows on save, so any serialized field ingredientToRow drops
@@ -130,5 +130,81 @@ describe('ingredient edit round-trip', () => {
     expect(rowToDisplay({ quantity: '2', unit: 'tsp', food: 'cinnamon',
                           qualifier: 'Vietnamese', note: 'ground' }))
       .toBe('2 tsp Vietnamese cinnamon, ground')
+  })
+})
+
+// backend/tests/test_editor_round_trip.py runs these same helpers through the
+// real API, save after save. Here is what they do, one by one.
+describe('a line that says more than its fields', () => {
+  const eggs = { display: '2 dozen large eggs', quantity: 2, food: { name: 'eggs' }, note: '' }
+
+  it('is saved as it was while nobody edits the row', () => {
+    expect(roundTrip(eggs)).toMatchObject({ display: '2 dozen large eggs', food: 'eggs' })
+  })
+
+  // The words in front of the food are in the amount box, so they stay.
+  it.each([
+    ['quantity', '3', '3 eggs'],
+    ['unit', 'box', '2 dozen large box eggs'],
+    ['food', 'duck eggs', '2 dozen large duck eggs'],
+    ['note', 'beaten', '2 dozen large eggs, beaten'],
+  ])('is written again from the fields once the %s changes', (field, value, line) => {
+    expect(rowToPayload({ ...ingredientToRow(eggs), [field]: value }, 0).display).toBe(line)
+  })
+
+  it('is written again when the row becomes a recipe', () => {
+    const row = { ...ingredientToRow(eggs), food: 'Omelette', refRecipeId: 'r1', refRecipeName: 'Omelette' }
+    expect(rowToDisplay(row)).toBe('2 dozen large Omelette')
+  })
+
+  it('comes back when an edit is undone by hand', () => {
+    const row = ingredientToRow(eggs)
+    row.note = 'x'
+    row.note = ''
+    expect(rowToDisplay(row)).toBe('2 dozen large eggs')
+  })
+
+  it('is kept on a row that links a recipe', () => {
+    const linked = { display: 'a double batch of Pizza Dough', quantity: 2, unit: { name: 'batch' },
+                     refRecipe: { id: 'r1', name: 'Pizza Dough' } }
+    expect(roundTrip(linked).display).toBe('a double batch of Pizza Dough')
+  })
+
+  it('can be given to a row built by other means', () => {
+    const row = withLine({ quantity: 1, unit: 'cup', food: 'milk', note: '' }, 'milk (about a cup)')
+    expect(rowToDisplay(row)).toBe('milk (about a cup)')
+    expect(rowToDisplay({ ...row, quantity: 2 })).toBe('2 cup milk')
+  })
+})
+
+describe('the amount box of a loaded row', () => {
+  const shown = (display, quantity, more = {}) =>
+    ingredientToRow({ display, quantity, food: { name: 'eggs' }, note: '', ...more }).quantity
+
+  it.each([
+    ['2 dozen eggs', 2, '2 dozen'],
+    ['three eggs', 0, 'three'],
+    ['a few eggs', 0, 'a few'],
+    ['2-3 eggs', 2, '2-3'],
+    ['2,5 eggs', 2, '2,5'],
+  ])('shows the amount "%s" opens with', (line, number, box) => {
+    expect(shown(line, number)).toBe(box)
+  })
+
+  it.each([
+    ['2 eggs', 2, 2], ['1 1/2 eggs', 1.5, 1.5], ['½ eggs', 0.5, 0.5], ['eggs', 0, ''],
+    ['eggs, to taste', 0, ''],
+  ])('shows the number for "%s"', (line, number, box) => {
+    expect(shown(line, number)).toBe(box)
+  })
+
+  it('reads past the unit, the qualifier and the note', () => {
+    const more = { unit: { name: 'tin' }, qualifier: 'plum', note: 'drained (well)' }
+    expect(shown('2 x 400g tin plum eggs, drained (well)', 2, more)).toBe('2 x 400g')
+  })
+
+  it('keeps those words when another field is edited', () => {
+    const row = { ...ingredientToRow({ display: '2 dozen eggs', quantity: 2, food: { name: 'egg' }, note: '' }), note: 'beaten' }
+    expect(rowToPayload(row, 0)).toMatchObject({ quantity: '2 dozen', display: '2 dozen egg, beaten' })
   })
 })

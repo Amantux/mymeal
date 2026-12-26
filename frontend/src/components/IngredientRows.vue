@@ -41,7 +41,9 @@ function blank() {
   // the same reason as the keys above — rows are built as { ...blank(), ...r },
   // so a key missing here is dropped from every row the parent hands in, and
   // dropping these two turns the line back into a structured row on save.
-  return { quantity: '', unit: '', food: '', note: '', qualifier: '', section: '',
+  // `loaded` is the stored line and the fields it came with: an untouched row
+  // is saved as the line it was.
+  return { quantity: '', unit: '', food: '', note: '', qualifier: '', section: '', loaded: null,
            sourceText: '', refRecipeId: '', refRecipeName: '',
            freeText: false, display: '' }
 }

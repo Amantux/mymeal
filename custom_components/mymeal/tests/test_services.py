@@ -263,6 +263,22 @@ def test_speech_does_not_call_a_short_or_unchecked_recipe_makeable():
                     "I couldn't check the amount of 1.")
 
 
+def test_speech_says_why_it_could_not_check():
+    said = _spoken(canMake=False, shortCount=0, missingCount=0, unknownCount=2,
+                   ingredients=[
+        {"ingredient": "2 eggs", "quantity": "enough", "reasonText": None},
+        {"ingredient": "200 g butter", "quantity": "unknown", "reasonText":
+         "You have Lurpak Spreadable, but myMeal can't tell which food it is. "
+         "Choose its food in Edibl."},
+        {"ingredient": "5 g salt", "quantity": "unknown", "reasonText": "No."}])
+
+    assert said == (
+        "You could make Pancakes — you have 3 of 3 ingredients. "
+        "I couldn't check the amount of 2. For 200 g butter: You have Lurpak "
+        "Spreadable, but myMeal can't tell which food it is. Choose its food "
+        "in Edibl.")
+
+
 def test_speech_does_not_call_it_makeable_when_all_is_on_hand_but_one_is_short():
     """3 of 3 and nothing unchecked: the count alone would say yes."""
     said = _spoken(canMake=False, shortCount=1, missingCount=0, unknownCount=0)

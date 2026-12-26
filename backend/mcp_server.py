@@ -210,8 +210,9 @@ def what_can_i_cook() -> list[dict]:
     """Suggest recipes ranked by whether on-hand inventory (Edibl) can make them.
 
     `canMake` is the answer; `missing` is not on hand, `notEnough` is on hand
-    in too small an amount, and `amountNotChecked` is on hand in an amount that
-    could not be compared with the recipe's — which is not the same as enough.
+    in too small an amount, and `amountNotChecked` could not be checked — which
+    is not the same as enough. Each of those says why, and what would settle it:
+    pass that on to the user.
     """
     data = _post("/ai/suggest", {"limit": 5})
     if data.get("ediblAvailable") is False:
@@ -233,11 +234,18 @@ def what_can_i_cook() -> list[dict]:
                 "missing": s.get("missing", []),
                 "notEnough": [_short_line(i) for i in lines
                               if i.get("quantity") == "short"],
-                "amountNotChecked": [i["ingredient"] for i in lines
+                "amountNotChecked": [_unchecked_line(i)
+                                     for i in s.get("ingredients", [])
                                      if i.get("quantity") == "unknown"],
             }
         )
     return out or [{"message": "No recipes to match — add some first."}]
+
+
+def _unchecked_line(item: dict) -> str:
+    """ "500 g flour: You have Flour, but Edibl has no exact amount for it." """
+    why = item.get("reasonText")
+    return f"{item['ingredient']}: {why}" if why else item["ingredient"]
 
 
 def _short_line(item: dict) -> str:

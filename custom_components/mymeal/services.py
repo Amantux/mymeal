@@ -77,6 +77,12 @@ def speak_suggestions(status: dict) -> str:
             line += f" There isn't enough of {short} of them."
         if top.get("unknownCount", 0) > 0:
             line += f" I couldn't check the amount of {top['unknownCount']}."
+            # Why, for the first of them: a list of reasons is no use aloud.
+            why = next((i for i in top.get("ingredients", [])
+                        if i.get("quantity") == "unknown" and i.get("reasonText")),
+                       None)
+            if why:
+                line += f" For {why['ingredient']}: {why['reasonText']}"
     if len(s) > 1:
         line += f" I found {len(s)} options in total."
     return line

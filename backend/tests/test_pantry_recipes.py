@@ -92,10 +92,10 @@ UNFILLED = {"branded": True, "brands": False}
 
 @pytest.mark.parametrize("which, kitchen, count", [
     ("12", PLAIN, 8), ("12", KEYED, 8),
-    ("12", BRANDED, 0), ("12", BRANDED_KEYED, 6),
+    ("12", BRANDED, 8), ("12", BRANDED_KEYED, 8),
     ("12", UNFILLED, 0),
-    ("24", PLAIN, 3), ("24", KEYED, 3),
-    ("24", BRANDED, 0), ("24", BRANDED_KEYED, 0),
+    ("24", PLAIN, 12), ("24", KEYED, 12),
+    ("24", BRANDED, 7), ("24", BRANDED_KEYED, 12),
     ("24", UNFILLED, 0),
 ])
 def test_how_many_recipes_a_full_kitchen_can_make(saved, which, kitchen, count):
@@ -141,9 +141,7 @@ def test_what_holds_back_the_recipes_a_full_kitchen_cannot_make(saved):
             ("250g basmati rice, cooked and cooled", True, "unknown")],
         "Chicken and mushroom stew": [
             ("8 chicken thighs (about 1kg)", True, "unknown"),
-            ("4 rashers bacon, chopped", True, "unknown"),
-            ("1 bay leaf", False, "short"),
-            ("small bunch parsley, chopped", True, "unknown")],
+            ("4 rashers bacon, chopped", True, "unknown")],
     }
 
 

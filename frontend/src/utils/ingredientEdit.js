@@ -9,7 +9,39 @@
 // "For the drizzle" groupings that evaporated on the first unrelated edit.
 // Keeping the pair in one tested module is what stops the third occurrence.
 
+// The line as it was loaded, for as long as nobody has edited the row. The
+// fields hold less than the line can say ("2 dozen large eggs" is a 2 and an
+// egg), so a line rebuilt from them on every save loses the rest of it.
+const FIELDS = ['quantity', 'unit', 'food', 'note', 'qualifier', 'refRecipeId']
+const fieldsOf = (r) => JSON.stringify(FIELDS.map((f) => String(r[f] ?? '').trim()))
+export function withLine(row, line) {
+  return line ? { ...row, loaded: { line, fields: fieldsOf(row) } } : row
+}
+
+// What the amount box should show: the stored number — or, when the line opens
+// with an amount that is more than that number ("2 dozen", "2-3", "three"),
+// those words. They are what was typed into the box, and editing another field
+// must not turn them into the bare number.
+function amountText(i, row) {
+  // Everything behind the amount, the way compose() writes it. The catalog may
+  // hold "egg" for the "eggs" of the line.
+  const named = [row.unit, row.qualifier, row.food].map((w) => String(w || '').trim()).filter(Boolean)
+  if (!named.length) return row.quantity
+  const escape = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const note = row.note.trim() ? `(?:, ${escape(row.note.trim())})?` : ''
+  const m = (i.display || '').trim().match(
+    new RegExp(`^(.+?) ${named.map((w) => `${escape(w)}(?:e?s)?`).join(' ')}${note}$`, 'i'))
+  if (!m) return row.quantity
+  const number = amountOf(m[1])
+  return number !== null && Math.abs(number - (Number(i.quantity) || 0)) < 0.01 ? row.quantity : m[1]
+}
+
 export function rowToDisplay(r) {
+  if (!r.freeText && r.loaded && r.loaded.fields === fieldsOf(r)) return r.loaded.line
+  return compose(r)
+}
+
+function compose(r) {
   // A free-text row IS its line — there is nothing to compose it from, and
   // composing would keep only the words that happen to have a field ("a good
   // knob of butter, for finishing" has no quantity, unit or food) and drop the
@@ -35,8 +67,8 @@ export function ingredientToRow(i) {
   // precedence; the two are mutually exclusive in the editor anyway (the
   // free-text toggle isn't offered on a component row).
   if (i.refRecipe) {
-    return { quantity: i.quantity || '', unit: i.unit?.name || '', food: i.refRecipe.name,
-             ...carried, refRecipeId: i.refRecipe.id, refRecipeName: i.refRecipe.name }
+    return withLine({ quantity: i.quantity || '', unit: i.unit?.name || '', food: i.refRecipe.name,
+                      ...carried, refRecipeId: i.refRecipe.id, refRecipeName: i.refRecipe.name }, i.display)
   }
   // Declared prose. Read from the serialized flag, NEVER from "has no food":
   // emptiness already means "an importer couldn't structure this line", and
@@ -49,7 +81,8 @@ export function ingredientToRow(i) {
              freeText: true, ...carried }
   }
   if (i.food) {
-    return { quantity: i.quantity || '', unit: i.unit?.name || '', food: i.food.name, ...carried }
+    const row = { quantity: i.quantity || '', unit: i.unit?.name || '', food: i.food.name, ...carried }
+    return withLine({ ...row, quantity: amountText(i, row) }, i.display)
   }
   return { quantity: '', unit: '', food: i.display || '', freeText: false, ...carried }
 }
@@ -71,8 +104,8 @@ export function amountOf(text) {
 export function rowToPayload(r, position) {
   const freeText = !!r.freeText
   return {
-    // An amount that is not a number goes as it was typed: the API keeps what
-    // its number column cannot hold. A 0 here said "no amount" for "1 1/2".
+    // An amount that is not a number goes as it was typed: the API reads what
+    // number and unit it can from it, and the line keeps the rest. A 0 here said "no amount" for "1 1/2".
     display: rowToDisplay(r),
     quantity: freeText ? 0 : amountOf(r.quantity) ?? (String(r.quantity ?? '').trim() || 0),
     // Blanked for a free-text row rather than merely ignored server-side: a row

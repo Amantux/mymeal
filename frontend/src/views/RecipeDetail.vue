@@ -5,7 +5,7 @@ import { api, apiUrl, mediaUrl } from '../api'
 import { useUI } from '../stores/ui'
 import IngredientRows from '../components/IngredientRows.vue'
 import StepRows from '../components/StepRows.vue'
-import { rowToDisplay, ingredientToRow, rowToPayload } from '../utils/ingredientEdit'
+import { rowToDisplay, ingredientToRow, rowToPayload, withLine } from '../utils/ingredientEdit'
 
 const route = useRoute()
 const router = useRouter()
@@ -616,6 +616,8 @@ async function startEdit() {
         // guarded on `includes` so a second trip cannot say it twice.
         const lifted = p.note && !(row.note || '').includes(p.note) ? p.note : ''
         row.note = [row.note, lifted].filter(Boolean).join(', ')
+        // Tidy fields for the editor; the line itself is still the author's.
+        rows[legacy[k].idx] = withLine(row, legacy[k].display)
       })
     } catch { /* keep the display-in-food fallback */ }
   }

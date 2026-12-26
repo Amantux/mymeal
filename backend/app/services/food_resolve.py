@@ -37,6 +37,11 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from functools import lru_cache
+
+#: How many names the text functions below remember. They are pure, and one
+#: suggest call asks the same few hundred names of them for every recipe.
+_REMEMBERED = 4096
 
 # --- seed vocabulary ---------------------------------------------------------
 # name -> (classification, allergens). Classification and allergens are what
@@ -629,6 +634,7 @@ def singularize(word: str) -> str:
     return word
 
 
+@lru_cache(maxsize=_REMEMBERED)
 def normalize_text(raw: str) -> str:
     """Lowercase, drop preparation after the first comma, strip punctuation."""
     low = (raw or "").strip().lower()
@@ -720,6 +726,7 @@ _SEED_BY_LENGTH = sorted(SEED_FOODS, key=lambda n: (-len(n), n))
 _SEED_SUFFIXES = tuple((head, " " + fold(head)) for head in _SEED_BY_LENGTH)
 
 
+@lru_cache(maxsize=_REMEMBERED)
 def normalize(raw: str) -> tuple[str, str, str]:
     """``(food, qualifier, matched_on)`` for a free-text ingredient name.
 
@@ -786,6 +793,7 @@ def is_known(name: str) -> bool:
     return _lookup(name) is not None
 
 
+@lru_cache(maxsize=_REMEMBERED)
 def match_key(raw: str) -> str:
     """The canonical key for asking "are these two texts the same food?".
 
@@ -824,6 +832,7 @@ def classification(raw: str) -> str:
     return entry[0] if entry else ""
 
 
+@lru_cache(maxsize=_REMEMBERED)
 def dropped_qualifier(raw: str) -> str:
     """The words ``match_key`` drops to reach the canonical food — "" when it
     drops nothing but preparation and grade.

@@ -39,6 +39,8 @@ _KEY_MAX = 128
 #: "unavailable", with the reason logged and shown: truncating instead would
 #: report whatever fell off the end as missing.
 _STOCK_MAX_ROWS = 5000
+#: Edibl's own column is 255 wide; anything longer is not a brand.
+_BRAND_LEN = 255
 _STOCK_MAX_BYTES = 32 * 1024 * 1024
 
 #: The quantity kinds Edibl defines (its ADR-0002). Anything else is not one.
@@ -292,7 +294,7 @@ class EdiblClient:
     def get_stock(self) -> dict:
         """Read Edibl's current stock, normalised to myMeal's pantry shape:
         {name, quantity, unit, expiresAt} plus, when Edibl sends them,
-        ``foodIdentity``, ``baseQuantity`` and ``quantityKind``. Returns
+        ``foodIdentity``, ``baseQuantity``, ``quantityKind`` and ``brand``. Returns
         {configured, reachable, items}.
 
         The extra keys are the pantry-match contract (Edibl's
@@ -353,6 +355,10 @@ class EdiblClient:
             kind = row.get("quantityKind")
             if isinstance(kind, str) and kind in _QUANTITY_KINDS:
                 item["quantityKind"] = kind
+            # Who made it, which is what lets "Lurpak Butter" be butter.
+            brand = product.get("brand") if isinstance(product, dict) else None
+            if isinstance(brand, str) and 0 < len(brand.strip()) <= _BRAND_LEN:
+                item["brand"] = brand.strip()
             items.append(item)
         return {"ok": True, "configured": True, "reachable": True, "items": items}
 

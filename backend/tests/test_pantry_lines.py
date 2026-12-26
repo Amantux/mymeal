@@ -125,7 +125,7 @@ def test_how_many_no_amount_lines_are_still_held_back():
     plain = sum(verdict is not corpus.HELD for _, verdict, _ in corpus.NO_AMOUNT)
     exact = sum(verdict is not corpus.HELD for _, _, verdict in corpus.NO_AMOUNT)
 
-    assert (len(corpus.NO_AMOUNT), plain, exact) == (62, 12, 0)
+    assert (len(corpus.NO_AMOUNT), plain, exact) == (62, 6, 0)
 
 
 def test_the_table_is_big_enough_to_mean_something():
@@ -276,7 +276,7 @@ def test_no_wording_of_a_component_amount_is_met_by_one_batch(written, unit):
                 (f"Dough ({amount})", ""), (f"Dough, {amount}", ""),
                 (f"{written}Dough", amount),
                 (f"{written}Dough, {amount}", ""),
-                (f"{written}Dough", f"[quantity: {amount}]")):
+                (f"{written}Dough", f"rested, {amount}")):
             tried += 1
             if _linked(line, 1 if unit else 0, unit, note)[1]:
                 wrong.append((line, note))

@@ -65,7 +65,7 @@ from functools import lru_cache
 from types import SimpleNamespace
 from typing import NamedTuple
 
-from . import food_reference, food_resolve, units
+from . import food_reference, food_resolve, pantry_names, units
 from .components import (component_multiplier, component_unit_is_multiple,
                          iter_leaf_ingredients, iter_recipe_tree)
 
@@ -129,8 +129,12 @@ def days_left(expires_at, today: date) -> int | None:
     return (d - today).days
 
 
-def _name_index(on_hand: list[dict]) -> dict[str, list[int]]:
+def _name_index(on_hand: list[dict],
+                shelf: list[dict]) -> dict[str, list[int]]:
     """Canonical food key -> positions of the on-hand items known by it.
+
+    ``shelf`` is the same lots with their brands off (``_shelf``), known by
+    their plain names as well: "Lurpak Unsalted Butter", "Mature Cheddar".
 
     The raw name is indexed too: Edibl stock is free text and may name something
     myMeal's lexicon has never heard of, where the canonical form IS the raw
@@ -142,10 +146,24 @@ def _name_index(on_hand: list[dict]) -> dict[str, list[int]]:
         # Drop very short tokens that would match almost any ingredient.
         if len(raw) < 3:
             continue
-        for key in {raw, food_resolve.match_key(raw)}:
+        for key in {raw, food_resolve.match_key(raw),
+                    _plain_key(shelf[pos]["name"])}:
             if key:
                 index.setdefault(key, []).append(pos)
     return index
+
+
+def _shelf(on_hand: list[dict]) -> list[dict]:
+    """The lots as the matcher reads them (``pantry_names.shelf_name``)."""
+    names = [item.get("name") for item in on_hand]
+    return [{**item, "name": pantry_names.shelf_name(
+        name, item.get("brand")) if isinstance(name, str) else ""}
+        for item, name in zip(on_hand, names)]
+
+
+def _plain_key(name: str) -> str:
+    """The canonical key of a food's plain name."""
+    return food_resolve.match_key(pantry_names.plain(name).name)
 
 
 def _identity_index(on_hand: list[dict]) -> dict[tuple[str, str], list[int]]:
@@ -211,6 +229,11 @@ def _name_matches(ing, names: dict[str, list[int]]) -> list[int]:
     if line and _read(line)["qty"] is not None:
         keys |= set(map(food_resolve.match_key,
                         {_food_text(ing), _read(line)["plain"]}))
+    # And by its plain name: "250g strong cheddar, grated" is cheddar.
+    # A boneless or smoked one is on hand too, as far as having any goes.
+    bare = _bare_food(_food_text(ing))
+    keys |= {_plain_key(bare), _plain_key(re.sub(
+        r"\b(?:boneless|smoked)\b", " ", bare))}
     return sorted({pos for key in keys for pos in names.get(key, ())})
 
 
@@ -228,6 +251,17 @@ def _food_text(ing) -> str:
         return (_read(display)["rest"] or display).strip()
     food = getattr(ing, "food", None)
     return (getattr(food, "name", "") or "").strip()
+
+
+def _bare_food(text: str) -> str:
+    """A food text as the plain name of the food it weighs the same as: "cold
+    unsalted butter, cubed" is butter. What it is cut into stays unless it
+    stands behind a comma ("grated cheddar" is another cupful than cheddar) —
+    where the weighing never read it either."""
+    head = re.split(r"[,(]", text, maxsplit=1)[0]
+    words = [word for word in food_resolve.normalize_text(head).split()
+             if word not in _WEIGHS_THE_SAME]
+    return pantry_names.plain(" ".join(words) or head).name
 
 
 # --- is there enough? ---------------------------------------------------------
@@ -262,13 +296,22 @@ _PREPARATION = frozenset({
     "peeled", "trimmed", "halved", "quartered", "cubed", "torn", "beaten",
     "sifted", "mashed", "zested", "juiced", "pitted", "cored", "seeded",
     "deseeded", "rinsed", "drained", "washed", "divided", "squeezed",
-    "picked", "sieved", "shelled",
+    "picked", "sieved", "shelled", "skinned", "scrubbed", "stoned", "hulled",
+    "stemmed", "whisked", "separated", "snipped", "julienned", "shaved",
+    "crumbled", "flaked", "deveined", "defrosted", "thawed", "slit",
+    "lengthways", "lengthwise", "crossways", "crosswise", "diagonally",
     "finely", "roughly", "coarsely", "thinly", "thickly", "lightly",
     "freshly", "well", "very",
     "fresh", "ripe", "raw", "cooked", "dried", "ground", "melted", "softened",
     "chilled", "cold", "cooled", "warm", "lukewarm", "boiling",
     "toasted", "plain", "salted", "unsalted",
     "large", "medium", "small",
+})
+
+#: ...and the ones that leave a cupful weighing what it did.
+_WEIGHS_THE_SAME = frozenset({
+    "cold", "chilled", "cooled", "warm", "lukewarm", "softened", "melted",
+    "salted", "unsalted",
 })
 
 #: Words in front of an amount that leave it the amount it was. ("Scant",
@@ -303,8 +346,14 @@ _ASIDE_RE = re.compile(
     r"|drizzling|sprinkling|brushing|finishing|seasoning|decorating|cooking"
     r"|pan|tin)"
     r"|(?:cut|sliced|chopped|torn|broken) into (?:(?:small|large|medium|thin"
-    r"|thick|rough|fine|bite|size|sized) )*(?:pieces|chunks|strips|cubes"
+    r"|thick|rough|fine|bite|even|size|sized) )*(?:pieces|chunks|strips|cubes"
     r"|wedges|slices|rounds|florets|batons|halves|quarters|rings))\b")
+
+#: The one place a number may stand and be no amount: "cut into 3cm cubes".
+_CUT_TO_SIZE_RE = re.compile(
+    r"\b(?:cut|sliced|chopped) into (?:about )?\d+(?:[.-]\d+)?[ -]?"
+    r"(?:cm|mm|inch|in)[ -](?:thick )?"
+    r"(?:pieces|chunks|cubes|slices|lengths|strips|rounds)\b", re.IGNORECASE)
 
 #: A food the lexicon does not list can still be vouched for — by a lot of
 #: exactly that name, or by foodcore. Not when its name holds one of these:
@@ -328,15 +377,36 @@ _PINCHES = frozenset({"pinch", "dash"})
 #: ...up to this many of them, scaling included: four dashes are half a
 #: teaspoon, and a hundred pinches are an amount.
 _A_FEW_PINCHES = 4
-#: "a pinch of", "generous pinch", "one dash of", at the front of a line's
-#: words. One pinch: "a few pinches" says how many without saying it.
+#: "a pinch of", "generous pinch", "one dash of", at the front of a
+#: line's words. One pinch: "a few pinches" says how many without saying it.
 _PINCH_RE = re.compile(
     r"^(?:an? |one )?(?:good |big |large |small |generous |tiny )?"
     r"(?:pinch|dash) (?:of )?(?=\S)")
+#: A splash is not nothing, and nobody says how much it is. Two tablespoons
+#: (``_A_FEW_SPOONS_ML``) is more than any, so a lot that holds that much
+#: holds one.
+_SPLASH_RE = re.compile(
+    r"^(?:an? |one )?(?:good |big |large |small |generous |little )?"
+    r"(?:splash|drizzle) (?:of )?(?=\S)")
+
+#: Fresh herbs, by the plain name of each. A handful of one, or a small bunch,
+#: is at most the bunch a shop sells; how many grams that is nobody publishes,
+#: so it is compared with a lot held in bunches and with no other.
+_HERBS = frozenset({
+    "basil", "chives", "coriander", "dill", "mint", "parsley", "rosemary",
+    "sage", "tarragon", "thyme",
+})
+_HANDFUL_RE = re.compile(
+    r"^(?:an? |one )?(?:small )?(?:handful|bunch) (?:of )?(?=\S)")
 
 #: What a pack is, behind the size of it: "2 x 400g tins".
 _CONTAINERS = frozenset({"can", "tin", "jar", "packet", "package", "bottle"})
-_MULTIPACK_RE = re.compile(r"^[x×]\s*(?=\d)", re.IGNORECASE)
+#: "400g can chickpeas", "125g ball of mozzarella": what the weight comes in,
+#: right behind it. One of them — "400g cans" leaves out how many.
+_HELD_IN_RE = re.compile(
+    r"^(?:can|tin|jar|packet|pack|package|bottle|carton|tub|bag|box|pouch"
+    r"|block|ball|tube|punnet|sachet)\s+(?:of\s+)?(?=[^\W\d_])", re.IGNORECASE)
+_MULTIPACK_RE = re.compile(r"^(?P<x>[x×]\s*)?(?=\d)", re.IGNORECASE)
 
 #: Two foods counted in pieces that have a name of their own, written after
 #: the food instead of before it: "4 garlic cloves" is "4 cloves garlic".
@@ -355,11 +425,11 @@ _PART_OF_RE = re.compile(
 #: only these: "and" joins a macaroni to its cheese as readily as it joins a
 #: salt to a pepper, so nothing is ever split on the word.
 _PAIRS = {
-    ("salt", pepper): ("salt", "pepper")
+    ("salt", pepper): ("salt", pepper)
     for pepper in ("pepper", "black pepper", "white pepper")}
 _PAIRS.update({(b, a): names for (a, b), names in list(_PAIRS.items())})
-#: What each half may be called on the shelf besides its own name.
-_ALSO_CALLED = {"pepper": "black pepper,white pepper"}
+#: What a recipe means by "pepper" when it is not counting vegetables.
+_GROUND_PEPPERS = ("black pepper", "white pepper")
 
 #: Seasonings a recipe spoons out and a shop sells by weight. For a couple of
 #: spoonfuls of one of THESE, and of nothing else, a lot in grams can be
@@ -388,11 +458,20 @@ _HEAVIEST_SEASONING = 1.5
 #: ...and the most that is compared so: two tablespoons.
 _A_FEW_SPOONS_ML = 30.0
 
-#: Words on a lot's label that say how the food was raised or graded, and
-#: leave it the food a recipe means by its plain name.
-_LABEL_WORDS = frozenset({
-    "organic", "free", "range", "extra", "virgin", "cracked", "whole", "mature",
-})
+#: Three that are a powder in one jar and a root, a leaf or a pod in the next.
+#: Seasonings when the line says "ground", and only a ground lot is one then.
+_ALSO_FRESH = frozenset({"ginger", "coriander", "cardamom"})
+
+#: Foods bought, and counted, by the head.
+_HEADS = frozenset({"broccoli", "cauliflower", "lettuce", "cabbage"})
+
+#: Words on a lot's label that leave it the food a recipe means by its plain
+#: name, whatever the food. (Per food: ``pantry_names``.)
+_LABEL_WORDS = frozenset({"organic", "free", "range", "cracked", "whole"})
+#: Two of the words about preparation that make another thing of it in the
+#: packet: mashed potato, ground ginger. A lot that says one counts only for a
+#: line that says it too.
+_WORKED = frozenset({"mashed", "ground"})
 #: ...and those that do so for salt only: sea water is not water.
 _SALT_GRADES = frozenset({"kosher", "sea", "table", "coarse", "fine", "flaky"})
 _LABEL_ASIDE_RE = re.compile(r",(.*)|\(([^()]*)\)", re.DOTALL)
@@ -428,13 +507,14 @@ def _words(text: str) -> tuple[str, ...] | None:
 
 @lru_cache(maxsize=256)      # each line is read a few times over, in a row
 def _read(text: str) -> dict:
-    """``units.parse_line``, and three ways of writing an amount that are about
+    """``units.parse_line``, and four ways of writing an amount that are about
     the pantry rather than about parsing:
 
     * "4 garlic cloves" and "2 celery sticks" are 4 cloves and 2 sticks. The
       unit is reported as ``piece`` as well, because the row was stored before
       anybody read it so.
-    * "2 x 400g tins" is two times 400 g: ``size`` is ``(400, "g")``, the
+    * "400g can chickpeas" is 400 g of chickpeas.
+    * "2 x 400g tins", or "2 400g tins", is two times 400 g: ``size`` is ``(400, "g")``, the
       container (if one is named) is ``piece``, and ``rest`` is the food.
     * "juice of 2 lemons" is 2 lemons: ``part`` is True. What the row stores
       is nothing, since the line does not open with the number.
@@ -453,6 +533,8 @@ def _read(text: str) -> dict:
                 parsed.update(fruit, part=True)
         return parsed
     if parsed["unit"]:
+        if units.dimension(parsed["unit"]) in ("weight", "volume"):
+            parsed["rest"] = _HELD_IN_RE.sub("", parsed["rest"])
         return parsed
     behind = _PIECE_BEHIND_RE.match(parsed["rest"])
     if behind:
@@ -469,7 +551,11 @@ def _read(text: str) -> dict:
             held_in = units.parse_line("1 " + each["rest"])
             if held_in["unit"] in _CONTAINERS and not held_in["alt"]:
                 parsed["piece"], each["rest"] = held_in["unit"], held_in["rest"]
-            parsed.update(size=(each["qty"], each["unit"]), rest=each["rest"])
+            # (Without the "x" only a container says that these are two
+            # numbers about one thing: "2 400g cans chickpeas".)
+            if times.group("x") or parsed["piece"]:
+                parsed.update(size=(each["qty"], each["unit"]),
+                              rest=each["rest"])
     return parsed
 
 
@@ -537,7 +623,7 @@ def _unexplained(text: str, qty: float | None = None, unit: str | None = None,
 
     if measured:
         text = _BRACKET_RE.sub(bracket, text)
-    words = _words(text)
+    words = _words(_CUT_TO_SIZE_RE.sub("chopped", text))
     if words is None:
         return None
     words = tuple(_ASIDE_RE.sub(f" {_ASIDE} ", " ".join(words)).split())
@@ -687,6 +773,14 @@ def _need(ing, mult: float) -> _Need:
         left = _PINCH_RE.sub("", " ".join(words), count=1)
         if left != " ".join(words):
             return _Need(False, None, None, tuple(left.split()))
+        left = tuple(_SPLASH_RE.sub("", " ".join(words), count=1).split())
+        if unit is None and left != words:
+            return _Need(True, _amount(_A_FEW_SPOONS_ML * mult), "ml", left,
+                         at_most=True)
+        left = tuple(_HANDFUL_RE.sub("", " ".join(words), count=1).split())
+        if unit is None and left != words and pantry_names.plain(
+                " ".join(_food_words(left, True))).name in _HERBS:
+            return _Need(True, _amount(mult), "bunch", left, at_most=True)
     # Checked again after scaling: a component multiplier can take a finite
     # amount to infinity, and nothing downstream may see that as a number.
     qty = _amount(qty * mult) if qty and isinstance(mult, (int, float)) else None
@@ -753,6 +847,10 @@ def _named_food(words: tuple[str, ...] | None, stated: bool,
     written = " ".join(word for word in words if word != _ASIDE)
     if written and food_resolve.is_known(written):
         return True, written
+    # ("Ground beef" is mince. With the "ground" off it would be a joint.)
+    known = pantry_names.plain(written).name
+    if food_resolve.is_known(known):
+        return True, known
     core = _food_words(words, stated)
     if not core:
         # No food named at all — which is every row with no line. Whatever was
@@ -763,6 +861,9 @@ def _named_food(words: tuple[str, ...] | None, stated: bool,
     name = " ".join(core)
     if food_resolve.is_known(name):
         return True, name
+    known = pantry_names.plain(name).name
+    if food_resolve.is_known(known):
+        return True, known
     if not stated or spoonful:
         plain = " ".join(_GRADE_RE.sub(" ", name).split())
         if plain and food_resolve.is_known(plain) and (
@@ -771,14 +872,24 @@ def _named_food(words: tuple[str, ...] | None, stated: bool,
     if not _pair(words) and any(
             word in _AMOUNT_WORDS or units.canonical_unit(word) for word in core):
         return None
-    return False, name
+    return False, known
 
 
 def _lot_name(item: dict) -> str:
     """A lot's own name in the form ``_named_food`` reports one, or ""."""
-    name = item.get("name")
-    words = _words(name) if isinstance(name, str) else None
-    return food_resolve.fold(" ".join(_food_words(words, True))) if words else ""
+    words = _words(item["name"])
+    return food_resolve.fold(pantry_names.plain(
+        " ".join(_food_words(words, True))).name) if words else ""
+
+
+def _is_seasoning(lot: dict) -> bool:
+    """Whether a lot called some kind of pepper is the kind that is ground:
+    black, white, or just "Pepper" — one word, not a plural, not counted."""
+    plain = pantry_names.plain(lot["name"]).name
+    if food_resolve.match_key(plain) in _GROUND_PEPPERS:
+        return True
+    return plain.split()[-1:] == ["pepper"] and (
+        lot.get("baseQuantity") or {}).get("unit") != "count"
 
 
 def _pair(words: tuple[str, ...] | None) -> tuple[str, str] | None:
@@ -792,12 +903,11 @@ def _keys_of_food(ing, name: str) -> frozenset[str]:
     """The canonical keys of the food a line was proved to name: `name`, and
     what the household says it is also called — if its food row is that food,
     and not a plainer one the variety was split from."""
-    key = food_resolve.match_key(name)
+    key = _plain_key(name)
     food = getattr(ing, "food", None)
-    if food is None or food_resolve.match_key(food.name or "") != key:
+    if food is None or _plain_key(food.name or "") != key:
         return frozenset({key})
-    return frozenset({key, *map(food_resolve.match_key,
-                                food_resolve.aliases_of(food))})
+    return frozenset({key, *map(_plain_key, food_resolve.aliases_of(food))})
 
 
 def _line_words(ing) -> frozenset[str]:
@@ -817,22 +927,29 @@ def _letters(text: str) -> frozenset[str]:
 def _variety(item: dict) -> frozenset[str]:
     """The words of a lot's name that may make it another food than the one it
     was matched as: "hot" chocolate, "malted" milk, "vegan" cheddar, water,
-    "tonic" — and "Lurpak" butter, because nothing here can tell a brand from
-    a variety. A name is matched with these dropped, which is right for "is
+    "tonic" — and "Lurpak" butter when Edibl does not say that is the brand,
+    because nothing here can tell one from a variety. A name is matched with these dropped, which is right for "is
     there any?" and proves nothing about how much there is of what the recipe
     means. Words about preparation, grade and pack size are not among them.
     """
-    name = item.get("name")
-    if not isinstance(name, str):
-        return frozenset()
+    name = item["name"]
+    food = pantry_names.plain(name)
+    key = food_resolve.match_key(food.name)
     aside = " ".join(part or "" for found in _LABEL_ASIDE_RE.findall(name)
                      for part in found)
-    said = _letters(food_resolve.dropped_qualifier(name) + " " + aside)
-    graded = (_SALT_GRADES if food_resolve.match_key(name) == "salt"
-              else frozenset())
-    return frozenset(
+    said = _letters(food_resolve.dropped_qualifier(food.name) + " " + aside)
+    graded = pantry_names.grades_of(food.name) | (
+        _SALT_GRADES if key == "salt" else frozenset())
+    held = frozenset(
         word for word in said - _PREPARATION - _LABEL_WORDS - graded
         if units.canonical_unit(word) is None)
+    all_said = _letters(name)
+    if key not in _SEASONINGS | {"pepper"} and not key.endswith(" mince"):
+        held |= all_said & _WORKED
+    if pantry_names.plain(re.sub(r"(?i)\bfresh\b", " ", name)).name \
+            in pantry_names.SOLD_DRIED:
+        held |= all_said & {"fresh"}
+    return held
 
 
 def _holds_some(item: dict) -> bool | None:
@@ -966,8 +1083,10 @@ def _lot_in_need_unit(item: dict, need_unit: str | None, grams_of,
     if need_dim is None:
         # "Garlic cloves", 10 of them, against 4 cloves.
         named = (item.get("name") or "").split()
-        if lot_dim == "count" and named \
-                and units.canonical_unit(named[-1]) == need_unit:
+        if lot_dim == "count" and named and (
+                units.canonical_unit(named[-1]) == need_unit
+                or need_unit == "head"
+                and food_resolve.singularize(named[-1].lower()) in _HEADS):
             return value
         return None   # a clove, a can, a "large": comparable unit-for-unit only
     if lot_dim == need_dim:
@@ -987,12 +1106,13 @@ def _lot_in_need_unit(item: dict, need_unit: str | None, grams_of,
 
 def _assess(need: _Need, lots: list[tuple], claimed: dict[int, float],
             loose: set[int], grams_of, heaviest=None,
-            unsure: frozenset[int] = frozenset()):
-    """``(state, short_by, missing_fraction)`` for one ingredient line.
+            unsure: dict[int, str] | None = None):
+    """``(state, short_by, missing_fraction, why)`` for one ingredient line;
+    ``why`` is ``(reason code, position)`` when it is ``unknown``.
 
     ``lots`` is ``[(position, item)]``; a position in ``unsure`` is on hand but
-    its amount is not evidence about this line (see ``rank_recipes``), so it is
-    never compared. ``claimed`` is this RECIPE's ledger —
+    its amount is not evidence about this line, for the reason given there (see
+    ``rank_recipes``), so it is never compared. ``claimed`` is this RECIPE's ledger —
     position -> the fraction of that lot earlier lines have already used — and
     is updated here, so a recipe that lists flour twice (200 g for the dough,
     50 g for dusting) is not told it has enough for each line separately out of
@@ -1006,12 +1126,13 @@ def _assess(need: _Need, lots: list[tuple], claimed: dict[int, float],
     any later one drawing on the same lot (``loose``).
     """
     need_qty, need_unit = need.qty, need.unit
+    unsure = unsure or {}
     if need_qty is None:
         # An amount was stated and is not one that can be used: no number,
         # not a usable one, or not the one the line's own text opens with. (A
         # line that states NO amount never reaches here: see ``rank_recipes``.)
-        return "unknown", None, 0.0
-    available, uncomparable, rough = [], False, need.at_most
+        return "unknown", None, 0.0, ("amount_unclear", None)
+    available, uncomparable, rough = [], [], need.at_most
     for pos, item in lots:
         whole = (None if pos in unsure else
                  _lot_in_need_unit(item, need_unit, grams_of, need.packed))
@@ -1019,7 +1140,7 @@ def _assess(need: _Need, lots: list[tuple], claimed: dict[int, float],
             whole = _lot_in_need_unit(item, need_unit, heaviest)
             rough = rough or whole is not None
         if whole is None:
-            uncomparable = True
+            uncomparable.append((pos, item))
         elif whole > 0:
             unclaimed = max(0.0, 1.0 - claimed.get(pos, 0.0))
             available.append((pos, whole, whole * unclaimed))
@@ -1035,13 +1156,64 @@ def _assess(need: _Need, lots: list[tuple], claimed: dict[int, float],
     if rough:
         loose.update(pos for pos, _, _ in available)
     if have >= need_qty * (1.0 - _SAME_AMOUNT):
-        return "enough", None, 0.0
-    if uncomparable or any(pos in loose for pos, _, _ in available):
-        # Some of it could not be counted, or was counted for less than it is,
-        # so the total is a floor, not a fact.
-        return "unknown", None, 0.0
+        return "enough", None, 0.0, None
+    # Some of it could not be counted, or was counted for less than it is, so
+    # the total is a floor, not a fact.
+    if uncomparable:
+        pos, item = uncomparable[0]
+        amount = item.get("baseQuantity") or _amount(item.get("quantity"))
+        return "unknown", None, 0.0, (
+            unsure.get(pos) or ("cannot_compare" if amount
+                                else "no_amount_in_edibl"), pos)
+    rough = [pos for pos, _, _ in available if pos in loose]
+    if rough:
+        return "unknown", None, 0.0, ("may_be_short", rough[0])
     missing = need_qty - have
-    return "short", max(round(missing, 3), 0.001), missing / need_qty
+    return "short", max(round(missing, 3), 0.001), missing / need_qty, None
+
+
+#: Why a line is ``unknown``: a code for a program, a sentence for a person.
+#: ``{lot}`` is the lot in the way, by the name its household gave it.
+_REASONS = {
+    "line_not_understood":
+        "myMeal can't read everything this line says, so it can't tell how "
+        "much it asks for.",
+    "amount_unclear":
+        "myMeal can't tell how much this line asks for.",
+    "linked_recipe_amount":
+        "This comes from a linked recipe, and myMeal can't tell how much of "
+        "that recipe is needed.",
+    "linked_recipe_empty":
+        "This links to a recipe that has no ingredients yet.",
+    "past_its_date":
+        "You have {lot}, but it is past its date.",
+    "which_food":
+        "You have {lot}, but myMeal can't tell which food it is. Choose its "
+        "food in Edibl.",
+    "may_not_match":
+        "You have {lot}, but myMeal can't tell if it is what this line means.",
+    "different_form":
+        "You have {lot}, but it may not be in the form this line means: "
+        "dried, cooked or ground, for example.",
+    "no_amount_in_edibl":
+        "You have {lot}, but Edibl has no exact amount for it.",
+    "cannot_compare":
+        "You have {lot}, but myMeal can't compare its amount with this "
+        "line's.",
+    "may_be_short":
+        "You have {lot}, but it may not be enough.",
+}
+#: How much of a lot's name a sentence repeats.
+_LOT_NAME_LEN = 80
+
+
+def _reason(code: str | None, lot: dict | None) -> tuple[str, str] | None:
+    if code is None:
+        return None
+    name = " ".join(str((lot or {}).get("name") or "").split())
+    if len(name) > _LOT_NAME_LEN:
+        name = name[:_LOT_NAME_LEN - 1].rstrip() + "…"
+    return code, _REASONS[code].format(lot=name)
 
 
 class _Verdict(NamedTuple):
@@ -1054,6 +1226,8 @@ class _Verdict(NamedTuple):
     short_by: float | None
     unit: str | None
     fraction: float
+    #: ``(code, sentence)`` for a line that is ``unknown``.
+    reason: tuple[str, str] | None = None
 
 
 #: A line whose amount nobody can know: a recipe with nothing written in it.
@@ -1064,7 +1238,7 @@ def _half(food: str):
     """One food of a pair, as the line it would be on its own."""
     return SimpleNamespace(
         display=food, quantity=0.0, unit=None, note="", qualifier="",
-        food=SimpleNamespace(name=food, aliases=_ALSO_CALLED.get(food, "")))
+        food=SimpleNamespace(name=food, aliases=""))
 
 
 def _both(line: _Verdict, halves: list[_Verdict]) -> _Verdict:
@@ -1081,7 +1255,8 @@ def _both(line: _Verdict, halves: list[_Verdict]) -> _Verdict:
         on_hand,
         None if not on_hand else "name" if "name" in names else "identity",
         state, "no_amount_required" if state == "enough" else None, None, None,
-        sum(half.fraction for half in halves) / len(halves))
+        sum(half.fraction for half in halves) / len(halves),
+        next(h.reason for h in halves if h.state == state))
 
 
 def rank_recipes(recipes: list, on_hand: list[dict],
@@ -1102,7 +1277,8 @@ def rank_recipes(recipes: list, on_hand: list[dict],
     Name and id break every remaining tie, so the same inputs always rank the
     same.
     """
-    names = _name_index(on_hand)
+    shelf = _shelf(on_hand)
+    names = _name_index(on_hand, shelf)
     identities = _identity_index(on_hand)
     stocked_keys = frozenset(key for key, _ in identities)
     # A lot past its date is still on the shelf — it counts as on hand, as it
@@ -1127,13 +1303,12 @@ def rank_recipes(recipes: list, on_hand: list[dict],
     weighed: dict[str, tuple[str, str] | None] = {}
     lot_names: dict[int, str] = {}
     # What each lot's own name says, read once however many lines match it.
-    lot_keys = [food_resolve.match_key(item["name"]) if isinstance(
-        item.get("name"), str) else "" for item in on_hand]
+    lot_keys = [_plain_key(item["name"]) for item in shelf]
     varieties: dict[int, frozenset[str]] = {}
 
     def variety(pos: int) -> frozenset[str]:
         if pos not in varieties:
-            varieties[pos] = _variety(on_hand[pos])
+            varieties[pos] = _variety(shelf[pos])
         return varieties[pos]
 
     def vouched_for(name: str, identity, by_identity, fresh) -> frozenset[int]:
@@ -1142,7 +1317,7 @@ def rank_recipes(recipes: list, on_hand: list[dict],
         # keyed to a food foodcore itself calls that.
         for pos in fresh:
             if pos not in lot_names:
-                lot_names[pos] = _lot_name(on_hand[pos])
+                lot_names[pos] = _lot_name(shelf[pos])
         folded = food_resolve.fold(name)
         keyed = bool(identity) and food_reference.is_a_name_of(name, identity[0])
         return frozenset(pos for pos in fresh if lot_names[pos] == folded
@@ -1170,9 +1345,20 @@ def rank_recipes(recipes: list, on_hand: list[dict],
     def judge(ing, need: _Need, claimed: dict[int, float],
               loose: set[int]) -> _Verdict:
         text = _food_text(ing)
-        identity = identity_to_match(text)
+        bare = _bare_food(text)
+        identity = identity_to_match(text) or identity_to_match(bare)
         by_identity = identities.get(identity, [])
-        positions = sorted(set(by_identity) | set(_name_matches(ing, names)))
+        dim, spoons = units.base_amount(need.qty, need.unit)
+        spoonful = dim == "volume" and spoons <= _A_FEW_SPOONS_ML
+        named = _named_food(need.words, need.stated, spoonful)
+        # "Salt and pepper", "1 tsp pepper": the jar, not the vegetable. (A
+        # line that names a colour means that colour.)
+        ground_pepper = bool(named) and named[1] == "pepper" and (
+            not need.stated or dim == "volume")
+        positions = sorted({
+            *by_identity, *_name_matches(ing, names),
+            *(p for key in _GROUND_PEPPERS if ground_pepper
+              for p in names.get(key, ()))})
         if not positions:
             # Not on hand at all: short by the whole amount, when there is one
             # to state for certain.
@@ -1180,6 +1366,13 @@ def rank_recipes(recipes: list, on_hand: list[dict],
                             round(need.qty, 3)
                             if need.qty and not need.at_most else None,
                             need.unit, 1.0)
+
+        def done(state, basis=None, short_by=None, fraction=0.0, why=None):
+            code, pos = why or (None, None)
+            return _Verdict(True, matched_on, state, basis, short_by,
+                            need.unit, fraction, _reason(
+                                code, None if pos is None else on_hand[pos]))
+
         # Only lots still in date are counted; when none is, the verdict below
         # is about the expired ones and says `unknown`.
         fresh = [p for p in positions if p not in expired]
@@ -1198,24 +1391,30 @@ def rank_recipes(recipes: list, on_hand: list[dict],
         # means. A note is part of the line ("100 g mushrooms", noted "dried")
         # and no part of what the key was looked up from: a state only the note
         # declares is asked of every lot, keyed or not.
-        named_states = food_reference.declared_states(text)
+        # A word that is no state of THIS food (dry wine, granulated sugar) is
+        # not one on either side.
+        said = _line_words(ing)
+        named_states = (food_reference.declared_states(text)
+                        - pantry_names.plain(text).dropped)
         states = named_states | food_reference.declared_states(
             " ".join(_beside_the_line(ing)))
-        unsure = frozenset(
-            p for p in fresh
+
+        def states_of(name):
+            return (food_reference.declared_states(name)
+                    - pantry_names.plain(name).dropped)
+
+        unsure = {
+            p: "different_form" for p in fresh
             if (p not in by_identity or states != named_states)
-            and (food_reference.declared_states(
-                    on_hand[p].get("name") or "") != states
-                 or states_of_its_key(on_hand[p]) - states))
+            and (states_of(shelf[p]["name"]) != states
+                 or states_of_its_key(on_hand[p]) - states)}
         # Which of those lots the line's own words are proved to name. All of
         # them when the lexicon lists the name; otherwise only the ones that
         # vouch for it; none when a word is left unexplained — and then nothing
         # below can say `enough`. The lot's words have to be accounted for too:
         # tonic water is on hand as water and is not the water a recipe asks
         # for, unless the recipe says "tonic" or the lot carries water's key.
-        dim, spoons = units.base_amount(need.qty, need.unit)
-        spoonful = dim == "volume" and spoons <= _A_FEW_SPOONS_ML
-        named = _named_food(need.words, need.stated, spoonful)
+        unground: frozenset[int] = frozenset()
         if named is None:
             proven = frozenset()
         else:
@@ -1226,31 +1425,49 @@ def rank_recipes(recipes: list, on_hand: list[dict],
                 # a line counts.)
                 called = _keys_of_food(ing, named[1]) | {food_resolve.match_key(
                     f"{named[1]} {units.pluralize_unit(need.unit, 2)}")}
+                if ground_pepper:
+                    called |= set(_GROUND_PEPPERS)
                 proven = frozenset(
                     p for p in fresh if p in by_identity
                     or lot_keys[p] in called)
             else:
                 proven = vouched_for(named[1], identity, by_identity, fresh)
-            said = _line_words(ing)
             # ("Cold butter, cubed" names no food foodcore knows. Butter does.)
             keyed = {*by_identity,
                      *identities.get(identity_to_match(named[1]), ())}
             proven = frozenset(p for p in proven if p in keyed
                                or variety(p) <= said)
-            if not need.stated and food_resolve.match_key(named[1]) == "pepper":
-                # Three peppers are a vegetable, and no pinch of pepper.
-                proven = frozenset(p for p in proven if (
-                    on_hand[p].get("baseQuantity") or {}).get("unit") != "count")
+            key = _plain_key(named[1])
+            if ground_pepper:
+                proven = frozenset(p for p in proven if _is_seasoning(shelf[p]))
+            elif key == "milk" and said & pantry_names.MILK_FAT:
+                proven = frozenset(p for p in proven if not (
+                    _letters(shelf[p]["name"]) & pantry_names.MILK_FAT) - said)
+            if "ground" in said and key not in _SEASONINGS \
+                    and not key.endswith(" mince"):
+                # A root is not a teaspoon of the powder.
+                unground = frozenset(
+                    p for p in proven if p not in by_identity and not
+                    _letters(shelf[p]["name"]) & {"ground", "powder"})
+                proven -= unground
 
-        def done(state, basis=None, short_by=None, fraction=0.0):
-            return _Verdict(True, matched_on, state, basis, short_by,
-                            need.unit, fraction)
+        def unproven(pos):
+            extra = variety(pos) - said
+            if extra and extra <= _WORKED | {"fresh"} or pos in unground:
+                return "different_form"
+            return "which_food" if extra else "may_not_match"
 
         if not proven:
             # Everything that matched is past its date — it is there, and
             # whether it is usable is not this module's to say — or the line,
             # or every lot, says something nobody here can read.
-            return done("unknown")
+            if not fresh:
+                return done("unknown", why=("past_its_date", positions[0]))
+            if named is None:
+                return done("unknown", why=("line_not_understood", None))
+            if need.stated and need.qty is None:
+                return done("unknown", why=("amount_unclear", None))
+            return done("unknown", why=(unproven(fresh[0]), fresh[0]))
         if not need.stated:
             # No amount asked for, so there is nothing to compare and nothing
             # to spend from the ledger: having the food — any lot that is not
@@ -1258,12 +1475,15 @@ def rank_recipes(recipes: list, on_hand: list[dict],
             held = {_holds_some(on_hand[p]) for p in proven}
             if True in held:
                 return done("enough", "no_amount_required")
-            return done("unknown") if None in held else done(
-                "short", fraction=1.0)
+            if None in held:
+                return done("unknown", why=("no_amount_in_edibl", next(
+                    p for p in proven if _holds_some(on_hand[p]) is None)))
+            return done("short", fraction=1.0)
 
         def grams_of(unit):
             # (A packed cup is looked up by the food's name without "packed".)
-            identity = identity_to_weigh(named[1] if need.packed else text)
+            identity = (identity_to_weigh(named[1]) if need.packed else
+                        identity_to_weigh(text) or identity_to_weigh(bare))
             if not identity:
                 return None
             weigh = (food_reference.packed_grams_for_key if need.packed
@@ -1271,16 +1491,18 @@ def rank_recipes(recipes: list, on_hand: list[dict],
             return weigh(unit, identity[0])
 
         heaviest = None
-        if spoonful and food_resolve.match_key(named[1]) in _SEASONINGS:
+        if spoonful and (key in _SEASONINGS or ground_pepper or
+                         key in _ALSO_FRESH and "ground" in said):
             def heaviest(unit):
                 return units.base_amount(1.0, unit)[1] * _HEAVIEST_SEASONING
         # A lot the words do not name is there, uncounted: what the others add
         # up to is then a floor, not a total.
-        state, short_by, fraction = _assess(
-            need, [(p, on_hand[p]) for p in fresh], claimed, loose, grams_of,
-            heaviest, unsure=unsure | (frozenset(fresh) - proven))
+        unsure |= {p: unproven(p) for p in fresh if p not in proven}
+        state, short_by, fraction, why = _assess(
+            need, [(p, shelf[p]) for p in fresh], claimed, loose, grams_of,
+            heaviest, unsure=unsure)
         return done(state, "compared" if state != "unknown" else None,
-                    short_by, fraction)
+                    short_by, fraction, why)
 
     scored = []
     for recipe in recipes:
@@ -1300,9 +1522,14 @@ def rank_recipes(recipes: list, on_hand: list[dict],
         judged = []
         for ing, mult in leaves:
             need = _need(ing, mult)
-            if guessed and getattr(ing, "recipe_id", recipe.id) != recipe.id:
+            guess = guessed and getattr(ing, "recipe_id", recipe.id) != recipe.id
+            if guess:
                 need = need._replace(qty=None)
             verdict = judge(ing, need, claimed, loose)
+            if guess and verdict.state == "unknown" \
+                    and verdict.reason[0] == "amount_unclear":
+                verdict = verdict._replace(
+                    reason=_reason("linked_recipe_amount", None))
             pair = None if need.stated else _pair(need.words)
             if pair and verdict.state != "enough":
                 # (`enough` already: a lot called "Salt and pepper".)
@@ -1312,7 +1539,8 @@ def rank_recipes(recipes: list, on_hand: list[dict],
                     for half in halves])
             judged.append((ing, verdict))
         judged += [(ing, judge(ing, _UNKNOWABLE, claimed, loose)._replace(
-            state="unknown", basis=None, short_by=None, fraction=0.0))
+            state="unknown", basis=None, short_by=None, fraction=0.0,
+            reason=_reason("linked_recipe_empty", None)))
             for ing in empty]
         verdicts = [verdict for _, verdict in judged]
         total = len(verdicts)
@@ -1339,6 +1567,8 @@ def rank_recipes(recipes: list, on_hand: list[dict],
                 "basis": v.basis,
                 "shortBy": ({"quantity": v.short_by, "unit": v.unit or ""}
                             if v.short_by is not None else None),
+                "reason": v.reason[0] if v.reason else None,
+                "reasonText": v.reason[1] if v.reason else None,
             } for ing, v in judged],
             "_shortfall": sum(v.fraction for v in verdicts),
         })

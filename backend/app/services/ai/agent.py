@@ -82,7 +82,9 @@ TOOLS = [
         "inventory (from Edibl) can make them. canMake is true only when every "
         "ingredient is on hand in a sufficient amount; a line whose quantity is "
         "'short' needs more (see shortBy) and 'unknown' means the amount could "
-        "not be checked — never describe an unknown as enough. A line that "
+        "not be checked — never describe an unknown as enough. Each unknown "
+        "line has a reasonText: tell the user that reason, because it says what "
+        "would settle it. A line that "
         "states no amount ('salt, to taste') is enough when the item is on hand "
         "(basis: no_amount_required).",
         "parameters": {"type": "object", "properties": {}},

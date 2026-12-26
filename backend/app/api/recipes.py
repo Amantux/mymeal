@@ -23,6 +23,9 @@ bp = Blueprint("recipes", __name__)
 
 #: RecipeIngredient.note's column width.
 _NOTE_LEN = 512
+_DISPLAY_LEN = 1000
+#: No amount anybody types is this long.
+_QUANTITY_LEN = 512
 _IMAGE_EXTS = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
 MAX_INGREDIENT_ROWS = 200  # cap rows so a payload can't spawn unbounded Unit/Food
 
@@ -205,61 +208,54 @@ def _owned_id(gid: str, model, raw):
     return rid if exists else None
 
 
-#: How a row's note carries an amount the quantity column cannot hold. A form of
-#: its own, always last, so the next save can tell it from the author's words
-#: and replace it. "What can I cook" cannot read it, which is the point.
-_GIVEN_QUANTITY = "[quantity: "
+#: An amount box holding words about the use, not an amount: "to taste".
+_NO_AMOUNT_RE = re.compile(r"(?:to|as|for|or|plus|if)\b|optional\b",
+                           re.IGNORECASE)
 
 
-def _keep_given_quantity(given, note: str, display: str,
-                         index: int) -> tuple[str, str]:
-    """``(note, display)`` for a row sent with the quantity `given`.
+def _say_quantity(row: dict, display: str, index: int) -> str:
+    """`display`, saying the quantity `row` was sent with as text.
 
-    Only a number fits in the column. A string that is anything more ("2
-    dozen", "2-3", "three", "1.000") goes in the note whole, where a person can
-    see it: with the rest dropped the row reads as two eggs, or as eggs with no
-    amount at all. Never in `display`, the author's own line — and not at all
-    when that line or the note already says it.
+    Only a number fits in the quantity column. A string that is anything more
+    ("2 dozen", "2-3", "three", "1.000") is kept where every other word of the
+    line is kept: in the line. With the rest of it dropped the row would read
+    as two eggs, or as eggs with no amount at all. A line that says it already
+    — the editor composes one that does — is left as it is, so saving it again
+    changes nothing.
 
-    A note written so by an earlier save is replaced by a new quantity, string
-    or number. An absent quantity, a 0, or the very number that was read out of
-    the string is what a client sends back when nobody touched it, and changes
-    nothing. (`display` can hold it because the editor composes the line from
-    the note.)
+    In front of the food, where an amount stands; behind a line that opens with
+    an amount of its own, where the two can be seen to disagree.
 
-    A note with no room for it refuses the save: an amount is not something to
+    A line with no room for it refuses the save: an amount is not something to
     lose quietly.
     """
     from ..services import units
 
+    given = row.get("quantity")
     text = given.strip() if isinstance(given, str) else ""
     # Before anything parses it: what cannot be kept is not worth reading, and
     # the parser is not built for a megabyte.
-    if len(text) > _NOTE_LEN:
+    if len(text) > _QUANTITY_LEN:
         _refuse_quantity(index)
-    more = bool(text) and not units.is_plain_number(text)
-    at = note.rfind(_GIVEN_QUANTITY) if note.rstrip().endswith("]") else -1
-    earlier = note[at:].rstrip()[:_NOTE_LEN] if at >= 0 else ""
-    if earlier:
-        number = units.parse_line(text)["qty"] if text else given
-        read_as = units.parse_line(earlier[len(_GIVEN_QUANTITY):-1])["qty"]
-        if more or (number and number != read_as):
-            display = display.replace(earlier, "").rstrip(" ,")
-            note, earlier = note[:at].rstrip(), ""
-    if more and not re.search(rf"(?<!\w){re.escape(text)}(?!\w)",
-                              f"{display}\n{note}", re.IGNORECASE):
-        earlier = f"{_GIVEN_QUANTITY}{text}]"
-        note = f"{note} {earlier}".strip()
-    if earlier and len(note) > _NOTE_LEN:
+    if not text or units.is_plain_number(text) or re.search(
+            rf"(?<!\w){re.escape(text)}(?!\w)", display, re.IGNORECASE):
+        return display
+    # (A row with no line is read from its fields, so the line has to hold them.)
+    display = display or " ".join(
+        str(row.get(part) or "") for part in ("unit", "food")).strip()
+    behind = (_NO_AMOUNT_RE.match(text)
+              or units.parse_line(display)["qty"] is not None)
+    display = (f"{display}, {text}" if behind and display
+               else f"{text} {display}".strip())
+    if len(display) > _DISPLAY_LEN:
         _refuse_quantity(index)
-    return note, display
+    return display
 
 
 def _refuse_quantity(index: int):
     refusal = jsonify({"error": (
-        f"Ingredient {index + 1}: the amount and the note together are "
-        f"longer than {_NOTE_LEN} characters, so the amount would be lost. "
-        "Shorten the note, or write the amount as a number.")})
+        f"Ingredient {index + 1}: the amount is too long to keep. "
+        "Shorten it, or write it as a number.")})
     refusal.status_code = 422
     abort(refusal)
 
@@ -283,7 +279,7 @@ def _set_ingredients(recipe: Recipe, rows):
     # of Unit/Food rows or overflow their columns (Unit.name 120, Food.name 255)
     # — a raw string from the AI parser would otherwise 500 on Postgres.
     for i, row in enumerate((rows or [])[:MAX_INGREDIENT_ROWS]):
-        display = str(row.get("display", ""))[:1000]
+        display = str(row.get("display", ""))[:_DISPLAY_LEN]
         qty = row.get("quantity")
         # The author declared this line to be PROSE ("a good knob of butter, for
         # finishing"). Every catalog write below is skipped for it, because
@@ -347,10 +343,14 @@ def _set_ingredients(recipe: Recipe, rows):
         # whole edit. Parse it the same way an ingredient line is parsed, and
         # fall back to 0 rather than failing the request — display is the source
         # of truth, so an unparseable amount costs scaling, not the ingredient.
-        note, display = _keep_given_quantity(row.get("quantity"),
-                                             str(row.get("note") or ""), display, i)
+        display = _say_quantity(row, display, i)
         if isinstance(qty, str):
-            qty = units.parse_line(qty)["qty"]
+            typed = units.parse_line(qty)
+            qty = typed["qty"]
+            # "500 g" in the amount box and nothing in the unit box is 500 g.
+            if typed["unit"] and not free_text and not ref_recipe_id \
+                    and not unit_id:
+                unit_id = _find_or_create_unit(gid, typed["unit"])
         try:
             qty = float(qty or 0)
         except (TypeError, ValueError):
@@ -362,7 +362,7 @@ def _set_ingredients(recipe: Recipe, rows):
                 # Clamped like display/unit/food above: an AI- or import-supplied
                 # value over the column width is a DataError -> 500 on Postgres
                 # that loses the whole recipe save.
-                note=note[:_NOTE_LEN],
+                note=str(row.get("note") or "")[:_NOTE_LEN],
                 qualifier=qualifier,
                 section=str(row.get("section") or "")[:255],
                 position=row.get("position", i),

@@ -367,12 +367,14 @@ SPOONFULS = [
     ("1/2 teaspoon kosher salt", [("Dishwasher salt", 900, "g")], UNKNOWN),
     ("3 tbsp curry powder", [("Curry powder", 900, "g")], UNKNOWN),
     ("30 g curry powder", [("Curry powder", 100, "ml")], UNKNOWN),
+    ("1 tsp pepper", [("Pepper", 900, "g")], ENOUGH),
+    ("1 tsp pepper", [("Peppers", 900, "g")], UNKNOWN),
+    ("1 tsp black pepper", [("White pepper", 900, "g")], ABSENT),
     # ...and of nothing that is not on the list
     ("1 tbsp cocoa powder", [("Cocoa powder", 900, "g")], UNKNOWN),
     ("1 tbsp ground ginger", [("Ginger", 900, "g")], UNKNOWN),
     ("1 tsp ground coriander", [("Coriander", 900, "g")], UNKNOWN),
-    ("1 tsp pepper", [("Pepper", 900, "g")], UNKNOWN),
-    ("1 tbsp extra virgin olive oil", [("Olive oil", 500, "ml")], UNKNOWN),
+    ("1 tbsp extra virgin olive oil", [("Olive oil", 500, "ml")], ENOUGH),
     # A packed cup weighs what no list here says it does.
     ("1 cup packed flour", [("Flour", 9, "cup")], UNKNOWN),
     ("100 g packed flour", [("Flour", 900, "g")], UNKNOWN),
@@ -486,7 +488,7 @@ PLAIN_AMOUNTS = [
     # A grade is not the plain thing when an AMOUNT is compared: a teaspoon of
     # kosher salt is half the salt a teaspoon of table salt is.
     ("100 g kosher salt", [("Salt", 500, "g")], UNKNOWN),
-    ("1 tbsp extra virgin olive oil", [("Olive oil", 500, "ml")], UNKNOWN),
+    ("1 tbsp extra virgin olive oil", [("Olive oil", 500, "ml")], ENOUGH),
     # Both lots match by name; only the one called what the line says counts.
     ("100 g kosher salt", [("Salt", 500, "g"), ("Kosher salt", 60, "g")], UNKNOWN),
     ("100 g kosher salt", [("Salt", 5, "g"), ("Kosher salt", 600, "g")], ENOUGH),
@@ -546,14 +548,11 @@ NO_AMOUNT = [
     ("softened butter, for the pan", HELD, HELD),
     ("flour, for dusting", HELD, HELD),
     ("plain flour, for dusting", HELD, HELD),
-    # Not on hand BY NAME against the plain pantry — the name rule this module
-    # has always had ("all-purpose flour" is plain flour, which is not the
-    # lot called "Flour"). Not this table's subject; pinned so it is seen.
-    ("all-purpose flour, for dusting", ABSENT, HELD),
+    ("all-purpose flour, for dusting", HELD, HELD),
     ("fresh parsley, to garnish", HELD, HELD),
     ("chopped parsley, for garnish", HELD, HELD),
-    ("fresh basil leaves", ABSENT, HELD),
-    ("basil leaves, to serve", ABSENT, HELD),
+    ("fresh basil leaves", HELD, HELD),
+    ("basil leaves, to serve", HELD, HELD),
     ("fresh coriander, to serve", HELD, HELD),
     ("lemon wedges, to serve", ABSENT, HELD),
     ("lime wedges, for serving", ABSENT, HELD),
@@ -563,7 +562,7 @@ NO_AMOUNT = [
     ("cold water", HELD, HELD),
     ("ice water, as needed", UNKNOWN, HELD),
     ("grated parmesan, to serve", HELD, HELD),
-    ("Parmesan cheese, for serving", ABSENT, HELD),
+    ("Parmesan cheese, for serving", HELD, HELD),
     ("sesame seeds, to garnish", HELD, HELD),
     ("red pepper flakes, to taste", HELD, HELD),
     ("chilli flakes", HELD, HELD),
@@ -577,9 +576,9 @@ NO_AMOUNT = [
     ("ground cinnamon, for dusting", HELD, HELD),
     ("nutmeg, freshly grated", HELD, HELD),
     ("fresh thyme", HELD, HELD),
-    ("bay leaf", ABSENT, HELD),
+    ("bay leaf", HELD, HELD),
     ("Salt to taste", HELD, HELD),
-    ("Pepper to taste", ABSENT, HELD),
+    ("Pepper to taste", HELD, HELD),
     ("olive oil for frying", HELD, HELD),
     ("parsley for garnish", HELD, HELD),
 ]

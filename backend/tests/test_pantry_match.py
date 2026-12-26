@@ -798,7 +798,10 @@ def test_a_food_the_lexicon_has_never_heard_of_counts_by_its_own_food_row():
     assert got["ingredients"][0] == {
         "ingredient": "2 punnets dragon fruit", "onHand": True,
         "matchedOn": "name", "quantity": "unknown", "basis": None,
-        "shortBy": None}
+        "shortBy": None,
+        "reason": "may_not_match",
+        "reasonText": "You have Dragon fruit, but myMeal can't tell if it is "
+                      "what this line means."}
 
 
 def test_a_food_only_foodcore_knows_is_vouched_for_by_its_foodcore_name():
@@ -812,7 +815,7 @@ def test_a_food_only_foodcore_knows_is_vouched_for_by_its_foodcore_name():
         "identity", "enough", "compared")
 
 
-@pytest.mark.parametrize("label", ["Teff (mix 50/50)", "Teff, organic"])
+@pytest.mark.parametrize("label", ["Teff (mix 50/50)", "Teff, sprouted"])
 def test_foodcores_name_vouches_for_the_keyed_lot_and_no_other(label):
     """The second lot matches by name, and is not called just "teff", a word
     nobody here can read. The first lot's key says nothing about it."""
@@ -1003,7 +1006,9 @@ def test_a_pantry_unit_is_never_read_through_the_recipe_unit_aliases():
 # --- no amount on the recipe side ---------------------------------------
 
 _NO_AMOUNT = {"onHand": True, "quantity": "enough",
-              "basis": "no_amount_required", "shortBy": None}
+              "basis": "no_amount_required", "shortBy": None,
+              "reason": None,
+              "reasonText": None}
 
 
 def test_a_line_with_no_amount_asks_only_that_the_food_be_there_by_name():
@@ -1288,7 +1293,9 @@ def test_a_line_with_no_amount_whose_food_is_not_on_hand_is_still_missing():
 
     assert got["ingredients"][1] == {
         "ingredient": "salt, to taste", "onHand": False, "matchedOn": None,
-        "quantity": "short", "basis": None, "shortBy": None}
+        "quantity": "short", "basis": None, "shortBy": None,
+        "reason": None,
+        "reasonText": None}
     assert (got["canMake"], got["missingCount"], got["shortCount"]) == (False, 1, 1)
     assert got["missing"] == ["salt, to taste"]
 
@@ -1322,7 +1329,9 @@ def test_the_same_recipe_with_an_amount_on_that_line_is_not_makeable():
 
     assert got["ingredients"][1] == {
         "ingredient": "5 g salt", "onHand": True, "matchedOn": "name",
-        "quantity": "unknown", "basis": None, "shortBy": None}
+        "quantity": "unknown", "basis": None, "shortBy": None,
+        "reason": "no_amount_in_edibl",
+        "reasonText": "You have Salt, but Edibl has no exact amount for it."}
     assert (got["canMake"], got["unknownCount"]) == (False, 1)
 
 
@@ -1444,7 +1453,7 @@ def _linked(line, quantity=0.0, unit=None, note=""):
     ("1.000 batches Dough", 1, "batch", ""),
     ("Dough", 1, "batch", "make double"),
     ("1 batch Dough", 1, "batch", "make double"),
-    ("Dough", 0, None, "[quantity: two]"),
+    ("Dough", 0, None, "two"),
     ("3 cups Dough", 0, None, ""),
     ("1 cup Dough", 1, None, ""),
     ("3 cups Dough", 1, "batch", ""),
@@ -1509,7 +1518,9 @@ def test_a_component_with_nothing_in_it_does_not_vanish(beside):
 
     assert got["ingredients"][-1] == {
         "ingredient": "1 batch Sauce", "onHand": False, "matchedOn": None,
-        "quantity": "unknown", "basis": None, "shortBy": None}
+        "quantity": "unknown", "basis": None, "shortBy": None,
+        "reason": "linked_recipe_empty",
+        "reasonText": "This links to a recipe that has no ingredients yet."}
     assert (got["canMake"], got["unknownCount"], got["shortCount"],
             got["missing"]) == (False, 1, 0, ["1 batch Sauce"])
     assert (got["totalCount"], got["haveCount"]) == (
@@ -1622,7 +1633,9 @@ def test_an_amount_scaled_past_what_a_float_holds_is_unknown_not_infinite():
 
     assert got["ingredients"][0] == {
         "ingredient": "1 g butter", "onHand": True, "matchedOn": "name",
-        "quantity": "unknown", "basis": None, "shortBy": None}
+        "quantity": "unknown", "basis": None, "shortBy": None,
+        "reason": "amount_unclear",
+        "reasonText": "myMeal can't tell how much this line asks for."}
 
 
 # ================================================ several lots, one supply

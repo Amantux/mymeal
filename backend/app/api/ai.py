@@ -658,8 +658,9 @@ def suggest():
     ``shortCount``, ``unknownCount`` and a per-line ``ingredients`` list —
     ``{ingredient, onHand, matchedOn: identity|name|null, quantity:
     enough|short|unknown, basis: compared|no_amount_required|null, shortBy:
-    {quantity, unit}|null}``. ``unknown`` means the amounts could not be
-    compared; it is never ``enough``. A line that states no amount is ``enough``
+    {quantity, unit}|null, reason, reasonText}``. ``unknown`` means the amounts could not be
+    compared; it is never ``enough``, and ``reason`` (a short code) and
+    ``reasonText`` (a sentence for the user) say why. A line that states no amount is ``enough``
     when the food is on hand, and says so in ``basis``. See
     ``services.inventory``.
 
