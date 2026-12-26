@@ -4,6 +4,13 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
+## 1.2.76
+
+- **The Shopping page shows your lists again.** Since October it said "No shopping
+  lists" when you opened it, even when there were some. Nothing was lost: what you
+  added is still on them. If you pressed "New list" to get them back, you may have
+  a few empty lists to delete.
+
 ## 1.2.75
 
 - **Allergy fix.** An ingredient written in another alphabet, such as "牛奶" or
