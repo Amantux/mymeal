@@ -138,11 +138,18 @@ any amount, `basis: "assumed"`. So is a choice with water on one side ("water or
 stock"); with no stock on hand its `reasonText` says that it would be made with
 water, and Home Assistant, the MCP tool and the assistant repeat that. Every word has to be on a closed list, as everywhere else: coconut,
 tonic, sparkling, mineral and rose water, water kept from cooking, water by the
-bottle and ice are not it, nor is a line with anything else to buy on it. It is
+bottle and ice are not it, nor is a line with anything else to buy on it. Once
+the line says what the water is for, a second number, a food after a comma, or
+one it is to cook ("water to cook lentils") is that something else; only "for the
+pasta" is not. When in doubt it is listed, in the line's own words: an extra line
+costs nothing, a missing one a trip to the shop. It is
 *not* on hand: `haveCount`, `coverage` and `missing` are about the pantry and
 report it as they always have, so `canMake` can now be true with a coverage
-below 1. Shopping lists do not read any of this; a recipe's water goes on them,
-as before.
+below 1. Nor is there any to buy: a shopping list built from a recipe or a plan,
+and the plan Edibl is told of, leave such a line out ("water or stock" stays:
+somebody may want the stock). The assistant and the MCP tool leave it out of a
+list too, unless told that the person asked for it by name. What a person adds
+by hand is kept, and the recipe shows its line as ever.
 
 **Every `unknown` says why.** A code for programs, and a sentence that names the
 lot and, where there is one, the thing to do. The matcher writes it once; the
@@ -365,6 +372,20 @@ expansion replaced it with nothing, and the recipe around it looked complete.
   labelled with (sundried, precooked, microwave, leftover, roast, baked,
   pickled, crystallised, dry) — read only when two names are compared, because
   in the seam's list they would stop `grams_per` weighing "1 cup dry lentils";
+- a food kept fresh and dried under one name (`pantry_names.another_form`),
+  whether the lot was matched by name or by key. Where the plain name always
+  means the dried one (pasta and its shapes, egg and rice noodles, breadcrumbs,
+  bay leaves, mixed herbs), it counts as saying "dried". Where it does not say
+  (herbs, yeast, other noodles, filled pasta, dates, figs, tuna...), a line that
+  names a form needs a lot that names the same one, and a line that names none
+  needs a lot that names none — or a fresh one, for a line that is chopped, torn
+  or by the bunch. The lot says it with its name, by being counted in bunches,
+  or, for "dried" only, with its key: foodcore keys any "Thyme" to the fresh
+  one, so that word is nobody's. Oregano, thyme, sage, rosemary and marjoram are
+  the exception: their plain name is near enough for a line that says "dried",
+  unless the name or the unit says bunch, sprig, chilled, living, potted or
+  plant, which is fresh, or pot, which may be either. Every other plain name
+  means the fresh food;
 - a lot matched **by name** whose name is silent and whose *key* is not: a lot
   called "Rice" and keyed, in this snapshot, to "Rice, white, long-grain,
   cooked" is not 200 g of the rice the line means. The key is not a veto (see

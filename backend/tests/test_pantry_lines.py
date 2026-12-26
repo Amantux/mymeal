@@ -124,11 +124,12 @@ def test_a_line_that_asks_for_no_amount(written, plain, exact):
 def test_how_many_no_amount_lines_are_still_held_back():
     """The number to watch. It was 31 and 28 of 62 before a line could be read
     as naming a lot or a grade of a food; a rule that is safe and useless
-    would send it back up."""
+    would send it back up. (Four of the ten ask for a fresh herb, of a pantry
+    with a jar of "Parsley" that may be dried.)"""
     plain = sum(verdict is not corpus.HELD for _, verdict, _ in corpus.NO_AMOUNT)
     exact = sum(verdict is not corpus.HELD for _, _, verdict in corpus.NO_AMOUNT)
 
-    assert (len(corpus.NO_AMOUNT), plain, exact) == (62, 6, 0)
+    assert (len(corpus.NO_AMOUNT), plain, exact) == (62, 10, 0)
 
 
 def test_the_table_is_big_enough_to_mean_something():

@@ -144,7 +144,8 @@ def parse_tandoor(data: dict) -> dict:
             if note and display:
                 display = f"{display}, {note}"
             if display:
-                ingredients.append({"display": display})
+                # Kept apart too: "1 cup rice, milk" alone reads as rice milk.
+                ingredients.append({"display": display, "note": note})
         text = str(step.get("instruction") or "").strip()
         if text:
             steps.append({"title": str(step.get("name") or "").strip()[:120],
@@ -167,10 +168,12 @@ def parse_mealie(data: dict) -> dict:
     """Mealie's per-recipe JSON (schema-org-ish, ingredients as objects)."""
     ingredients = []
     for ing in data.get("recipeIngredient") or []:
+        note = ""
         if isinstance(ing, str):
             display = ing.strip()
         elif isinstance(ing, dict):
             # display/originalText carry the human line; fall back to parts.
+            note = str(ing.get("note") or "").strip()
             display = str(ing.get("display") or ing.get("originalText") or "").strip()
             if not display:
                 qty = ing.get("quantity") or ""
@@ -178,14 +181,13 @@ def parse_mealie(data: dict) -> dict:
                     ing.get("unit"), dict) else str(ing.get("unit") or "")
                 food = ((ing.get("food") or {}).get("name") or "") if isinstance(
                     ing.get("food"), dict) else str(ing.get("food") or "")
-                note = str(ing.get("note") or "").strip()
                 display = " ".join(str(p).strip() for p in (qty, unit, food) if p).strip()
                 if note:
                     display = f"{display}, {note}" if display else note
         else:
             continue
         if display:
-            ingredients.append({"display": display})
+            ingredients.append({"display": display, "note": note})
     steps = []
     for st in data.get("recipeInstructions") or []:
         text = (st.get("text") if isinstance(st, dict) else str(st or "")) or ""

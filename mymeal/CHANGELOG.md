@@ -4,7 +4,7 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
-## 1.2.81
+## 1.2.83
 
 - **"What can I cook" reads more of the ways recipes write amounts**, so more
   recipes count as something you can make:
@@ -19,6 +19,59 @@ whether to hit Update — not for developers reading a diff.
     dried", "tails left on".
 - When a recipe gives a weight beside a cup, "1 cup (110 g) oats", that weight is
   what counts.
+
+## 1.2.80
+
+- **"What can I cook" tells fresh from dried.** Dried pasta no longer counts for
+  a recipe that wants fresh pasta, nor packet breadcrumbs for fresh ones. When a
+  jar just says "Thyme" and the recipe asks for fresh thyme, myMeal says that it
+  cannot tell. To settle it, name the item "Fresh thyme" or "Dried thyme" in
+  Edibl. For *dried* oregano, thyme, sage, rosemary or marjoram, the plain name
+  is enough, unless you keep it as a bunch, a plant or a pot.
+- **Tap water stays off your shopping list**, whether it comes from a recipe, a
+  meal plan or the assistant. The recipe still shows it, and water you add
+  yourself stays. Sparkling, coconut, rose and orange blossom water, and ice,
+  are still listed, now under their own names instead of just "water".
+- "Ice water" and "ice-cold water" in a recipe count as tap water.
+- A line with water and also something to buy, such as "500 ml water to boil 200 g
+  pasta", stays on the list whole. So does water with a note such as "for cooking,
+  rice".
+- "1 bottle of water" is listed as "water", not as "of water".
+- "What can I cook" names a missing ingredient in full, also when "vegan" stands
+  only in its note or in the food you chose for it, so that the assistant does not
+  put plain butter on your list.
+- "Water to cook pasta" with "gluten-free" beside it keeps that word on the
+  shopping list and in what Edibl is told. "Water, sugar" is no longer listed as
+  "sugar water".
+
+## 1.2.79
+
+- **Allergy fix.** "Vegan butter" in a recipe went on the shopping list as
+  "butter", "soya milk" as "milk", and both were added up with the ordinary one.
+  The list now shortens a food's name only when it knows that every word it
+  leaves out is harmless, such as "large", "chopped" or "Greek".
+  Any other word stays, also one it has never seen, and the item gets a line of
+  its own. It does not matter whether the recipe says it in the line, in
+  brackets, as the variety or in the note. The same goes for what Edibl is told.
+  Lists you already made are not changed: check them, or build them again.
+- You may see a few more lines than before: basmati rice, dried thyme and pork
+  sausages are no longer listed as rice, thyme and sausage, and "salt and
+  pepper" is no longer listed as pepper alone.
+- The Shopping page puts a space between the amount and the food again.
+
+## 1.2.78
+
+- The closed "What this contains" panel names every allergen that was found, and
+  also those that may be there: "Contains wheat · May contain milk · Not
+  gluten-free".
+- A note that another app keeps beside an ingredient, such as "cooked in milk"
+  beside "1 cup rice", now counts for allergens and diets.
+- So does a note typed in myMeal's own editor, or imported from Tandoor or
+  Mealie. "1 cup rice" with the note "milk" was read as rice milk, and "200 g
+  butter" with the note "beans" as butter beans; both now say they contain milk.
+- A note such as "not gluten-free" or "serve with vegan mayo" no longer turns
+  "contains" into "may contain". Only a note that is the claim itself does, such
+  as "gluten-free" or "certified vegan".
 
 ## 1.2.77
 

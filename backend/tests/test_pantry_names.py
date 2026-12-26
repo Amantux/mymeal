@@ -2,7 +2,7 @@
 import pytest
 from test_pantry_match import _Recipe, count, grams, lot
 
-from app.services import food_resolve, inventory, pantry_names
+from app.services import food_reference, food_resolve, inventory, pantry_names
 
 
 def _line(text, stock, **row):
@@ -347,3 +347,143 @@ def test_remembering_a_name_changes_no_answer():
             assert {n: function(n) for n in names} == {
                 n: function.__wrapped__(n) for n in names}
         assert function.cache_info().maxsize    # a pantry is user input
+
+
+# --- fresh and dried --------------------------------------------------------
+
+@pytest.mark.parametrize("text, on_shelf", [
+    # the plain name always means the dried one
+    ("300g pasta", "Pasta"), ("300g dried pasta", "Pasta"),
+    ("300g dry pasta", "Pasta"), ("300g pasta", "Dried pasta"),
+    ("300g pappardelle", "Dried pappardelle"), ("2 bay leaves", "Bay leaves"),
+    ("100g dried breadcrumbs", "Breadcrumbs"),
+    ("300g fresh tagliatelle", "Fresh tagliatelle"),
+    # ...or the fresh one
+    ("200g fresh spinach", "Spinach"), ("200g spinach", "Fresh spinach"),
+    ("200g fresh mushrooms", "Mushrooms"), ("20g fresh ginger", "Ginger"),
+    ("2 fresh red chillies", "Red chillies"),
+    ("200g fresh red currants", "Red currants"),
+    # neither the line nor the jar says
+    ("10g thyme", "Thyme"), ("10g basil, chopped", "Basil"),
+    # what is done to it does
+    ("10g basil, torn", "Fresh basil"),
+    ("10g freshly chopped coriander", "Fresh coriander"),
+    ("200ml dry white wine", "White wine"),
+])
+def test_the_same_form_by_name(text, on_shelf):
+    unit = {"200ml": "ml", "2": "count"}.get(text.split()[0], "g")
+
+    assert _line(text, [_lot(on_shelf, unit=unit)])["quantity"] == "enough"
+
+
+@pytest.mark.parametrize(
+    "herb", ["oregano", "thyme", "sage", "rosemary", "marjoram"])
+def test_the_plain_name_of_a_herb_is_the_jar_unless_it_is_a_bunch(herb):
+    jar, key = _lot(herb.title()), food_reference.food_identity(herb)
+    keyed = {**jar, **({"foodIdentity": {
+        "foodKey": key[0], "datasetVersion": key[1]}} if key else {})}
+
+    for line in (f"a pinch of dried {herb}", f"10g dried {herb}"):
+        for plain in (jar, keyed):
+            assert _line(line, [plain])["quantity"] == "enough"
+        for other in (_lot(herb.title(), 1, "bunch"), _lot(f"Fresh {herb}"),
+                      _lot(f"Frozen {herb}")):
+            assert _line(line, [other])["quantity"] != "enough"
+    assert _line(f"10g fresh {herb}", [jar])["quantity"] == "unknown"
+    assert _line(f"10g dried {herb}",
+                 [_lot(f"Cooked {herb}")])["quantity"] == "unknown"
+
+
+@pytest.mark.parametrize(
+    "herb", ["Oregano", "Thyme", "Sage", "Rosemary", "Marjoram"])
+@pytest.mark.parametrize("name, unit", [
+    ("Bunch of {}", "g"), ("{} (bunch)", "g"), ("Bunches of {}", "g"),
+    ("Sprig of {}", "g"), ("{} (sprigs)", "g"), ("Chilled {}", "g"),
+    ("Living {}", "g"), ("Potted {}", "g"), ("{} (plant)", "g"),
+    ("{} (pot)", "g"), ("{}", "bunch"), ("{}", "bunches"), ("{}", "sprig"),
+    ("{}", "sprigs"), ("{}", "plant"), ("{}", "pot"), ("{}", "pots"),
+])
+@pytest.mark.parametrize("keyed", [False, True])
+def test_a_herb_that_was_not_dried_is_no_dried_herb(herb, name, unit, keyed):
+    held = _lot(name.format(herb), unit=unit)
+    key = food_reference.food_identity(herb) if keyed else None
+    if key:
+        held["foodIdentity"] = {"foodKey": key[0], "datasetVersion": key[1]}
+
+    for line in (f"1 tsp dried {herb}", f"a pinch of dried {herb}"):
+        got = _line(line.lower(), [held])
+        assert (got["onHand"], got["quantity"]) == (True, "unknown")
+
+
+@pytest.mark.parametrize("name, quantity", [
+    ("Bunch of thyme", "enough"), ("Chilled thyme", "enough"),
+    ("Thyme (pot)", "unknown"), ("Dried thyme (bunch)", "unknown")])
+def test_and_is_a_fresh_one_unless_it_is_a_pot(name, quantity):
+    assert _line("10g fresh thyme", [_lot(name)])["quantity"] == quantity
+
+
+@pytest.mark.parametrize("text, on_shelf", [
+    ("300g fresh pasta", "Pasta"), ("300g pasta", "Fresh pasta"),
+    ("300g fresh egg tagliatelle", "Egg tagliatelle"),
+    ("100g fresh breadcrumbs", "Breadcrumbs"),
+    ("100g breadcrumbs", "Fresh breadcrumbs"),
+    ("20g fresh yeast", "Yeast"), ("7g dried yeast", "Yeast"),
+    ("7g yeast", "Fresh yeast"), ("7g yeast", "Dried yeast"),
+    ("10g fresh thyme", "Thyme"), ("10g dried basil", "Basil"),
+    ("10g thyme", "Fresh thyme"), ("10g thyme", "Dried thyme"),
+    ("10g freshly chopped coriander", "Coriander"),
+    ("200g fresh udon noodles", "Udon noodles"),
+    ("200g fresh ravioli", "Ravioli"), ("100g fresh figs", "Figs"),
+    ("200g fresh tuna", "Tuna"),
+    ("fresh parsley, to garnish", "Parsley"),
+])
+@pytest.mark.parametrize("keyed", [False, True])
+def test_another_form_or_a_jar_that_does_not_say(text, on_shelf, keyed):
+    made = _lot(on_shelf)
+    identity = food_reference.food_identity(on_shelf) if keyed else None
+    if identity:
+        made["foodIdentity"] = {"foodKey": identity[0],
+                                "datasetVersion": identity[1]}
+
+    got = _line(text, [made])
+
+    assert (got["onHand"], got["quantity"]) == (True, "unknown")
+
+
+def test_a_note_says_the_form_too():
+    assert _line("10g thyme", [_lot("Thyme")], note="fresh")["reason"] \
+        == "different_form"
+
+
+def test_either_form_will_do_for_a_line_that_names_both():
+    assert not pantry_names.another_form(
+        "thyme", frozenset({"thyme", "fresh", "dried"}), "Thyme", frozenset())
+
+
+def test_a_bunch_is_fresh():
+    bunch = _lot("Coriander", 2, "bunch")
+
+    assert _line("fresh coriander, to serve", [bunch])["quantity"] == "enough"
+    assert _line("1 bunch fresh coriander", [bunch])["quantity"] == "enough"
+
+
+def test_the_food_somebody_chose_says_that_a_jar_is_dried():
+    """foodcore takes a plain "Thyme" for the fresh one, so "dried" is a
+    person's word and "fresh" is nobody's."""
+    keys = {form: food_reference.food_identity(f"{form} thyme")
+            for form in ("dried", "fresh")}
+    jars = {form: {**_lot("Thyme"), "foodIdentity": {
+        "foodKey": key, "datasetVersion": version}}
+        for form, (key, version) in keys.items()}
+
+    assert _line("10g dried thyme", [jars["dried"]])["quantity"] == "enough"
+    assert _line("10g fresh thyme", [jars["dried"]])["quantity"] == "unknown"
+    assert _line("10g fresh thyme", [jars["fresh"]])["quantity"] == "unknown"
+
+
+def test_a_jar_that_says_dried_is_dried_whatever_food_it_is_keyed_to():
+    key, version = food_reference.food_identity("thyme")
+    jar = {**_lot("Dried thyme"),
+           "foodIdentity": {"foodKey": key, "datasetVersion": version}}
+
+    assert _line("10g thyme", [jar])["quantity"] == "unknown"
