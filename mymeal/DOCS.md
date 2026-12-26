@@ -133,7 +133,9 @@ provider status but does not edit it):
   put in `MYMEAL_OLLAMA_HOST`.)
 - **`claude`** / **`openai`** — better quality, but recipe text and your
   question are sent to that provider. Requires an API key (`MYMEAL_ANTHROPIC_API_KEY`
-  / `MYMEAL_OPENAI_API_KEY`) and costs money per request.
+  / `MYMEAL_OPENAI_API_KEY`) and costs money per request. OpenAI uses `gpt-6-luna`
+  unless you choose another model. OpenAI shuts `gpt-4o-mini`, `gpt-4o`, `gpt-4.1` and
+  `gpt-4.1-mini` down on 14 January 2027.
 
 Recipe import tries the page's embedded structured data **first** and only falls
 back to the AI when a site doesn't publish any — so most imports cost nothing

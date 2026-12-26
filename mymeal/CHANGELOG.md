@@ -4,6 +4,17 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
+## 1.2.76
+
+- **OpenAI shuts down `gpt-4o-mini` on 14 January 2027, so myMeal now uses `gpt-6-luna`.**
+  It costs less per token. OpenAI also shuts down `gpt-4o`, `gpt-4.1` and `gpt-4.1-mini`
+  that day.
+- **Do you use OpenAI? Look at Settings → AI provider → Model.** myMeal keeps a saved
+  model, and the old default was saved with it whenever you saved that form. If the model
+  is one of these four, a warning shows beside it: choose `gpt-6-luna` before that date.
+- When an AI service says it has no such model, myMeal now tells you so, and which setting
+  to change.
+
 ## 1.2.74
 
 Build-only republish; no user-visible change.
