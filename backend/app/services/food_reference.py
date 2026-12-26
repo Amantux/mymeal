@@ -2067,7 +2067,7 @@ def _said_in(note: str, text: str) -> bool:
     edge = (r"(?<!\w)", r"(?!\w)") if " " in note else (
         r"(?:^|[,;()\[\]–—])\s*", r"\s*(?:$|[.,;()\[\]–—])")
     return bool(re.search(edge[0] + re.escape(note) + edge[1],
-                          " ".join(text.split()), re.IGNORECASE))
+                          text, re.IGNORECASE))
 
 
 def noted_lines(text: str, note: str, optional: bool = False,
@@ -2089,18 +2089,19 @@ def noted_lines(text: str, note: str, optional: bool = False,
 
     A line with `components` is one linked to a recipe. Foodcore does not ask
     whether it could read such a line, so a note is a component of its own."""
-    # (Each line of a note is a note: "coconut", "milk" is not coconut milk.)
+    # (Each line of a note is a note: "coconut", "milk" is not coconut milk.
+    # And a gap stays one: "rice  milk" is two foods, "rice milk" is one.)
     notes = [part for part in (
-        " ".join(line.split()).strip(" ,;.()") for line in note.splitlines())
+        line.strip("\t ,;.()") for line in note.splitlines())
         if part]
     whole = SafetyLine(text=text, optional=optional, components=components)
     if not notes:
         return (whole,)
     unsaid = [part for part in notes if not _said_in(part, text)]
-    own = " ".join(text.split()).rstrip(" ,;.")
+    own = text.rstrip("\t ,;.")
     for part in reversed(notes):
         if own.lower().endswith(f", {part.lower()}"):
-            own = own[:-len(part) - 2].rstrip(" ,;.") or own
+            own = own[:-len(part) - 2].rstrip("\t ,;.") or own
     shown = ", ".join((text, *unsaid))
     claim = _IS_A_CLAIM_RE.fullmatch(", ".join(notes))
     apart = ", with ".join((own, *notes))

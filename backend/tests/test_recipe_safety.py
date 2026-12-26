@@ -802,15 +802,18 @@ _EDITOR_SENT = json.loads((pathlib.Path(__file__).parent / "fixtures"
                            / "editor_notes.json").read_text())["sent"]
 
 
-@pytest.mark.parametrize("row, contains", [
-    pytest.param(row, contains, id=row["display"]) for row, contains in zip(
-        _EDITOR_SENT, (["Milk"], ["Milk"], ["Milk"], ["Wheat"]), strict=True)])
-def test_a_note_typed_in_the_editor_is_screened(auth_client, row, contains):
+@pytest.mark.parametrize("row, contains, full", [
+    pytest.param(row, *expected, id=row["display"]) for row, expected in zip(
+        _EDITOR_SENT, (
+            ("Milk", True),
+            # foodcore 0.3.2 will not say what "butter, beans" is
+            ("Milk", False), ("Milk", True), ("Wheat", True)), strict=True)])
+def test_a_note_typed_in_the_editor_is_screened(auth_client, row, contains, full):
     body, tags = _screened(auth_client, [row])
 
-    assert set(contains) <= set(tags["contains"])
+    assert contains in tags["contains"]
     assert [c["ingredient"] for c in body["coverage"]] == [row["display"]]
-    assert body["fullyScreened"] is True
+    assert body["fullyScreened"] is full
 
 
 def test_a_note_that_is_only_part_of_what_the_line_says(auth_client):
@@ -822,7 +825,8 @@ def test_a_note_that_is_only_part_of_what_the_line_says(auth_client):
 @pytest.mark.parametrize("display, note", [
     ("2 cups flour, sifted", "sifted"), ("2 cups flour, plain", "plain"),
     ("1 onion, finely chopped", "finely chopped"),
-    ("200 g pasta, cooked", "cooked"), ("4 tomatoes, to serve", "to serve")])
+    ("200 g pasta, cooked", "cooked"), ("2 tsp cream of tartar", "of tartar"),
+    ("4 tomatoes, to serve", "to serve")])
 def test_a_harmless_note_said_twice_adds_no_warning(auth_client, display, note):
     alone, _ = _with_note(auth_client, display, "")
     body, _ = _with_note(auth_client, display, note)
@@ -838,6 +842,19 @@ def test_each_line_of_a_note_is_a_note(auth_client, line):
 
     assert _by_key(body["allergens"], "milk")["state"] == "contains"
     assert body["coverage"][0]["ingredient"] == f"{line}, coconut, milk"
+
+
+@pytest.mark.parametrize("gap", ["  ", "\t", " \t ", ", "])
+@pytest.mark.parametrize("line", ["1 tsp salt", "1 tsp salt, {}"])
+def test_a_note_keeps_its_gaps(auth_client, gap, line):
+    """"rice  milk" is two foods, and "rice milk" is one without any milk."""
+    note = f"rice{gap}milk"
+    body, _ = _with_note(auth_client, line.format(note), note)
+    one, _ = _with_note(auth_client, "1 tsp salt", "rice milk")
+
+    assert _by_key(body["allergens"], "milk")["state"] == "unknown"
+    assert _by_key(one["allergens"], "milk")["state"] == (
+        "no_known_ingredient_identified")
 
 
 @pytest.mark.parametrize("said_in_line", [False, True])
@@ -976,8 +993,8 @@ def test_nor_when_foodcore_reads_across_the_joining_word(monkeypatch):
         for row in lines]))
     assert [[row.read_as for row in fr.noted_lines(*pair)][1:]
             for pair in (("1 cup rice", "milk"), ("200 g butter", "beans"),
-                         ("1 cup rice", "rinsed"))] == [
-        ["milk"], ["200 g butter", "beans"], []]
+                         ("1 cup rice", "flour"), ("1 cup rice", "rinsed"))
+            ] == [["milk"], ["200 g butter"], ["1 cup rice", "flour"], []]
 
 
 def test_nobody_reads_the_joining_word(auth_client):
@@ -1002,7 +1019,7 @@ def test_a_note_with_milk_rules_out_the_diets_too(auth_client):
 
 @pytest.mark.parametrize("display, note", [
     ("1 cup rice, cooked in milk", "cooked in milk"),
-    ("1 cup rice (cooked in milk)", "Cooked in  milk."),
+    ("1 cup rice (cooked in milk)", " Cooked in milk."),
     ("1 cup rice cooked in milk", "cooked in milk"),
     ("2 cups flour, sifted", "sifted"),
     ("2 cups flour (sifted), level", "sifted"),
