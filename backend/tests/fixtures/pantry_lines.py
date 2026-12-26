@@ -770,9 +770,16 @@ ROWS = [
      [("Eggs", 2, "dozen")], UNKNOWN),
     ({"display": "2 dozens of eggs", "quantity": 2, "unit": "dozen"},
      [("Eggs", 2, "dozen")], ENOUGH),
+    # "washed and dried" in the note is not "dried"
+    ({"display": "200 g mushrooms", "note": "washed and dried"},
+     [("Dried mushrooms", 9000, "g")], UNKNOWN),
+    ({"display": "200 g spinach", "note": "washed and dried"},
+     [("Spinach", 200, "g")], ENOUGH),
     # "200g/7oz" is stored as 200 of nothing, or by a client that read it, of g
     ({"display": "200g/7oz butter", "quantity": 200, "unit": "g"},
      [("Butter", 199, "g")], SHORT),
+    ({"display": "200g/7oz butter", "quantity": 200, "unit": "kg"},
+     [("Butter", 9000, "g")], UNKNOWN),
     ({"display": "200g/7oz butter", "quantity": 400, "unit": None},
      [("Butter", 9000, "g")], UNKNOWN),
     ({"display": "200g/7oz butter", "quantity": 7, "unit": "oz"},
