@@ -426,8 +426,8 @@ ingredients is now counted, and missing. `canMake`,
   when a mass↔volume pair turns up. Names are remembered between
   recipes and requests (`lru_cache`, bounded). Measured warm on the shipped
   dataset, in one run on a busy machine: 500 recipes (4,958 distinct lines)
-  against 500 lots, PERFA; 100 recipes against 540 lots with 531 distinct keys,
-  PERFB. The first request after a start costs about twice that.
+  against 500 lots, 1.9 s (`main`: 2.2 s); 100 recipes against 540 lots with 531 distinct keys,
+  0.4 s (0.5 s). The first large request after a start takes about 4 s (2 to 3 s on `main`).
 - **−** Identity is narrower than a cook would like (see above), and the name
   rule still treats a variety as the same food: "vegan butter" against a lot
   *named* "Butter" is a name match, as it always was, though its amount is not
