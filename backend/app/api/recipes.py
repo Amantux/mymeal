@@ -6,7 +6,7 @@ import secrets
 from urllib.parse import urljoin
 
 import httpx
-from flask import Blueprint, request, jsonify, abort, current_app, make_response, send_file
+from flask import Blueprint, request, jsonify, abort, current_app, send_file
 from sqlalchemy.orm import selectinload
 
 from werkzeug.utils import safe_join
@@ -256,10 +256,12 @@ def _keep_given_quantity(given, note: str, display: str,
 
 
 def _refuse_quantity(index: int):
-    abort(make_response(jsonify({"error": (
+    refusal = jsonify({"error": (
         f"Ingredient {index + 1}: the amount and the note together are "
         f"longer than {_NOTE_LEN} characters, so the amount would be lost. "
-        "Shorten the note, or write the amount as a number.")}), 422))
+        "Shorten the note, or write the amount as a number.")})
+    refusal.status_code = 422
+    abort(refusal)
 
 
 def _set_ingredients(recipe: Recipe, rows):
