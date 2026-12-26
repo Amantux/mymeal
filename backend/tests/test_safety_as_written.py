@@ -108,3 +108,17 @@ def test_a_verdict_is_never_kept_so_an_update_screens_again(auth_client, monkeyp
     real = fr.screen_lines
     monkeypatch.setattr(fr, "screen_lines", lambda lines: real(["2 cups water"]))
     assert wheat() == (_NONE, False)
+
+
+@pytest.mark.parametrize("sent, kept", [
+    ({"food": "rice, milk"}, "rice, milk"), ({"food": "rice\tmilk"}, "rice\tmilk"),
+    ({"food": "rice  milk"}, "rice  milk"),
+    ({"quantity": 1.5, "unit": "cups", "food": "butter, beans"}, "1 1/2 cups butter, beans"),
+])
+def test_a_food_sent_without_a_line_loses_no_second_food(auth_client, sent, kept):
+    """A food's name holds neither a comma nor a gap: "rice, milk" was saved as
+    rice, and the milk was gone from the recipe and from the panel."""
+    recipe = auth_client.post(
+        "/api/v1/recipes", json={"name": "R", "ingredients": [sent]}).get_json()
+    assert recipe["ingredients"][0]["stored"]["display"] == kept
+    assert _by_key(_safety(auth_client, recipe["id"])["allergens"], "milk")["state"] == _SOME

@@ -18,6 +18,8 @@ whether to hit Update — not for developers reading a diff.
 - You do not have to do anything: every recipe is checked again when you open it.
 - A recipe pasted from another program keeps a tab or a wide gap between two words,
   so that two foods in one line are seen as two.
+- An ingredient sent by another program as just a food, "rice, milk", was saved as
+  rice. The whole line is now kept.
 
 ## 1.2.75
 
