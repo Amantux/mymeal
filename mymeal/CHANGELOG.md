@@ -21,6 +21,8 @@ whether to hit Update — not for developers reading a diff.
   pasta", stays on the list whole. So does water with a note such as "for cooking,
   rice".
 - "1 bottle of water" is listed as "water", not as "of water".
+- "What can I cook" names a missing ingredient in full, also when "vegan" stands
+  only in its note, so that the assistant does not put plain butter on your list.
 
 ## 1.2.79
 

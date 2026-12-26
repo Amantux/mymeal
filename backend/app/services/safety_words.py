@@ -246,7 +246,8 @@ def _asked(line: str, food: str, aliases: tuple[str, ...], beside: tuple[str, ..
         # "Rice, water, salt" is three things.
         front, back = [], [part for part, _ in parts if part in front + back]
     if prose:
-        name = ", ".join([line, *(p for p in beside if p in front + back)])
+        name = ", ".join([line, *(
+            p for p in beside if p in front + back and p not in behind)])
     else:
         name = " ".join([*front, head]).strip()
         name += f" ({', '.join(back)})" if back else ""
@@ -276,3 +277,13 @@ def asked_for(ing, *, prose: bool = False) -> Asked:
     return _asked(line or name, name,
                   tuple(food_resolve.aliases_of(food)) if food else (),
                   tuple(filter(None, (qualifier, note))), prose)
+
+
+def line_in_full(ing) -> str:
+    """The row's line as written, and behind it what a box beside it says that
+    is not known to be harmless: "1 cup butter, vegan". What is copied from
+    here to a shopping list has only this to go by."""
+    line = getattr(ing, "display", None) or ""
+    if not (getattr(ing, "note", None) or getattr(ing, "qualifier", None)):
+        return line
+    return asked_for(ing, prose=True).name or line

@@ -73,6 +73,7 @@ from typing import NamedTuple
 from . import food_reference, food_resolve, pantry_names, tap_water, units
 from .components import (component_multiplier, component_unit_is_multiple,
                          iter_leaf_ingredients, iter_recipe_tree)
+from .safety_words import line_in_full
 
 #: Edibl's base unit -> the name ``units.dimension`` uses for that dimension.
 _BASE_DIMENSION = {"g": "weight", "ml": "volume", "count": "count"}
@@ -1679,12 +1680,12 @@ def rank_recipes(recipes: list, on_hand: list[dict],
             "totalCount": total,
             "missingCount": total - have,
             "coverage": round(have / total, 3),
-            "missing": [ing.display for ing, v in judged if not v.on_hand],
+            "missing": [line_in_full(ing) for ing, v in judged if not v.on_hand],
             "canMake": short == 0 and unknown == 0,
             "shortCount": short,
             "unknownCount": unknown,
             "ingredients": [{
-                "ingredient": ing.display,
+                "ingredient": line_in_full(ing),
                 "onHand": v.on_hand,
                 "matchedOn": v.matched_on,
                 "quantity": v.state,

@@ -52,6 +52,10 @@ _EDIBL_PROMPT = (
     "edibl_* tools."
 )
 
+#: "Vegan butter" is not butter to whoever needs it to be vegan.
+_IN_FULL = ("Something that comes from a recipe or a plan, or is missing for "
+            "one, keeps every word that says which food it is: never \"butter\" "
+            "for \"vegan butter\".")
 #: Tap water is nothing to buy, so a line copied from a recipe leaves it out. A
 #: person who wants water on the list says so, and gets it.
 _ASKED_FOR = {
@@ -118,7 +122,7 @@ TOOLS = [
     },
     {
         "name": "add_to_shopping_list",
-        "description": "Add an item to the user's shopping list.",
+        "description": "Add an item to the user's shopping list. " + _IN_FULL,
         "parameters": {
             "type": "object",
             "properties": {"item": {"type": "string"},
@@ -537,7 +541,7 @@ _EDIBL_TOOLS = [
          "name": {"type": "string"}, "quantity": {"type": "number"},
          "outcome": {"type": "string"}}, "required": ["name"]}},
     {"name": "edibl_add_to_shopping",
-     "description": "Add an item to Edibl's shopping list.",
+     "description": "Add an item to Edibl's shopping list. " + _IN_FULL,
      "parameters": {"type": "object", "properties": {
          "name": {"type": "string"}, "quantity": {"type": "number"},
          "unit": {"type": "string"}, "asked_for_by_name": _ASKED_FOR},

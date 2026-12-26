@@ -290,7 +290,9 @@ def get_shopping_list() -> dict:
 def add_to_shopping_list(item: str, asked_for_by_name: bool = False) -> str:
     """Add an item to the shopping list. Tap water is left out, because nobody
     buys it, unless asked_for_by_name is true: set that only when the user named
-    the item themselves, not when it comes from a recipe or a plan."""
+    the item themselves, not when it comes from a recipe or a plan. Something from
+    a recipe keeps every word that says which food it is: never "butter" for
+    "vegan butter"."""
     if not item.strip():
         return "Tell me what to add."
     sl = _default_list()
