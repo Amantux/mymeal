@@ -14,10 +14,14 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from .components import iter_leaf_ingredients
+from .safety_words import asked_for
 
 
 def _ingredient_name(ing) -> str:
     """Prefer the canonical food name; fall back to the free-text display."""
+    own = asked_for(ing).name
+    if own:
+        return own
     if ing.food and ing.food.name:
         return ing.food.name
     return (ing.display or "").strip()
