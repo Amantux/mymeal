@@ -1410,6 +1410,27 @@ def grams_per_for_key(unit: str, food_key: str, settings=None) -> float | None:
         return None
 
 
+def packed_grams_for_key(unit: str, food_key: str, settings=None) -> float | None:
+    """Grams for ONE volume `unit` of the food PACKED ("1 cup packed brown
+    sugar"), or None.
+
+    ``grams_per_for_key`` refuses a food whose published portions differ by
+    preparation, because a bare "cup" does not say which. A line that does say
+    has its own row. The heaviest, if there are several. Never raises.
+    """
+    try:
+        ds = _dataset(settings)
+        food = ds.food_record(food_key) if ds is not None else None
+        if food is None:
+            return None
+        return max((p.gram_weight for measure in _MEASURES.get(unit, ())
+                    for p in food.qualified_portions(measure)
+                    if p.qualifier == "packed"), default=None)
+    except Exception as exc:  # noqa: BLE001 - a lookup must never break a caller
+        log.debug("foodcore packed portion failed (%s)", type(exc).__name__)
+        return None
+
+
 # ===========================================================================
 # Recipe nutrition (Stage 2)
 #

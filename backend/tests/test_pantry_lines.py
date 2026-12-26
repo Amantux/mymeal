@@ -72,7 +72,9 @@ def _verdict(recipe, stock):
 
 
 _LINES = (corpus.AMOUNT_NOT_AT_THE_FRONT + corpus.SECOND_AMOUNT
-          + corpus.FRACTIONS_AND_RANGES + corpus.PLAIN_AMOUNTS)
+          + corpus.FRACTIONS_AND_RANGES + corpus.PLAIN_AMOUNTS
+          + corpus.PACK_SIZES + corpus.SOME_OF_IT + corpus.PIECES
+          + corpus.PAIRS + corpus.SPOONFULS + corpus.VARIETIES)
 
 
 @pytest.mark.parametrize("written, stock, verdict", _LINES)
@@ -85,10 +87,12 @@ def test_the_same_line_declared_prose_is_never_better_off(
         written, stock, verdict):
     """A free-text row stores no amount at all. Whatever the line says, that
     must not turn it into one that asks for nothing: a line with an amount in
-    it is never `enough` as prose, and one without is what it always was."""
+    it is never `enough` as prose, and one the API reads no amount off ("a
+    pinch of salt", "juice of 1 lemon") is stored alike and judged alike."""
     got = _verdict(_row(written, quantity=0, unit=None, free_text=True), stock)
+    saved = _row(written).ingredients[0]
 
-    if verdict in (corpus.HELD, corpus.EMPTY):
+    if not saved.quantity and saved.unit is None:
         assert got == verdict
     else:
         assert got[1] != "enough"
@@ -121,7 +125,7 @@ def test_how_many_no_amount_lines_are_still_held_back():
     plain = sum(verdict is not corpus.HELD for _, verdict, _ in corpus.NO_AMOUNT)
     exact = sum(verdict is not corpus.HELD for _, _, verdict in corpus.NO_AMOUNT)
 
-    assert (len(corpus.NO_AMOUNT), plain, exact) == (62, 16, 4)
+    assert (len(corpus.NO_AMOUNT), plain, exact) == (62, 12, 0)
 
 
 def test_the_table_is_big_enough_to_mean_something():
@@ -220,6 +224,64 @@ def test_no_wording_of_an_amount_makes_an_almost_empty_pantry_enough(
                     wrong.append((written, written_as, where, line["basis"]))
 
     assert tried >= 100
+    assert wrong == []
+
+
+#: How a line gives the size of a pack. `{size}` is more than the shelf holds.
+_PACKS = (
+    "1 ({size}) {pack} {food}", "1 {pack} ({size}) {food}",
+    "1 {pack} {food} ({size})", "1 {pack} {food}, or {size}",
+    "1 {pack} {food} or {size}", "2 ({size}) {pack}s {food}",
+    "1 x {size} {pack} {food}", "2 x {size} {pack}s {food}",
+    "2 x {size} {food}", "1/2 {pack} ({size}) {food}",
+    "1 ({size}) {pack} {food} ({size})", "(1 {pack}) {size} {food}",
+    "1 {pack} {food} (about {size})", "1 {pack} {food}, {size}",
+)
+
+
+@pytest.mark.parametrize("shape", _SHAPES)
+def test_no_wording_of_a_pack_size_is_met_by_a_smaller_pack(shape):
+    """One can on the shelf, of a size nobody recorded, and 100 g beside it."""
+    wrong, tried = [], 0
+    for food in ("tomatoes", "flour", "butter", "milk"):
+        for pack in ("can", "tin", "jar", "packet", "stick", "bunch"):
+            stock = [(food.capitalize(), 1, pack), (food.capitalize(), 100, "g")]
+            for size in ("800 g", "800g", "28 oz", "2 kg", "1-1/2 lb", "4 lb"):
+                for template in _PACKS:
+                    written = template.format(size=size, pack=pack, food=food)
+                    row = (_row(written, quantity=1, unit=pack)
+                           if shape == "stale" else _shaped(written, shape, "g"))
+                    (got,) = inventory.rank_recipes([row], _stock(stock))
+                    tried += 1
+                    if got["canMake"]:
+                        wrong.append(written)
+
+    assert tried == 4 * 6 * 6 * len(_PACKS)
+    assert wrong == []
+
+
+@pytest.mark.parametrize("written, unit", [
+    ("", None), ("", "batch"), ("1 ", "batch"), ("1 batch ", "batch")])
+def test_no_wording_of_a_component_amount_is_met_by_one_batch(written, unit):
+    """The shelf holds one batch of the sub-recipe exactly. A row that asks for
+    more — in its line, on either side of the name, or in its note — whatever
+    its number column says, cannot be made."""
+    from test_pantry_match import _linked
+    wrong, tried = [], 0
+    for amount in ("2", "two", "2 batches", "two batches of", "double", "3 cups",
+                   "2x", "x2", "x 2", "twice", "a couple of", "500 g", "1.5",
+                   "a dozen", "plus another", "2-3", "½ more", "several"):
+        for line, note in (
+                (f"{amount} Dough", ""), (f"Dough {amount}", ""),
+                (f"Dough ({amount})", ""), (f"Dough, {amount}", ""),
+                (f"{written}Dough", amount),
+                (f"{written}Dough, {amount}", ""),
+                (f"{written}Dough", f"[quantity: {amount}]")):
+            tried += 1
+            if _linked(line, 1 if unit else 0, unit, note)[1]:
+                wrong.append((line, note))
+
+    assert tried == 18 * 7
     assert wrong == []
 
 

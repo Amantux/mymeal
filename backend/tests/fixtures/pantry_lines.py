@@ -85,8 +85,6 @@ AMOUNT_NOT_AT_THE_FRONT = [
     ("a knob of butter", BUTTER, UNKNOWN),
     ("a pint of milk", MILK, UNKNOWN),
     ("a splash of milk", MILK, UNKNOWN),
-    ("a pinch of salt", [("Salt", 1, "g")], UNKNOWN),
-    ("pinch of salt", [("Salt", 1, "g")], UNKNOWN),
     ("a handful of parsley", [("Parsley", 1, "g")], UNKNOWN),
     # an article IS an amount: one whole one
     ("an onion", [("Onion", 0.25, "count")], UNKNOWN),
@@ -104,13 +102,12 @@ AMOUNT_NOT_AT_THE_FRONT = [
     ("2 heaped cups flour", [("Flour", 2, "cup")], UNKNOWN),
     ("1 cup packed brown sugar", [("Brown sugar", 1, "cup")], UNKNOWN),
     # the number is somewhere the parser does not look
-    ("juice of 2 lemons", [("Lemons", 1, "count")], UNKNOWN),
     ("butter 100g", BUTTER, ABSENT),          # no food is called that
     ("2% milk", [("Milk", 2, "count")], UNKNOWN),
     ("1% milk", [("Milk", 1, "count")], UNKNOWN),
     # one, or a thousand
     ("1.000 g flour", FLOUR, UNKNOWN),
-    ("1,000 g flour", FLOUR, ABSENT),
+    ("1,000 g flour", FLOUR, UNKNOWN),
     ("1.000 eggs", EGG, UNKNOWN),
     # A lot can vouch for a name the lexicon does not list — not for one that
     # holds an amount, however the lot is labelled.
@@ -138,8 +135,6 @@ SECOND_AMOUNT = [
     ("1 egg, plus another for brushing", EGG, UNKNOWN),
     ("1 cup (or 2) milk", [("Milk", 237, "ml")], UNKNOWN),
     ("1 cup milk, or more as needed", [("Milk", 237, "ml")], UNKNOWN),
-    ("200 g flour, plus extra for dusting", [("Flour", 200, "g")], UNKNOWN),
-    ("200 g flour, plus more for dusting", [("Flour", 200, "g")], UNKNOWN),
     ("200 g flour and a little more", [("Flour", 200, "g")], ABSENT),
     ("200 g flour (50 g for the roux)", [("Flour", 200, "g")], UNKNOWN),
     ("200 g flour (plus 50 g)", [("Flour", 200, "g")], UNKNOWN),
@@ -155,19 +150,14 @@ SECOND_AMOUNT = [
     ("1 (6-pack) eggs", EGG, UNKNOWN),
     ("6 (3 pairs) eggs", [("Eggs", 6, "count")], UNKNOWN),
     ("4 (150 g) chicken breasts", [("Chicken breast", 4, "count")], UNKNOWN),
-    ("1 x 400g tin tomatoes", [("Tomatoes", 1, "tin")], UNKNOWN),
     # ...and the brackets that are NOT a second amount
     ("1 cup butter (2 sticks)", [("Butter", 1, "cup")], ENOUGH),
     ("1 cup butter (2 sticks)", [("Butter", 0.5, "cup")], SHORT),
-    ("2 (400 g) cans tomatoes", [("Tomatoes", 2, "can")], ENOUGH),
-    ("2 (400 g) cans tomatoes", [("Tomatoes", 1, "can")], SHORT),
-    ("1 (14 oz) can tomatoes", [("Tomatoes", 1, "can")], ENOUGH),
     ("1 lb beef (450 g)", [("Beef", 500, "g")], ENOUGH),
     ("1 lb beef (450 g)", [("Beef", 400, "g")], SHORT),
     ("1 lb beef, or 450 g", [("Beef", 500, "g")], ENOUGH),
     ("1 lb (450 g) beef", [("Beef", 500, "g")], ENOUGH),
     ("1 cup (250 ml) milk", [("Milk", 1, "cup")], ENOUGH),
-    ("1 stick (113 g) butter", [("Butter", 1, "stick")], ENOUGH),
     ("200 g (7 oz) flour", [("Flour", 200, "g")], ENOUGH),
     ("2 cups flour (250 g)", [("Flour", 2, "cup")], ENOUGH),
     # ...unless the two can be compared and are not the same amount
@@ -202,7 +192,11 @@ FRACTIONS_AND_RANGES = [
     ("2-1/2 lb potatoes", [("Potatoes", 908, "g")], SHORT),
     ("2-1/2 lb potatoes", [("Potatoes", 1200, "g")], ENOUGH),
     ("1-½ cups milk", [("Milk", 1, "cup")], SHORT),
-    ("1 - 1/2 cups milk", [("Milk", 1, "cup")], SHORT),
+    # spaces round the hyphen: one of half a cup, or one and a half?
+    ("1 - 1/2 cups milk", [("Milk", 9, "cup")], UNKNOWN),
+    ("2 - 1/2 lb steaks", [("Steaks", 9000, "g")], UNKNOWN),
+    ("4 - 1/2 inch thick pork chops", [("Pork chops", 90, "count")], ABSENT),
+    ("4-1/2 inch thick pork chops", [("Pork chops", 90, "count")], ABSENT),
     ("1–½ cups milk", [("Milk", 1, "cup")], SHORT),
     ("1 1/2 cups milk", [("Milk", 1, "cup")], SHORT),
     ("1½ cups milk", [("Milk", 1.5, "cup")], ENOUGH),
@@ -220,6 +214,198 @@ FRACTIONS_AND_RANGES = [
 # --------------------------------------------------------------------------
 # What must KEEP working: a plain amount, with the words people put round it.
 # --------------------------------------------------------------------------
+PACK_SIZES = [
+    # the size of the pack is the amount: a can on the shelf may hold half
+    ("1 (28 oz) can tomatoes", [("Tomatoes", 1, "can")], UNKNOWN),
+    ("1 (14 oz) can tomatoes", [("Tomatoes", 9, "can")], UNKNOWN),
+    ("1 can (28 oz) crushed tomatoes", [("Tomatoes", 1, "can")], UNKNOWN),
+    ("1 can tomatoes (800 g)", [("Tomatoes", 1, "can")], UNKNOWN),
+    ("1 can tomatoes, or 2 kg", [("Tomatoes", 1, "can")], UNKNOWN),
+    ("1 can (4 cans) tomatoes", [("Tomatoes", 1, "can")], UNKNOWN),
+    ("1 can tomatoes (2 tins)", [("Tomatoes", 1, "can")], UNKNOWN),
+    ("2 (400 g) cans tomatoes", [("Tomatoes", 2, "can")], UNKNOWN),
+    ("1 stick (113 g) butter", [("Butter", 1, "stick")], UNKNOWN),
+    ("1 bunch (100 g) coriander", [("Coriander", 1, "bunch")], UNKNOWN),
+    # ...compared with what is measured
+    ("1 (28 oz) can tomatoes", [("Tomatoes", 800, "g")], ENOUGH),
+    ("1 (28 oz) can tomatoes", [("Tomatoes", 700, "g")], SHORT),
+    ("1 can (28 oz) crushed tomatoes", [("Tomatoes", 800, "g")], ENOUGH),
+    ("1 can (28 oz) crushed tomatoes", [("Tomatoes", 700, "g")], SHORT),
+    ("1 can tomatoes (800 g)", [("Tomatoes", 799, "g")], SHORT),
+    ("1 can tomatoes (about 800 g)", [("Tomatoes", 800, "g")], ENOUGH),
+    ("1 can tomatoes (heaped 800 g)", [("Tomatoes", 900, "g")], UNKNOWN),
+    ("1 can tomatoes, or 2 kg", [("Tomatoes", 2000, "g")], ENOUGH),
+    ("1 can tomatoes, or 2 kg", [("Tomatoes", 1999, "g")], SHORT),
+    ("1 (400 ml) can coconut milk", [("Coconut milk", 400, "ml")], ENOUGH),
+    # ...times the count. Whether two cans are 400 g each or together is not
+    # always said, so less than two of them is not called short.
+    ("2 (400 g) cans tomatoes", [("Tomatoes", 800, "g")], ENOUGH),
+    ("2 (400 g) cans tomatoes", [("Tomatoes", 799, "g")], UNKNOWN),
+    ("2 cans tomatoes (800 g)", [("Tomatoes", 1599, "g")], UNKNOWN),
+    ("1/2 can (400 g) tomatoes", [("Tomatoes", 399, "g")], UNKNOWN),
+    ("1/2 can (400 g) tomatoes", [("Tomatoes", 400, "g")], ENOUGH),
+    # two sizes are one if they agree
+    ("1 (28 oz) can tomatoes (800 g)", [("Tomatoes", 800, "g")], ENOUGH),
+    ("1 (28 oz) can tomatoes (800 g)", [("Tomatoes", 795, "g")], SHORT),
+    ("1 (14 oz) can tomatoes (800 g)", [("Tomatoes", 9000, "g")], UNKNOWN),
+    ("1 (400 g) can tomatoes, or 400 ml", [("Tomatoes", 9000, "g")], UNKNOWN),
+    # "2 x 400g tins" says it outright
+    ("2 x 400g tins chopped tomatoes", [("Tomatoes", 800, "g")], ENOUGH),
+    ("2 x 400g tins chopped tomatoes", [("Tomatoes", 799, "g")], SHORT),
+    ("2 x 400g tins chopped tomatoes", [("Tomatoes", 2, "tin")], UNKNOWN),
+    ("1 x 400g tin tomatoes", [("Tomatoes", 1, "tin")], UNKNOWN),
+    ("2 × 400 g tomatoes", [("Tomatoes", 799, "g")], SHORT),
+    ("2 x 400g jars of tomatoes", [("Tomatoes", 800, "g")], ENOUGH),
+    ("2 x 400g tins tomatoes (800 g)", [("Tomatoes", 9000, "g")], UNKNOWN),
+    ("2 x 400g tins tomatoes, or 2 kg", [("Tomatoes", 900, "g")], UNKNOWN),
+    ("2 x 400-800g tins tomatoes", [("Tomatoes", 900, "g")], UNKNOWN),
+    ("2 x 4 eggs", [("Eggs", 2, "count")], UNKNOWN),
+    ("2 x 2 cans tomatoes", [("Tomatoes", 2, "can")], UNKNOWN),
+    ("2 x 6-pack eggs", [("Eggs", 2, "count")], UNKNOWN),
+]
+
+#: A pinch, and "plus extra for": some of it on hand is all they ask for.
+SOME_OF_IT = [
+    ("a pinch of salt", [("Salt", 1, "g")], HELD),
+    ("pinch of salt", [("Salt", 1, "g")], HELD),
+    ("Pinch salt", [("Salt", None, "presence")], HELD),
+    ("a generous pinch of flaky sea salt", [("Salt", 1, "g")], HELD),
+    ("1 pinch salt", [("Salt", 1, "g")], HELD),
+    ("2 pinches of salt", [("Salt", 1, "g")], HELD),
+    ("a dash of milk", MILK, HELD),
+    ("a pinch of salt", [("Salt", 0, "g")], EMPTY),
+    ("a pinch of salt", [("Sugar", 5, "g")], ABSENT),
+    ("a pinch of salt and pepper",
+     [("Salt", 5, "g"), ("Black pepper", 5, "g")], HELD),
+    ("50 pinches salt", [("Salt", 1, "g")], UNKNOWN),
+    ("a few pinches of salt", [("Salt", 1, "g")], UNKNOWN),
+    ("a pinch or two of salt", [("Salt", 1, "g")], UNKNOWN),
+    ("a pinch of salt, plus 500 g", [("Salt", 1, "g")], UNKNOWN),
+    ("a pinch of salt (three)", [("Salt", 1, "g")], UNKNOWN),
+    ("1 pinch (500 g) salt", [("Salt", 1, "g")], SHORT),
+    ("1 cup pinch salt", [("Salt", 1, "cup")], UNKNOWN),
+    ("200 g flour, plus extra for dusting", [("Flour", 200, "g")], ENOUGH),
+    ("200 g flour, plus more for dusting", [("Flour", 200, "g")], ENOUGH),
+    ("200 g flour, plus extra for dusting", [("Flour", 199, "g")], SHORT),
+    ("3 tbsp butter, melted, plus extra for frying",
+     [("Butter", 3, "tbsp")], ENOUGH),
+    ("olive oil, plus extra to serve", [("Olive oil", 5, "ml")], HELD),
+    ("200 g flour, plus extra", [("Flour", 200, "g")], UNKNOWN),
+    ("200 g flour, plus an extra cup for dusting",
+     [("Flour", 200, "g")], UNKNOWN),
+    ("200 g flour, plus extra for two loaves", [("Flour", 200, "g")], UNKNOWN),
+    ("200 g flour, plus 50 g extra for dusting",
+     [("Flour", 200, "g")], UNKNOWN),
+]
+
+#: Pieces named after the food, and fruit counted through its juice.
+PIECES = [
+    ("4 garlic cloves", [("Garlic", 4, "clove")], ENOUGH),
+    ("4 garlic cloves", [("Garlic", 3, "clove")], SHORT),
+    ("4 large garlic cloves, crushed", [("Garlic", 4, "clove")], ENOUGH),
+    ("4 cloves garlic", [("Garlic", 3, "clove")], SHORT),
+    ("4 garlic cloves", [("Garlic", 4, "count")], UNKNOWN),       # heads
+    ("4 garlic cloves", [("Garlic cloves", 4, "count")], ENOUGH),
+    ("4 garlic cloves", [("Garlic cloves", 3, "count")], SHORT),
+    ("4 garlic cloves (50 g)", [("Garlic", 4, "clove")], UNKNOWN),
+    ("4 dozen garlic cloves", [("Garlic", 4, "clove")], ABSENT),
+    ("1 celery stick", [("Celery", 1, "stick")], ENOUGH),
+    ("2 celery sticks, sliced", [("Celery", 1, "stick")], SHORT),
+    ("2 celery sticks", [("Celery", 2, "count")], UNKNOWN),       # heads
+    ("1 butter stick", [("Butter", 1, "stick")], ABSENT),        # not listed
+    ("juice of 2 lemons", [("Lemons", 2, "count")], ENOUGH),
+    ("juice of 2 lemons", [("Lemons", 1, "count")], UNKNOWN),
+    ("zest and juice of 1 lemon", [("Lemons", 1, "count")], ENOUGH),
+    ("juice of a lemon", [("Lemons", 1, "count")], ENOUGH),
+    ("juice of half a lemon", [("Lemons", 1, "count")], UNKNOWN),
+    ("juice of 1/2 lemon", [("Lemons", 0.4, "count")], UNKNOWN),
+    ("juice of 1 lemon (3 tbsp)", [("Lemons", 1, "count")], UNKNOWN),
+    ("juice of 1 lemon, plus 2 lemons", [("Lemons", 1, "count")], UNKNOWN),
+    ("juice of 1 lemon", [("Lemon juice", 500, "ml")], ABSENT),
+    ("juice of 2 dozen lemons", [("Lemons", 2, "count")], UNKNOWN),
+]
+
+#: Two foods on a line, from a closed list of pairs.
+PAIRS = [
+    ("salt and pepper", [("Salt", 5, "g")], ABSENT),
+    ("salt and pepper", [("Salt", 5, "g"), ("Black pepper", 5, "g")], HELD),
+    ("Kosher salt and white pepper",
+     [("Salt", 5, "g"), ("White pepper", 5, "g")], HELD),
+    ("pepper and salt", [("Salt", 5, "g"), ("Black pepper", 5, "g")], HELD),
+    ("salt and pepper", [("Salt", 0, "g"), ("Black pepper", 5, "g")], EMPTY),
+    ("salt and pepper", [("Salt", 5, "g"), ("Black pepper", 0, "g")], EMPTY),
+    ("salt and black pepper", [("Black pepper", 5, "g")], EMPTY),
+    ("salt and pepper", [("Salt and pepper", 5, "g")], HELD),
+    ("salt and pepper (500 g)",
+     [("Salt", 5, "g"), ("Black pepper", 5, "g")], ABSENT),
+    ("1 tsp salt and pepper",
+     [("Salt", 50, "g"), ("Black pepper", 50, "g")], ABSENT),
+    ("salt and pepper and butter",
+     [("Salt", 5, "g"), ("Black pepper", 5, "g"), ("Butter", 5, "g")], UNKNOWN),
+    # never split on "and"
+    ("butter and flour", [("Butter", 5, "g"), ("Flour", 5, "g")], UNKNOWN),
+]
+
+#: Up to two tablespoons of a listed seasoning against grams, at 1.5 g/ml: a
+#: teaspoon is 7.4 g and a tablespoon 22.2, whatever the spice.
+SPOONFULS = [
+    ("2 tbsp curry powder", [("Curry powder", 45, "g")], ENOUGH),
+    ("2 tbsp curry powder", [("Curry powder", 44, "g")], UNKNOWN),
+    ("1 tsp ground cumin", [("Ground cumin", 8, "g")], ENOUGH),
+    ("1 tsp ground cumin", [("Ground cumin", 7, "g")], UNKNOWN),
+    ("1 tsp ground cumin", [("Ground cumin", 0, "g")], SHORT),
+    ("1 tsp dried thyme", [("Dried thyme", 10, "g")], ENOUGH),
+    ("1 tsp dried thyme", [("Thyme", 10, "g")], UNKNOWN),
+    ("1/2 teaspoon kosher salt", [("Salt", 5, "g")], ENOUGH),
+    ("1/2 teaspoon kosher salt", [("Salt", 3, "g")], UNKNOWN),
+    ("1/2 teaspoon kosher salt", [("Dishwasher salt", 900, "g")], UNKNOWN),
+    ("3 tbsp curry powder", [("Curry powder", 900, "g")], UNKNOWN),
+    ("30 g curry powder", [("Curry powder", 100, "ml")], UNKNOWN),
+    # ...and of nothing that is not on the list
+    ("1 tbsp cocoa powder", [("Cocoa powder", 900, "g")], UNKNOWN),
+    ("1 tbsp ground ginger", [("Ginger", 900, "g")], UNKNOWN),
+    ("1 tsp ground coriander", [("Coriander", 900, "g")], UNKNOWN),
+    ("1 tsp pepper", [("Pepper", 900, "g")], UNKNOWN),
+    ("1 tbsp extra virgin olive oil", [("Olive oil", 500, "ml")], UNKNOWN),
+    # A packed cup weighs what no list here says it does.
+    ("1 cup packed flour", [("Flour", 9, "cup")], UNKNOWN),
+    ("100 g packed flour", [("Flour", 900, "g")], UNKNOWN),
+]
+
+#: A lot matched by a name that says something else as well.
+VARIETIES = [
+    ("200 g chocolate", [("Hot chocolate", 500, "g")], UNKNOWN),
+    ("250 g milk", [("Malted milk", 500, "g")], UNKNOWN),
+    ("200 g water", [("Tonic water", 500, "g")], UNKNOWN),
+    ("200 g water", [("Water, tonic", 500, "g")], UNKNOWN),
+    ("200 g cheddar", [("Vegan cheddar", 500, "g")], UNKNOWN),
+    ("200 g cheddar", [("Cheddar (vegan)", 500, "g")], UNKNOWN),
+    ("cheddar, to serve", [("Vegan cheddar", 500, "g")], UNKNOWN),
+    ("salt, to taste", [("Dishwasher salt", 500, "g")], UNKNOWN),
+    ("a pinch of salt", [("Bath salts", 500, "g")], UNKNOWN),
+    ("200 g vegan cheddar", [("Vegan cheddar", 500, "g")], ENOUGH),
+    ("200 g cheddar", [("Vegan cheddar", 500, "g"), ("Cheddar", 200, "g")],
+     ENOUGH),
+    ("200 g cheddar", [("Vegan cheddar", 500, "g"), ("Cheddar", 150, "g")],
+     UNKNOWN),
+    ("200 g hot chocolate", [("Chocolate", 500, "g")], UNKNOWN),
+    ("250 ml hot milk", [("Milk", 500, "ml")], UNKNOWN),
+    # The line's own variety, which its number hid from the name match.
+    ("2 spring onions", [("Onions", 8, "count")], UNKNOWN),
+    ("2 spring onions", [("Onions", 8, "count"), ("Spring onions", 1, "count")],
+     UNKNOWN),
+    ("2 spring onions", [("Onions", 8, "count"), ("Spring onions", 2, "count")],
+     ENOUGH),
+    # A brand is a word nobody here can tell from a variety.
+    ("200 g butter", [("Lurpak butter", 500, "g")], UNKNOWN),
+    # What only grades it leaves it what it is.
+    ("2 eggs", [("Organic free range eggs", 6, "count")], ENOUGH),
+    ("1 tbsp olive oil", [("Extra virgin olive oil", 500, "ml")], ENOUGH),
+    ("200 g tomatoes", [("Tomatoes, chopped (400 g)", 400, "g")], ENOUGH),
+    ("200 g cheddar", [("Mature cheddar", 500, "g")], ENOUGH),
+    ("200 g cheddar", [("Cheddar, grated", 500, "g")], ENOUGH),
+]
+
 PLAIN_AMOUNTS = [
     ("200 g flour", [("Flour", 500, "g")], ENOUGH),
     ("200 g flour", [("Flour", 150, "g")], SHORT),
@@ -331,11 +517,11 @@ NO_AMOUNT = [
     ("ground black pepper", HELD, HELD),
     ("cracked black pepper", HELD, HELD),
     ("white pepper, to taste", HELD, HELD),
-    # Two foods on one line: not on hand as either, or not judged.
-    ("salt and pepper", ABSENT, UNKNOWN),
-    ("Salt and pepper, to taste", ABSENT, UNKNOWN),
-    ("salt and freshly ground black pepper", UNKNOWN, UNKNOWN),
-    ("Salt & pepper", ABSENT, UNKNOWN),
+    # Two foods on one line: each is looked for. (Or one lot of the pair.)
+    ("salt and pepper", HELD, HELD),
+    ("Salt and pepper, to taste", HELD, HELD),
+    ("salt and freshly ground black pepper", HELD, HELD),
+    ("Salt & pepper", HELD, HELD),
     ("extra virgin olive oil, for frying", HELD, HELD),
     ("extra-virgin olive oil", HELD, HELD),
     ("olive oil, for drizzling", HELD, HELD),
@@ -427,6 +613,41 @@ ROWS = [
      [("Eggs", 2, "dozen")], UNKNOWN),
     ({"display": "2 dozens of eggs", "quantity": 2, "unit": "dozen"},
      [("Eggs", 2, "dozen")], ENOUGH),
+    # "4 garlic cloves", "2 x 400g tins" and "a pinch" by a client that read
+    # the unit, or did not; and a stored amount the line does not state
+    ({"display": "4 garlic cloves", "quantity": 4, "unit": "clove"},
+     [("Garlic", 3, "clove")], SHORT),
+    ({"display": "4 garlic cloves", "quantity": 1, "unit": "clove"},
+     [("Garlic", 3, "clove")], UNKNOWN),
+    ({"display": "4 garlic cloves", "quantity": 4, "unit": "g"},
+     [("Garlic", 9, "g")], UNKNOWN),
+    ({"display": "2 x 400g tins tomatoes", "quantity": 2, "unit": "tin"},
+     [("Tomatoes", 799, "g")], SHORT),
+    ({"display": "2 x 400g tins tomatoes", "quantity": 1, "unit": "tin"},
+     [("Tomatoes", 799, "g")], UNKNOWN),
+    ({"display": "2 x 400g tins tomatoes", "quantity": 2, "unit": "g"},
+     [("Tomatoes", 799, "g")], UNKNOWN),
+    ({"display": "1 can tomatoes", "quantity": 1, "unit": "can",
+      "note": "28 oz"}, [("Tomatoes", 1, "can")], UNKNOWN),
+    ({"display": "a pinch of salt", "quantity": 1, "unit": "pinch"},
+     [("Salt", 1, "g")], HELD),
+    ({"display": "a pinch of salt", "quantity": 500, "unit": "g"},
+     [("Salt", 1, "g")], UNKNOWN),
+    ({"display": "a pinch of salt", "quantity": 90, "unit": "pinch"},
+     [("Salt", 1, "g")], UNKNOWN),
+    ({"display": "a pinch of salt", "quantity": 3, "unit": None},
+     [("Salt", 1, "g")], UNKNOWN),
+    ({"display": "salt", "quantity": 90, "unit": "pinch"},
+     [("Salt", 1, "g")], UNKNOWN),
+    ({"display": "juice of 1 lemon", "quantity": 3, "unit": None},
+     [("Lemons", 1, "count")], UNKNOWN),
+    ({"display": "salt and pepper", "quantity": 0, "unit": None,
+      "note": "500 g"}, [("Salt", 5, "g"), ("Black pepper", 5, "g")], ABSENT),
+    ({"display": "4 - 1/2 inch thick pork chops", "quantity": 4, "unit": None,
+      "food": "pork chops"}, [("Pork chops", 4, "count")], UNKNOWN),
+    # the variety may be anywhere on the row
+    ({"display": "200 g cheddar", "quantity": 200, "unit": "g",
+      "qualifier": "vegan"}, [("Vegan cheddar", 500, "g")], UNKNOWN),
     # a unit and no number is a question about kilograms all the same
     ({"display": "flour", "quantity": 0, "unit": "kg"}, FLOUR, UNKNOWN),
     ({"display": "flour", "quantity": None, "unit": "kg"}, FLOUR, UNKNOWN),

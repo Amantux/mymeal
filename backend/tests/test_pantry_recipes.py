@@ -62,10 +62,13 @@ def _blocking(recipes, stock):
 
 
 @pytest.mark.parametrize("kitchen, count", [
-    ({}, 0),
-    ({"keyed": True}, 0),
+    ({}, 8),
+    ({"keyed": True}, 8),
+    # A label's brand cannot be told from its variety ("Lurpak" butter, "vegan"
+    # butter), so a lot named by one is matched and not measured — until it is
+    # given its food in Edibl.
     ({"branded": True}, 0),
-    ({"branded": True, "keyed": True}, 0),
+    ({"branded": True, "keyed": True}, 6),
 ])
 def test_how_many_of_twelve_recipes_a_full_kitchen_can_make(
         saved, kitchen, count):
@@ -89,6 +92,25 @@ def test_cutting_any_one_ingredient_stops_its_recipe(saved, kitchen):
 
     assert tried == 101
     assert wrong == []
+
+
+def test_what_holds_back_the_recipes_a_full_kitchen_cannot_make(saved):
+    """Every line that is not `enough`, so that it is seen when one moves."""
+    assert _blocking(saved, _stock()) == {
+        # how much is a thumb?
+        "Chicken curry": [("thumb-sized piece ginger, grated", True, "unknown")],
+        # Edibl does not know what a can of beans weighs
+        "Chilli con carne": [
+            ("1 (400g) can kidney beans, drained and rinsed", True, "unknown")],
+        # 250 g of cooked rice is not 250 g of rice
+        "Egg fried rice": [
+            ("250g basmati rice, cooked and cooled", True, "unknown")],
+        "Chicken and mushroom stew": [
+            ("8 chicken thighs (about 1kg)", True, "unknown"),
+            ("4 rashers bacon, chopped", True, "unknown"),
+            ("1 bay leaf", False, "short"),
+            ("small bunch parsley, chopped", True, "unknown")],
+    }
 
 
 def test_the_same_answer_through_the_endpoint(auth_client, saved, monkeypatch):

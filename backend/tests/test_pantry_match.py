@@ -1417,6 +1417,178 @@ def test_a_component_whose_scale_is_a_guess_proves_nothing():
     assert got["canMake"] is False
 
 
+def _linked(line, quantity=0.0, unit=None, note=""):
+    """100 g of butter, reached through a component row written `line`."""
+    dough = _Recipe("Dough", ["100 g butter"])
+    tart = _Recipe("Tart", []).add(
+        line, quantity=quantity, unit=_Unit(unit) if unit else None, note=note,
+        ref_recipe_id=dough.id, ref_recipe=dough)
+    (got,) = inventory.rank_recipes([tart], [grams("Butter", 150)])
+    return got["ingredients"][0]["quantity"], got["canMake"]
+
+
+@pytest.mark.parametrize("line, quantity, unit, note", [
+    ("2 batches Dough", 0, None, ""),           # only the line says two
+    ("2 batches Dough", 1, "batch", ""),        # ...the column says one
+    ("1 batch Dough", 2, "batch", ""),
+    ("Dough x2", 0, None, ""),
+    ("Dough x2", 1, "batch", ""),
+    ("double Dough", 1, "batch", ""),
+    ("Dough, twice", 1, "batch", ""),
+    ("two batches Dough", 1, "batch", ""),
+    ("half the Dough", 1, "batch", ""),
+    ("1-2 batches Dough", 1, "batch", ""),
+    ("1 batch Dough, or 300 g", 1, "batch", ""),
+    ("1 batch Dough plus 1 batch", 1, "batch", ""),
+    ("1.000 batches Dough", 1, "batch", ""),
+    ("Dough", 1, "batch", "make double"),
+    ("1 batch Dough", 1, "batch", "make double"),
+    ("Dough", 0, None, "[quantity: two]"),
+    ("3 cups Dough", 0, None, ""),
+    ("3 cups Dough", 1, "batch", ""),
+    ("Dough", 3, "cup", ""),
+])
+def test_a_component_whose_amount_is_disputed_proves_nothing(
+        line, quantity, unit, note):
+    """One batch would be covered. The row says, in its line, its note or its
+    unit, that it may not be one batch that is wanted."""
+    assert _linked(line, quantity, unit, note) == ("unknown", False)
+
+
+@pytest.mark.parametrize("line, quantity, unit, note, state", [
+    ("Dough", 0, None, "", "enough"),
+    ("1 batch Dough", 1, "batch", "", "enough"),
+    ("1 batch Dough", 0, None, "", "enough"),
+    ("1 Dough", 1, None, "", "enough"),
+    ("1 batch of dough, chilled", 1, "batch", "chilled", "enough"),
+    ("1 batch Dough", 1, "batch", "chilled", "enough"),
+    ("1 1/2 batches Dough", 1.5, "batch", "", "enough"),
+    ("2 batches Dough", 2, "batch", "", "short"),
+    ("2x Dough", 2, None, "", "short"),
+    ("Dough", 2, "batch", "", "short"),
+])
+def test_a_component_whose_amount_is_agreed_is_compared(
+        line, quantity, unit, note, state):
+    assert _linked(line, quantity, unit, note) == (state, state == "enough")
+
+
+def test_a_component_named_with_a_number_is_not_that_many_of_it():
+    sauce = _Recipe("3 cheese sauce", ["100 g butter"])
+    pasta = _component(_Recipe("Pasta", []), sauce, 1, "batch")
+
+    (got,) = inventory.rank_recipes([pasta], [grams("Butter", 100)])
+
+    assert got["canMake"] is True
+
+
+def test_a_guess_nested_inside_a_component_is_still_a_guess():
+    """The disputed row is not on the recipe itself but one recipe down: a
+    whole batch of A, which wants three cups of B."""
+    b = _Recipe("B", ["100 g butter"])
+    a = _component(_Recipe("A", []), b, 3, "cups")
+    dinner = _component(_Recipe("Dinner", ["1 egg"]), a, 1, "batch")
+
+    (got,) = inventory.rank_recipes(
+        [dinner], [grams("Butter", 9000), count("Eggs", 1)])
+
+    assert [i["quantity"] for i in got["ingredients"]] == ["enough", "unknown"]
+    assert got["canMake"] is False
+
+
+@pytest.mark.parametrize("beside", [[], ["1 egg"]])
+def test_a_component_with_nothing_in_it_does_not_vanish(beside):
+    """A sauce nobody has written down yet used to disappear from the answer,
+    and a recipe of nothing else with it."""
+    sauce = _Recipe("Sauce", [])
+    dinner = _component(_Recipe("Dinner", beside), sauce, 1, "batch")
+    stock = [count("Eggs", 1)]
+
+    (got,) = inventory.rank_recipes([dinner], stock)
+
+    assert got["ingredients"][-1] == {
+        "ingredient": "1 batch Sauce", "onHand": False, "matchedOn": None,
+        "quantity": "unknown", "basis": None, "shortBy": None}
+    assert (got["canMake"], got["unknownCount"], got["shortCount"],
+            got["missing"]) == (False, 1, 0, ["1 batch Sauce"])
+    assert (got["totalCount"], got["haveCount"]) == (
+        len(beside) + 1, len(beside))
+    # A jar of it on the shelf is on hand, and still not a verdict.
+    dinner.ingredients[-1].display = "Sauce"
+    (got,) = inventory.rank_recipes([dinner], stock + [count("Sauce", 5)])
+    assert (got["ingredients"][-1]["onHand"], got["ingredients"][-1]["quantity"],
+            got["canMake"]) == (True, "unknown", False)
+
+
+def test_a_component_with_nothing_in_it_two_levels_down_does_not_vanish():
+    a = _component(_Recipe("A", ["1 egg"]), _Recipe("B", []), 1, "batch")
+    dinner = _component(_Recipe("Dinner", []), a, 1, "batch")
+
+    (got,) = inventory.rank_recipes([dinner], [count("Eggs", 1)])
+
+    assert (got["canMake"], got["unknownCount"]) == (False, 1)
+
+
+@pytest.mark.parametrize("shelf, states", [
+    (300, ["enough", "enough", "enough"]),
+    (250, ["enough", "enough", "short"]),
+    (150, ["enough", "short", "short"]),
+])
+def test_three_lines_draw_on_one_lot(shelf, states):
+    recipe = _Recipe("Bread", ["100 g flour", "100 g flour, sifted",
+                               "100 g flour, for dusting"])
+
+    (got,) = inventory.rank_recipes([recipe], [grams("Flour", shelf)])
+
+    assert [i["quantity"] for i in got["ingredients"]] == states
+    assert got["shortCount"] == states.count("short")
+
+
+def test_a_lot_counted_for_less_than_it_is_never_makes_a_later_line_short():
+    """Two tablespoons of curry powder are taken as 44 g, which is more than
+    they weigh. What is left of a 50 g jar is then unknown, not 6 g."""
+    recipe = _Recipe("Curry", ["2 tbsp curry powder", "10 g curry powder"])
+
+    (got,) = inventory.rank_recipes([recipe], [grams("Curry powder", 50)])
+    (full,) = inventory.rank_recipes([recipe], [grams("Curry powder", 60)])
+
+    assert [i["quantity"] for i in got["ingredients"]] == ["enough", "unknown"]
+    assert full["canMake"] is True
+
+
+def test_a_packed_cup_is_weighed_packed_and_only_by_weight(monkeypatch):
+    """The shipped dataset: brown sugar is 220 g a cup packed and 145 g not."""
+    monkeypatch.undo()
+    food_reference.reset_cache()
+
+    def judged(written, *stock):
+        (got,) = inventory.rank_recipes([_Recipe("R", [written])], list(stock))
+        return got["ingredients"][0]["quantity"]
+
+    for written in ("1 cup packed brown sugar", "1 packed cup brown sugar",
+                    "1 cup firmly packed brown sugar"):
+        assert judged(written, grams("Brown sugar", 220)) != "short"
+    assert judged("1 cup packed brown sugar", grams("Brown sugar", 220)) == "enough"
+    assert judged("1 cup firmly packed brown sugar",
+                  grams("Brown sugar", 220)) == "enough"
+    assert judged("1 cup packed brown sugar", grams("Brown sugar", 219)) == "unknown"
+    # Not said to be packed, it could be either; and a cup is not a packed one.
+    assert judged("1 cup brown sugar", grams("Brown sugar", 900)) == "unknown"
+    assert judged("1 cup packed brown sugar", ml("Brown sugar", 900)) == "unknown"
+    assert judged("1 cup packed brown sugar",
+                  lot("Brown sugar", 9, "cup")) == "unknown"
+
+
+def test_a_lot_keyed_to_the_lines_food_may_be_called_anything():
+    """Vegan butter is not known to be butter by its name. By its key it is —
+    also for a line foodcore cannot name until the "cold" is off it."""
+    for written in ("100 g butter", "100 g cold butter, cubed"):
+        for key, state in ((None, "unknown"), (BUTTER_SALTED, "enough"),
+                           (HONEY, "unknown")):
+            (got,) = inventory.rank_recipes(
+                [_Recipe("R", [written])], [grams("Lurpak butter", 250, key=key)])
+            assert got["ingredients"][0]["quantity"] == state, (written, key)
+
+
 def test_an_amount_scaled_past_what_a_float_holds_is_unknown_not_infinite():
     huge = _Recipe("Huge", []).add("1 g butter", quantity=1e308)
     feast = _component(_Recipe("Feast", []), huge, 10, "batch")
@@ -1591,7 +1763,7 @@ def test_one_unknown_withholds_can_make():
 def test_presence_fields_keep_their_meaning():
     """`coverage`, `haveCount`, `missingCount` and `missing` are what existing
     consumers read. They still count PRESENCE: flour is 'had' at 10 g."""
-    recipe = _Recipe("Bread", ["500 g flour", "10 g yeast", "1 pinch salt"])
+    recipe = _Recipe("Bread", ["500 g flour", "10 g yeast", "1 handful salt"])
 
     got = inventory.rank_recipes([recipe], [grams("Flour", 10), grams("Salt", 5)])[0]
 
@@ -1618,7 +1790,7 @@ def test_ranking_prefers_can_make_then_fewest_then_smallest_shortfalls():
         # one thing short, by a little (need 3 eggs, have 2)
         _Recipe("Short by little", ["300 g flour", "3 eggs"]),
         # nothing short, one amount unverifiable
-        _Recipe("Unverified", ["300 g flour", "1 pinch salt"]),
+        _Recipe("Unverified", ["300 g flour", "1 handful salt"]),
         # makeable outright
         _Recipe("Makeable", ["300 g flour", "2 eggs", "250 ml milk"]),
     ]
@@ -1729,7 +1901,7 @@ def test_term_3_then_the_fewest_lines_short():
     against 0) and, below, though its one shortfall is the larger."""
     unchecked = [_Recipe("A one short", ["9 eggs", "300 g flour"]),
                  _Recipe("Z none short, two unchecked", ["100 g oats",
-                                                         "1 pinch salt"])]
+                                                         "1 handful salt"])]
     ranked = inventory.rank_recipes(unchecked, _BAKING)
     assert [(r["name"], r["shortCount"], r["unknownCount"]) for r in ranked] == [
         ("Z none short, two unchecked", 0, 2), ("A one short", 1, 0)]
