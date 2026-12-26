@@ -152,7 +152,7 @@ salt"
                class="row" style="padding:6px 0;border-bottom:1px solid var(--border);cursor:pointer">
           <input type="checkbox" :checked="item.checked" @change="toggle(item)" />
           <span class="fill" :style="item.checked ? 'text-decoration:line-through;color:var(--muted)' : ''">
-            <span v-if="item.quantity" class="tnum">{{ item.quantity }} {{ item.unit }} </span>{{ item.display }}
+            <span v-if="item.quantity" class="tnum">{{ item.quantity }} {{ item.unit }}</span>{{ item.quantity ? ' ' : '' }}{{ item.display }}
           </span>
           <button class="ghost sm rm" :aria-label="`Remove ${item.display}`" @click.prevent="del(item)">✕</button>
         </label>

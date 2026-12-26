@@ -4,6 +4,21 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
+## 1.2.79
+
+- **Allergy fix.** "Vegan butter" in a recipe went on the shopping list as
+  "butter", "soya milk" as "milk", and both were added up with the ordinary one.
+  The list now shortens a food's name only when it knows that every word it
+  leaves out is harmless, such as "large", "chopped" or "Greek".
+  Any other word stays, also one it has never seen, and the item gets a line of
+  its own. It does not matter whether the recipe says it in the line, in
+  brackets, as the variety or in the note. The same goes for what Edibl is told.
+  Lists you already made are not changed: check them, or build them again.
+- You may see a few more lines than before: basmati rice, dried thyme and pork
+  sausages are no longer listed as rice, thyme and sausage, and "salt and
+  pepper" is no longer listed as pepper alone.
+- The Shopping page puts a space between the amount and the food again.
+
 ## 1.2.78
 
 - The closed "What this contains" panel names every allergen that was found, and
