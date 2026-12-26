@@ -1,8 +1,10 @@
 import json
 import os
 import re
+import threading
 import uuid
 import secrets
+from collections import OrderedDict
 from urllib.parse import urljoin
 
 import httpx
@@ -693,8 +695,10 @@ def _ingredient_text(ing) -> str:
     return f"{amount} {name}".strip()
 
 
-def _safety_lines(recipe, seen=None, depth=0, budget=None):
-    """Every ingredient row as a `SafetyLine`, components NESTED under parents.
+def _safety_rows(recipe, seen=None, depth=0, budget=None) -> tuple:
+    """Every ingredient row as ``(text, note, optional, components)``, with the
+    components NESTED under their parents. Plain values, so that it is also what
+    an answer is kept under: it holds all that `_safety_lines` reads.
 
     A tree, not the flat list `components.iter_leaf_ingredients` produces, and
     that difference is the point. foodcore stops charging a line an opacity
@@ -714,7 +718,7 @@ def _safety_lines(recipe, seen=None, depth=0, budget=None):
     line is indistinguishable from a clean line, and the whole feature exists
     to keep those apart.
     """
-    from ..services import components, food_reference, units
+    from ..services import components, units
 
     seen = seen if seen is not None else frozenset({recipe.id})
     budget = budget if budget is not None else {"n": 0}
@@ -729,7 +733,7 @@ def _safety_lines(recipe, seen=None, depth=0, budget=None):
                 and depth < components.MAX_COMPONENT_DEPTH
                 and budget["n"] < components.MAX_COMPONENT_EXPANSIONS):
             budget["n"] += 1
-            kids = tuple(_safety_lines(ref, seen | {ref_id}, depth + 1, budget))
+            kids = _safety_rows(ref, seen | {ref_id}, depth + 1, budget)
         note = getattr(ing, "note", "") or ""
         # `parse_line`, not `annotations`: annotations deliberately SUPPRESSES
         # the flag when the word "optional" is still visible in the rendered
@@ -739,19 +743,55 @@ def _safety_lines(recipe, seen=None, depth=0, budget=None):
         # it says, so that "nuts optional" does not make the eggs so.
         optional = (units.parse_line(text).get("optional")
                     or note.strip(" ,;.()").lower() == "optional")
-        rows.extend(food_reference.noted_lines(
-            text, note, bool(optional), kids))
-    return rows
+        rows.append((text, note, bool(optional), kids))
+    return tuple(rows)
+
+
+def _safety_lines(rows) -> tuple:
+    """`_safety_rows` as the `SafetyLine`s to screen."""
+    from ..services import food_reference
+
+    return tuple(line for text, note, optional, kids in rows
+                 for line in food_reference.noted_lines(
+                     text, note, optional, _safety_lines(kids)))
 
 
 #: How many recipes one bulk-screening call will do.
 #:
-#: Screening is ~15 ms a recipe, so this is a latency bound, not a safety one.
+#: Screening is 10 to 60 ms a recipe, so this is a latency bound, not a safety one.
 #: A library past it gets `truncated: true` and the client says so — silently
 #: returning a partial map would make the filter claim a recipe has no
 #: allergens when it was simply never looked at, which is the exact failure the
 #: per-recipe panel exists to prevent.
 _MAX_BULK_SCREEN = 250
+
+
+#: What the filter was told before, by a recipe's exact lines and the rules that
+#: read them, the last used at the end. Nothing has to be thrown away when a
+#: recipe changes: its new lines are another key. In memory only, so every
+#: worker screens for itself, once after a start. Touched only by whoever holds
+#: `_screening`.
+_known_tags: OrderedDict[tuple, dict] = OrderedDict()
+#: Some eight full libraries. A recipe takes a few kilobytes.
+_MAX_KNOWN_TAGS = 2000
+#: Held while a worker answers the filter. A second request is told to come
+#: back, instead of doing the same work again or of waiting here on a thread
+#: that the rest of the app needs.
+_screening = threading.Lock()
+
+
+def _known_or_new_tags(rows: tuple) -> dict:
+    from ..services import food_reference
+
+    key = food_reference.screening_rules(), rows
+    if key in _known_tags:
+        _known_tags.move_to_end(key)
+        return _known_tags[key]
+    tags = _safety_tags(food_reference.screen_lines(_safety_lines(rows)))
+    _known_tags[key] = tags
+    if len(_known_tags) > _MAX_KNOWN_TAGS:
+        _known_tags.popitem(last=False)
+    return tags
 
 
 @bp.get("/recipes/safety-tags")
@@ -777,8 +817,21 @@ def recipe_safety_tags():
     Computed on demand and not stored: a screening is rule-versioned derived
     data (see the per-recipe endpoint's reasons 1 and 2), so caching it in a
     column would hand a stale verdict to a filter months later under a ruleset
-    that had moved.
+    that had moved. What is kept is kept in memory, under the exact lines and
+    rules it came from.
+
+    202 with ``{"status": "checking"}`` while this worker is at it for an
+    earlier request: ask again.
     """
+    if not _screening.acquire(blocking=False):
+        return jsonify({"status": "checking"}), 202
+    try:
+        return jsonify(_all_safety_tags())
+    finally:
+        _screening.release()
+
+
+def _all_safety_tags() -> dict:
     from ..services import components, food_reference
 
     gid = current_group().id
@@ -796,16 +849,13 @@ def recipe_safety_tags():
     out, failed = {}, []
     for recipe in recipes:
         try:
-            safety = food_reference.screen_lines(_safety_lines(recipe))
+            out[recipe.id] = _known_or_new_tags(_safety_rows(recipe))
         except food_reference.NothingToScreen:
             # A draft with no ingredients. Distinct from a failure AND from a
             # clean screen: there was nothing to look at.
             out[recipe.id] = {"status": "no_ingredients"}
-            continue
         except Exception:  # noqa: BLE001 - one bad recipe must not fail the list
             failed.append(recipe.id)
-            continue
-        out[recipe.id] = _safety_tags(safety)
 
     # The filter's options, derived from what is actually AT ISSUE somewhere in
     # this library rather than from the whole ruleset. Offering "avoid sesame"
@@ -827,13 +877,13 @@ def recipe_safety_tags():
         for key in ("incompatibleDiets", "compatibleDiets", "uncertainDiets")
         for label in tags.get(key, ())
     })
-    return jsonify({
+    return {
         "recipes": out,
         "failed": failed,
         "truncated": truncated,
         "allergens": at_issue,
         "diets": diets_seen,
-    })
+    }
 
 
 def _safety_tags(safety) -> dict:
@@ -903,7 +953,7 @@ def get_recipe_safety(ident):
         # component graph and parses arbitrary user text, and the endpoint's
         # whole promise is that it can say "unavailable" rather than hand the
         # UI a bare 500 it cannot tell apart from "nothing found".
-        safety = food_reference.screen_lines(_safety_lines(recipe))
+        safety = food_reference.screen_lines(_safety_lines(_safety_rows(recipe)))
     except food_reference.NothingToScreen:
         # 200, because a draft with no ingredients is not an error. The verdict
         # arrays are ABSENT rather than empty: `[]` is the one shape a client

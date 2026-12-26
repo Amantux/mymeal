@@ -2023,19 +2023,39 @@ _IS_A_CLAIM_RE = re.compile(
     rf"(?:(?:, | and | & |, and ){_CLAIM})*(?: certified)?", re.IGNORECASE)
 
 
-@lru_cache(maxsize=8192)
+def screening_rules() -> tuple:
+    """Everything but the lines that an answer depends on. An answer that is
+    kept is kept under this, so none outlives the rules that gave it."""
+    fca, _ = _safety_engines()
+    import foodcore
+    from foodcore import rules
+
+    return (screen_lines, foodcore.__version__, rules.allergen_ruleset().version,
+            rules.dietary_ruleset().version,
+            fca.SensitivityProfile.us_major_allergens())
+
+
 def _answers(text: str, optional: bool = False) -> dict[str, int]:
     """How careful the answer is for every allergen and diet of one line."""
+    return _answers_under(screening_rules(), text, optional)
+
+
+@lru_cache(maxsize=8192)
+def _answers_under(rules: tuple, text: str, optional: bool) -> dict[str, int]:
     safety = screen_lines([SafetyLine(text=text, optional=optional)])
     return {key: _CAREFUL.index(state.value) for key, state in (
         *((v.allergen, v.state) for v in safety.allergens.verdicts),
         *((v.diet, v.state) for v in safety.diets.verdicts))}
 
 
-@lru_cache(maxsize=8192)
 def note_names_nothing(note: str) -> bool:
     """Whether all foodcore has to say of `note` on its own is that it names no
     food: "chopped". Not of one with words it could not read."""
+    return _names_nothing_under(screening_rules(), note)
+
+
+@lru_cache(maxsize=8192)
+def _names_nothing_under(rules: tuple, note: str) -> bool:
     (read,) = screen_lines([note]).allergens.coverage
     return read.unscreened == ("unrecognised: no food is named",)
 

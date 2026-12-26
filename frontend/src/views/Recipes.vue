@@ -1,12 +1,14 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, mediaUrl } from '../api'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import { useLoader } from '../composables/useLoader'
+import { useUI } from '../stores/ui'
 
 const router = useRouter()
+const ui = useUI()
 const recipes = ref([])
 const categories = ref([])
 const q = ref('')
@@ -33,8 +35,9 @@ const { loading, error, reload } = useLoader(load)
 //
 // The allergen/diet panel on each recipe is now collapsed by default, so these
 // facts needed somewhere to be USEFUL in aggregate. Fetched on demand, not
-// with the list: screening is ~15 ms a recipe, which is a tax every visitor
-// would pay for a control most never open.
+// with the list: screening is 10 to 60 ms a recipe, which is a tax every
+// visitor would pay for a control most never open. The server keeps what it
+// found, so only the first use after a start or an edit takes long.
 //
 // THE POLICY, which the backend deliberately refuses to make (it reports four
 // states and no boolean):
@@ -53,14 +56,38 @@ const safetyBusy = ref(false)
 const avoid = ref([])          // allergen labels to avoid
 const dietWanted = ref('')     // a single diet to require
 
+// Only the latest question counts, and none once the page is left.
+let asked = 0
+onUnmounted(() => { asked += 1 })
+
+async function askForTags() {
+  const mine = ++asked
+  for (;;) {
+    const version = ui.dataVersion
+    const tags = await api.get('/recipes/safety-tags')
+    if (mine !== asked) return
+    if (version !== ui.dataVersion) continue // changed while it was answered
+    if (tags.status !== 'checking') { safetyTags.value = tags; return }
+    // The server is at it for an earlier request: another tab, or this page
+    // before it was reloaded.
+    await new Promise((done) => setTimeout(done, 1000))
+    if (mine !== asked) return
+  }
+}
+
+// A recipe that changed somewhere else must not stay behind its old answer.
+watch(() => ui.dataVersion, () => {
+  if (safetyTags.value) askForTags().catch(() => { safetyTags.value = null; loadSafetyTags() })
+})
+
 async function loadSafetyTags() {
   if (safetyTags.value || safetyBusy.value) return
   safetyBusy.value = true
   safetyLoadErr.value = ''
   try {
-    safetyTags.value = await api.get('/recipes/safety-tags')
+    await askForTags()
   } catch (e) {
-    safetyLoadErr.value = e.message || 'Could not screen your recipes.'
+    safetyLoadErr.value = e.message || 'Could not check your recipes.'
   } finally {
     safetyBusy.value = false
   }
@@ -138,7 +165,9 @@ watch(category, reload)
     <details class="sf-filter" @toggle="loadSafetyTags">
       <summary>Allergens &amp; diets</summary>
       <div class="sf-filter-body">
-        <p v-if="safetyBusy" class="muted">Screening your recipes…</p>
+        <p v-if="safetyBusy" class="muted" role="status">
+          Checking your recipes… The first time this can take a little while.
+        </p>
         <p v-else-if="safetyLoadErr" class="muted">
           {{ safetyLoadErr }}
           <button class="secondary sm" @click="safetyTags = null; loadSafetyTags()">

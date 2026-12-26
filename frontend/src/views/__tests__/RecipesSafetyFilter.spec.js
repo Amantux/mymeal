@@ -26,6 +26,7 @@ vi.mock('../../api', () => ({
 }))
 
 import Recipes from '../Recipes.vue'
+import { useUI } from '../../stores/ui'
 
 const LIST = {
   items: [
@@ -96,6 +97,64 @@ describe('Recipes — allergens & diets filter', () => {
 
     const calls = get.mock.calls.filter(([p]) => String(p).includes('safety-tags'))
     expect(calls).toHaveLength(1)
+  })
+
+  test('says it is checking, and asks again while the server is busy', async () => {
+    vi.useFakeTimers()
+    try {
+      let busy = 2
+      get.mockImplementation(async (path) => {
+        if (String(path).startsWith('/recipes/safety-tags')) {
+          return busy-- > 0 ? { status: 'checking' } : TAGS
+        }
+        return String(path).startsWith('/recipes') ? LIST : []
+      })
+      const w = await mounted()
+      await w.get('.sf-filter').trigger('toggle')
+      await flushPromises()
+
+      expect(w.get('.sf-filter').text()).toContain('Checking your recipes')
+      expect(w.findAll('.sf-opt')).toHaveLength(0)
+
+      await vi.advanceTimersByTimeAsync(3000)
+
+      expect(w.get('.sf-filter').text()).not.toContain('Checking your recipes')
+      expect(w.findAll('.sf-opt')).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('stops asking when the page is left', async () => {
+    vi.useFakeTimers()
+    try {
+      get.mockImplementation(async (path) => (
+        String(path).startsWith('/recipes/safety-tags') ? { status: 'checking' }
+          : String(path).startsWith('/recipes') ? LIST : []))
+      const w = await mounted()
+      await w.get('.sf-filter').trigger('toggle')
+      await flushPromises()
+      w.unmount()
+      const before = get.mock.calls.length
+      await vi.advanceTimersByTimeAsync(10000)
+
+      expect(get.mock.calls.length).toBe(before)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('a recipe changed elsewhere gets its new answer', async () => {
+    const w = await withAvoid('Milk')
+    expect(titles(w)).toContain('Plain Rice')
+    get.mockImplementation(async (path) => (
+      String(path).startsWith('/recipes/safety-tags')
+        ? { ...TAGS, recipes: { ...TAGS.recipes, clean: TAGS.recipes.milky } }
+        : String(path).startsWith('/recipes') ? LIST : []))
+    useUI().dataChanged()
+    await flushPromises()
+
+    expect(titles(w)).not.toContain('Plain Rice')
   })
 
   test('the options offered come from the screening, not a hardcoded list', async () => {

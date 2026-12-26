@@ -974,14 +974,10 @@ def test_nor_when_foodcore_reads_across_the_joining_word(monkeypatch):
         replace(row, text=row.text.replace(", with ", ", "))
         if isinstance(row, fr.SafetyLine) else row
         for row in lines]))
-    fr._answers.cache_clear()
-    try:
-        assert [[row.read_as for row in fr.noted_lines(*pair)][1:]
-                for pair in (("1 cup rice", "milk"), ("200 g butter", "beans"),
-                             ("1 cup rice", "rinsed"))] == [
-            ["milk"], ["200 g butter", "beans"], []]
-    finally:
-        fr._answers.cache_clear()
+    assert [[row.read_as for row in fr.noted_lines(*pair)][1:]
+            for pair in (("1 cup rice", "milk"), ("200 g butter", "beans"),
+                         ("1 cup rice", "rinsed"))] == [
+        ["milk"], ["200 g butter", "beans"], []]
 
 
 def test_nobody_reads_the_joining_word(auth_client):

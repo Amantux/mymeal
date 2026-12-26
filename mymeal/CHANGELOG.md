@@ -4,6 +4,18 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
+## 1.2.79
+
+- **The allergen and diet filter on the Recipes page is much faster after its
+  first use.** myMeal remembers what it found for each recipe and checks again
+  only what changed: a line, a note, a linked recipe or its own rules. The first
+  use after a start still takes a while with many recipes, and the filter then
+  says "Checking your recipes…".
+- That first check no longer blocks the rest of the app when the page is
+  reloaded or open twice.
+- With the filter open, a recipe changed in the chat or on another device gets
+  its new answer without a reload.
+
 ## 1.2.76
 
 - The closed "What this contains" panel names every allergen that was found, and
