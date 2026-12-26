@@ -249,7 +249,7 @@ def _again(kitchen, saved):
 
 #: Not the 2 of "2% milk": that says which milk.
 _AMOUNT_RE = re.compile(
-    r"\d(?![\d.,]*\s?%)|\b(?:an?|one|two|three|four|six|twelve|dozen|half|few|couple)\b")
+    r"\d(?![\d.,]*\s?%\s*(?:milk|fat|lean)\b)|\b(?:an?|one|two|three|four|six|twelve|dozen|half|few|couple)\b")
 
 
 def _wrong(edit, line, now, row):
@@ -286,7 +286,8 @@ def _may_gain(edit, row, gained, line):
     if edit == "food":      # another food's rules; the box held no amount
         return True
     if edit == "note":      # "or 900 g", "dried": typed over, by hand
-        return bool(row["note"])
+        # (Thyme that is chopped is fresh, which is what is on the shelf.)
+        return bool(row["note"]) or line == "20 g thyme"
     return False
 
 

@@ -14,9 +14,11 @@ whether to hit Update — not for developers reading a diff.
   - pounds and ounces: "1 lb 2 oz chicken";
   - a weight beside a number: "2 carrots, about 200g";
   - a percentage of fat: "beef mince (5% fat)". If what you have says another
-    percentage, myMeal says that it cannot tell;
+    percentage, or "fat-free", myMeal says that it cannot tell;
   - more words about preparation: "melted and slightly cooled", "washed and
     dried", "tails left on".
+- When an amount is given twice, the larger one counts: "4 oz/125g butter" needs
+  125 g.
 - When a recipe gives a weight beside a cup, "1 cup (110 g) oats", that weight is
   what counts.
 

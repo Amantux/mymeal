@@ -104,11 +104,14 @@ _GRADED = [(food_resolve.fold(food), food, frozenset(words.split()))
 #: How much fat is in it. A line may not care; one that says does.
 MILK_FAT = frozenset({"whole", "full", "semi", "skimmed", "skim"})
 #: ...or in figures: "5% fat", "80% lean", "2% milk". Not other percentages:
-#: "70% cocoa" is another chocolate.
+#: "70% cocoa" is another chocolate, and so is "40% milk chocolate".
 _FAT_RE = re.compile(
     r"(?<![\w.,])(?P<n>\d{1,2}(?:[.,]\d+)?)\s?%"
-    r"(?:\s*(?:(?:milk\s?)?fat|(?P<lean>lean))\b|(?=\s+milk\b))"
+    r"(?:\s*(?:(?P<rest>lean|fat[- ]?free)|(?:milk\s?)?fat)\b"
+    r"|(?=\s+milk\b(?!\s+choc)))"
     r"|(?<=\bmilk )(?P<of>\d(?:[.,]\d+)?)\s?%(?!\s*\w)", re.IGNORECASE)
+_NO_FAT_RE = re.compile(r"\b(?:fat[- ]?free|(?:non|no|zero)[- ]?fat)\b",
+                        re.IGNORECASE)
 
 
 def without_fat(text: str) -> str:
@@ -117,10 +120,12 @@ def without_fat(text: str) -> str:
 
 
 def fat_in(text: str) -> frozenset[float]:
-    """The percentages of fat that `text` gives."""
-    found = [(float((m["n"] or m["of"]).replace(",", ".")), m["lean"])
+    """The percentages of fat that `text` gives, "fat-free" being 0."""
+    found = [(float((m["n"] or m["of"]).replace(",", ".")), m["rest"])
              for m in _FAT_RE.finditer(text)]
-    return frozenset(round(100 - n if lean else n, 2) for n, lean in found)
+    none = {0.0} if _NO_FAT_RE.search(without_fat(text)) else set()
+    return none | frozenset(
+        round(100 - n if rest else n, 2) for n, rest in found)
 
 
 #: Two names for one food, whole names only.
@@ -211,7 +216,7 @@ def another_form(line: str, said: frozenset[str], lot: str,
     and by no other, unless what is done to it shows that it is fresh."""
     if "freshly" in said and said & _ONLY_FRESH:
         said |= {"fresh"}
-    if "fresh" in said and said & _DRY:
+    if "fresh" in said and said & _DRY and ("or" in said or "/" in line):
         return False            # "dried thyme, or fresh": either will do
     wants, has = _form(line, said), _form(lot, held, _KEPT_FRESH)
     if wants is None and has == "fresh" and said & _ONLY_FRESH:

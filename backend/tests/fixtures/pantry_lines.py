@@ -161,7 +161,9 @@ SECOND_AMOUNT = [
     ("1 lb beef (450 g)", [("Beef", 400, "g")], SHORT),
     ("1 lb beef, or 450 g", [("Beef", 500, "g")], ENOUGH),
     ("1 lb (450 g) beef", [("Beef", 500, "g")], ENOUGH),
-    ("1 cup (250 ml) milk", [("Milk", 1, "cup")], ENOUGH),
+    # (the larger of the two counts, and a cup of 237 ml is not 250)
+    ("1 cup (250 ml) milk", [("Milk", 250, "ml")], ENOUGH),
+    ("1 cup (250 ml) milk", [("Milk", 1, "cup")], SHORT),
     ("200 g (7 oz) flour", [("Flour", 200, "g")], ENOUGH),
     ("2 cups flour (250 g)", [("Flour", 2, "cup")], ENOUGH),
     # ...unless the two can be compared and are not the same amount
@@ -279,7 +281,13 @@ TWO_MEASURES = [
     ("7oz/200g butter", [("Butter", 200, "g")], ENOUGH),
     ("7oz/200g butter", [("Butter", 190, "g")], SHORT),
     ("about 200g/7oz butter", [("Butter", 200, "g")], ENOUGH),
-    ("50g/2oz butter", [("Butter", 50, "g")], ENOUGH),
+    # the larger of the two counts
+    ("50g/2oz butter", [("Butter", 57, "g")], ENOUGH),
+    ("50g/2oz butter", [("Butter", 56, "g")], SHORT),
+    ("4 oz/125g butter", [("Butter", 125, "g")], ENOUGH),
+    ("4 oz/125g butter", [("Butter", 124, "g")], SHORT),
+    ("4 oz (125 g) butter", [("Butter", 124, "g")], SHORT),
+    ("4 oz butter, or 125 g", [("Butter", 124, "g")], SHORT),
     ("40g/1½oz butter", [("Butter", 39, "g")], SHORT),
     ("600g/1lb 5oz butter", [("Butter", 600, "g")], ENOUGH),
     ("1lb 5oz/600g butter", [("Butter", 590, "g")], SHORT),
@@ -291,7 +299,7 @@ TWO_MEASURES = [
     ("200g/7oz butter, plus 50g/2oz to serve", [("Butter", 9000, "g")],
      UNKNOWN),
     ("200g/7oz butter and 2 eggs", [("Butter", 9000, "g")], ABSENT),
-    # a pint is 568 ml or 473: the millilitres say which
+    # a pint is 568 ml or 473
     ("600ml/1 pint milk", [("Milk", 600, "ml")], ENOUGH),
     ("1 pint/600ml milk", [("Milk", 500, "ml")], SHORT),
     ("500ml/1 pint milk", [("Milk", 500, "ml")], ENOUGH),
@@ -359,7 +367,29 @@ FAT = [
     ("250 ml milk (2% fat)", [("Milk 3.5%", 250, "ml")], UNKNOWN),
     ("250 ml milk (2% fat)", [("2% milk", 250, "ml")], ENOUGH),
     ("250 ml milk (2% fat)", [("Skimmed milk", 250, "ml")], UNKNOWN),
+    # ...and the "lean" of a figure is not the word on the lot
+    ("500 g 80% lean beef mince", [("Lean beef mince", 900, "g")], UNKNOWN),
+    # fat-free is 0%, however it is written
+    ("200 g 5% fat yogurt", [("Fat-free yogurt", 500, "g")], UNKNOWN),
+    ("200 g yogurt (5% fat)", [("Yogurt (fat free)", 500, "g")], UNKNOWN),
+    ("200 g yogurt, 5% fat", [("Non-fat yogurt", 500, "g")], UNKNOWN),
+    ("250 ml milk (3.5% fat)", [("Fat-free milk", 500, "ml")], UNKNOWN),
+    ("250 ml milk (3.5% fat)", [("Fat free milk", 500, "ml")], UNKNOWN),
+    ("250 ml milk (3.5% fat)", [("Milk (nonfat)", 500, "ml")], UNKNOWN),
+    ("200 g yogurt (0% fat)", [("Fat-free yogurt", 200, "g")], ENOUGH),
+    ("200 g fat-free yogurt", [("Fat-free yogurt", 200, "g")], ENOUGH),
+    ("200 g yogurt", [("Fat-free yogurt", 500, "g")], UNKNOWN),
+    # any milk is milk; whole milk is not any
+    ("250 ml milk", [("2% milk", 250, "ml")], ENOUGH),
+    ("250 ml milk", [("Skimmed milk", 250, "ml")], ENOUGH),
+    ("250 ml whole milk", [("2% milk", 500, "ml")], UNKNOWN),
+    ("250 ml whole milk", [("Milk 3.5%", 250, "ml")], ENOUGH),
+    ("250 ml skimmed milk", [("Milk 3.5%", 500, "ml")], UNKNOWN),
     # no other percentage is fat, and nothing else goes with it
+    ("200 g 40% milk chocolate", [("Milk chocolate", 500, "g")], UNKNOWN),
+    ("200 g milk chocolate", [("40% milk chocolate", 200, "g")], ENOUGH),
+    ("200 g 70% dark chocolate", [("Dark chocolate", 500, "g")], UNKNOWN),
+    ("200 g dark chocolate", [("70% dark chocolate", 200, "g")], ENOUGH),
     ("200 g chocolate (70% cocoa)", [("Chocolate", 500, "g")], UNKNOWN),
     ("500g beef mince (5% fat, plus 200g)", [("Beef mince", 9000, "g")],
      UNKNOWN),
@@ -396,6 +426,19 @@ PREPARED = [
     ("200 g mushrooms, dried", [("Mushrooms", 200, "g")], UNKNOWN),
     ("200 g mushrooms, washed and dried", [("Dried mushrooms", 200, "g")],
      UNKNOWN),
+    # ...and none of it says that the food is fresh, but for these two
+    ("200 g dates, stones removed", [("Dates", 200, "g")], ENOUGH),
+    ("200 g dates, stones removed", [("Fresh dates", 500, "g")], UNKNOWN),
+    ("200 g tuna, warmed", [("Fresh tuna", 500, "g")], UNKNOWN),
+    ("20 g thyme, washed and dried", [("Fresh thyme", 20, "g")], ENOUGH),
+    ("20 g thyme, washed and dried", [("Dried thyme", 500, "g")], UNKNOWN),
+    ("20 g thyme, leaves picked", [("Fresh thyme", 20, "g")], ENOUGH),
+    ("20 g fresh thyme, washed and dried", [("Thyme", 500, "g")], UNKNOWN),
+    ("20 g fresh apricots, slightly dried", [("Fresh apricots", 20, "g")],
+     ENOUGH),
+    ("20 g fresh apricots, slightly dried", [("Dried apricots", 500, "g")],
+     UNKNOWN),
+    ("1 tsp fresh/dried thyme", [("Dried thyme", 500, "g")], ENOUGH),
     # something goes in it
     ("200 g butter, mixed with 2 tbsp cream", _MUCH, UNKNOWN),
     ("200 g butter, mixed with cream", _MUCH, UNKNOWN),
@@ -633,7 +676,8 @@ PLAIN_AMOUNTS = [
     # The leading amount is the one compared, whatever a conversion beside it
     # rounds to: 454 g here, never 450.
     ("1 lb beef (450 g)", [("Beef", 452, "g")], SHORT),
-    ("450 g beef (1 lb)", [("Beef", 452, "g")], ENOUGH),
+    ("450 g beef (1 lb)", [("Beef", 454, "g")], ENOUGH),
+    ("450 g beef (1 lb)", [("Beef", 452, "g")], SHORT),
     # A name the lexicon does not list is vouched for by a lot of exactly
     # that name — and by nothing less.
     ("100 g kosher salt", [("Kosher salt", 500, "g")], ENOUGH),
@@ -780,6 +824,14 @@ ROWS = [
      [("Dried mushrooms", 9000, "g")], UNKNOWN),
     ({"display": "200 g spinach", "note": "washed and dried"},
      [("Spinach", 200, "g")], ENOUGH),
+    ({"display": "20 g thyme", "note": "washed and dried"},
+     [("Fresh thyme", 20, "g")], ENOUGH),
+    ({"display": "20 g fresh thyme", "note": "washed and dried"},
+     [("Thyme", 500, "g")], UNKNOWN),
+    ({"display": "250 ml milk", "note": "3.5% fat"},
+     [("Fat-free milk", 500, "ml")], UNKNOWN),
+    ({"display": "200 g yogurt", "note": "5% fat"},
+     [("Yogurt", 200, "g")], ENOUGH),
     # "200g/7oz" is stored as 200 of nothing, or by a client that read it, of g
     ({"display": "200g/7oz butter", "quantity": 200, "unit": "g"},
      [("Butter", 199, "g")], SHORT),
