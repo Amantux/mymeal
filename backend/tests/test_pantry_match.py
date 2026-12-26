@@ -812,6 +812,19 @@ def test_a_food_only_foodcore_knows_is_vouched_for_by_its_foodcore_name():
         "identity", "enough", "compared")
 
 
+def test_foodcores_name_vouches_for_the_keyed_lot_and_no_other():
+    """The second lot matches by name, and its label holds something nobody
+    here can read. The first lot's key says nothing about it."""
+    recipe = _Recipe("R", []).add(
+        "200 g teff", food=SimpleNamespace(name="teff", aliases=""))
+    stock = [grams("Highland grain", 50, key=TEFF),
+             grams("Teff (mix 50/50)", 500)]
+    got = inventory.rank_recipes([recipe], stock)[0]["ingredients"][0]
+
+    assert (got["matchedOn"], got["quantity"], got["basis"]) == (
+        "name", "unknown", None)
+
+
 def test_a_state_only_the_note_declares_is_asked_of_a_keyed_lot_too():
     """The key was looked up from "quinoa"; the row's note says "cooked". 500 g
     of the dry grain is not known to be 200 g of that."""
