@@ -22,6 +22,7 @@ whether to hit Update — not for developers reading a diff.
   larger one counts: "4 oz/125g butter" needs 125 g.
 - When a recipe gives a weight beside a cup, "1 cup (110 g) oats", that weight is
   what counts.
+
 ## 1.2.81
 
 - **OpenAI shuts down `gpt-4o-mini` on 14 January 2027, so myMeal now uses `gpt-6-luna`.**
