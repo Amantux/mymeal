@@ -1,13 +1,19 @@
 """A word that decides whether a food is safe stays on what is to be bought."""
+import random
+import re
 from datetime import date
+from types import SimpleNamespace
 
 import mcp_server
 import pytest
+from fixtures import pantry_recipes, pantry_recipes_24
 from test_mcp_recipe_tools import _fn, mcp_api  # noqa: F401
 
 from app.extensions import db
 from app.models import Recipe, ShoppingListItem
 from app.services.ai import agent
+from app.services.plan_ingredients import _ingredient_name
+from app.services.shopping import build_from_recipes
 
 
 def _save(client, *rows, **more):
@@ -51,6 +57,100 @@ def _editor(quantity, unit, food, note="", qualifier=""):
 def _set(text):
     return set(text.replace("-", " ").replace("soya", "soy")
                .replace("'s", "").split())
+
+
+def _plain_row(line, **more):
+    return SimpleNamespace(**{
+        "display": line, "food": None, "food_id": None, "unit": None,
+        "qualifier": "", "note": "", "quantity": 1, "free_text": False,
+        "ref_recipe": None, "ref_recipe_id": None, **more})
+
+
+def _listed(*rows):
+    return [i["display"] for i in build_from_recipes(
+        [SimpleNamespace(id="r", ingredients=list(rows))])]
+
+
+def _ways(words, food):
+    butter = SimpleNamespace(name=food, aliases=[], aisle="")
+    row, tied = _plain_row, {"food": butter, "food_id": "f"}
+    return [
+        row(f"50 g {words} {food}"), row(f"50 g {food} ({words})"),
+        row(f"50 g ({words}) {food}"), row(f"50 g {food}, {words}"),
+        row(f"50 g large {words} {food}, chopped"),
+        row(f"50 g {food}", note=words), row(f"50 g {food}", qualifier=words),
+        row(f"50 g {words} {food}", **tied),
+        row(f"50 g {food}, {words}", note=words, **tied),
+        row(f"50 g {food}", note=words, **tied),
+        row(f"50 g {food}", qualifier=words, **tied),
+        row("", qualifier=words, **tied)]
+
+
+#: Words nobody listed, made up anew from a fixed seed, and some that were
+#: forgotten once.
+_DICE = random.Random(121)
+MADE_UP = ["".join(_DICE.choice(c) for c in ("bdfgklmnprtvz", "aeiou") * 4)
+           for _ in range(25)]
+FORGOTTEN = [
+    "tapioca", "cassava", "millet", "sorghum", "teff", "maize", "soja",
+    "soybean", "tigernut", "dairyfree", "lactofree", "nondairy", "plantbased",
+    "glutenfree", "free-from", "coeliac", "sunflower", "turkey", "veg",
+    "imitation", "non-alcoholic", "unpasteurised", "raw milk", "вегетарианский"]
+
+
+@pytest.mark.parametrize("words", MADE_UP + FORGOTTEN)
+def test_a_word_nobody_listed_is_kept(words):
+    said = set(words.replace("-", " ").split())
+    for food in ("butter", "milk", "flour", "cheese", "sausages", "bacon",
+                 "crab", "beer", "pasta", "eggs", "cheddar"):
+        ways = _ways(words, food)
+        for row in ways:
+            plain, other = _listed(_plain_row(f"50 g {food}"), row)
+            assert plain in (food, food.rstrip("s"))
+            assert said <= set(re.findall(r"[^\W\d_]+", other)), row
+            assert food in other
+            told = _ingredient_name(row)
+            assert said <= set(re.findall(r"[^\W\d_]+", told)), row
+        assert len(_listed(*ways)) == 1, food
+
+
+def test_the_claim_comes_first_in_what_edibl_is_told():
+    for row in _ways("vegan", "butter")[1:4] + _ways("vegan", "butter")[5:7]:
+        assert _ingredient_name(row) == "vegan butter"
+
+
+@pytest.mark.parametrize("texts", [
+    ("50 g shrimp", "50 g prawns, peeled and deveined", "50 g king prawns"),
+    ("50 g goat's cheese", "50 g goats cheese", "50 g goats' cheese",
+     "50 g goat cheese"),
+    ("50 g vegan sausage", "50 g vegan sausages", "50 g sausages (vegan)"),
+    ("50 g gluten-free flour", "50 g gluten free flour", "50 g flour, gluten-free"),
+    ("50 g soya milk", "50 g soy milk", "50 g soja milk", "50 g milk (soya)"),
+])
+def test_two_spellings_of_one_thing_are_one_row(texts):
+    assert len(_listed(*map(_plain_row, texts))) == 1
+
+
+def test_a_choice_is_not_added_to_what_it_offers():
+    assert len(_listed(_plain_row("1 l milk, whole or oat"),
+                       _plain_row("1 l oat milk"), _plain_row("1 l milk"))) == 3
+
+
+def test_ordinary_recipes_make_hardly_more_rows():
+    """367 lines of real recipes were 132 rows by plain name alone. The rest
+    are basmati and arborio rice, dried thyme, pork sausages and the like."""
+    def texts(value):
+        if isinstance(value, dict):
+            value = list(value.values())
+        return [value] if isinstance(value, str) else [
+            text for one in value for text in texts(one)] if isinstance(
+                value, (list, tuple)) else []
+    lines = dict.fromkeys(text for text in (
+        *texts(pantry_recipes.RECIPES), *texts(pantry_recipes_24.RECIPES))
+        if re.match(r"[\d½¼¾a-zA-Z]", text))
+
+    assert len(lines) == 367
+    assert len(_listed(*map(_plain_row, lines))) <= 139
 
 
 @pytest.mark.parametrize("words, food", [
@@ -106,14 +206,29 @@ def test_two_of_the_same_are_one_purchase(auth_client):
 
 
 @pytest.mark.parametrize("row, display", [
-    ("50 g butter (vegan)", "butter (vegan)"),
-    ("50 g butter, vegan", "butter, vegan"),
+    ("50 g butter (vegan)", "vegan butter"),
+    ("50 g (vegan) butter", "vegan butter"),
+    ("50 g butter, vegan", "vegan butter"),
+    ("50 g butter, not vegan", "butter (not vegan)"),
+    ("50 g butter, whole or oat", "butter (whole or oat)"),
+    ("50 g butter, for the almond cake", "butter (for the almond cake)"),
+    ("50 g vegan butter (contains nuts)", "vegan butter (contains nuts)"),
+    ("50 g butter, vegan, may contain nuts",
+     "vegan butter (may contain nuts)"),
+    ("50 g butter, Breton style farmhouse churned",
+     "butter (Breton style farmhouse churned)"),
+    ("50 g butter without milk", "butter without milk"),
+    ("200 g pasta made from lentils", "pasta made from lentils"),
+    ("200 g rice, water, salt", "rice (water, salt)"),
+    ("Salt and pepper", "Salt and pepper"),
     ("1 bottle of lactose-free milk", "lactose-free milk"),
     ("50 g butter or vegan butter, melted", "butter or vegan butter"),
     ("200 g tin sardines in soya oil", "tin sardines in soya oil"),
     ("8 corn or flour tortillas", "corn or flour tortillas"),
-    (_editor("50", "g", "butter", note="vegan"), "butter, vegan"),
-    ({"display": "50 g butter", "note": "dairy-free"}, "butter, dairy-free"),
+    (_editor("50", "g", "butter", note="vegan"), "vegan butter"),
+    ({"display": "50 g butter", "note": "dairy-free"}, "dairy-free butter"),
+    ({"display": "200 ml milk", "note": "oat"}, "oat milk"),
+    ({"display": "50 g margarine", "food": "butter"}, "margarine (butter)"),
     ({"display": "a knob of vegan butter, to finish", "freeText": True},
      "a knob of vegan butter, to finish"),
     ({"display": "2 handfuls of vegan butter", "freeText": True},
@@ -130,13 +245,30 @@ def test_wherever_the_row_says_it(auth_client, row, display):
 @pytest.mark.parametrize("text, display", [
     ("50 g unsalted butter", "butter"), ("4 large free-range eggs", "egg"),
     ("100 g kosher salt", "salt"), ("2 tsp Vietnamese cinnamon", "cinnamon"),
-    ("50 g butter, for the almond cake", "butter"),
+    ("50 g butter, cut into 2 cm cubes, at room temperature", "butter"),
+    ("2 onions, peeled and finely chopped", "onion"),
+    ("3 tbsp olive oil, plus extra for drizzling", "olive oil"),
+    ("2 x 400 g tins chopped tomatoes, drained", "tomato"),
+    ("1 (400g) can kidney beans", "kidney beans"),
+    ("1 tsp freshly ground black pepper", "black pepper"),
+    ("200 g raw king prawns", "prawns"), ("200 g shrimp", "prawns"),
+    ("50 g butter, for the sauce", "butter"),
+    ({"display": "50 g butter", "note": "Use the best you can find"}, "butter"),
     ("200 g rice", "rice"), ("250 ml oat milk", "oat milk"),
 ])
 def test_any_other_variety_is_dropped_as_before(auth_client, text, display):
     (item,) = _from_recipes(auth_client, _save(auth_client, text))
 
     assert item["display"] == display
+
+
+def test_a_long_note_fits_the_column(auth_client):
+    note = "or the vegan one " * 30
+    (item,) = _from_recipes(auth_client, _save(
+        auth_client, {"display": "50 g butter", "note": note.strip()}))
+
+    assert item["display"].startswith("butter (or the vegan one")
+    assert len(item["display"]) == ShoppingListItem.display.type.length
 
 
 def test_a_linked_recipe_keeps_it_too(auth_client):

@@ -14,7 +14,7 @@ from .components import (  # noqa: F401 — re-exported for callers/tests
     _MAX_COMPONENT_EXPANSIONS,
     iter_leaf_ingredients,
 )
-from .safety_words import in_its_own_words
+from .safety_words import asked_for
 from .units import parse_line
 
 
@@ -85,12 +85,11 @@ def build_from_entries(pairs) -> list[dict]:
                 aisle = ""
             # "Vegan butter" is not butter to whoever needs it to be vegan.
             food_id = ing.food_id
-            own = in_its_own_words(
-                ing, ing.food.name if ing.food else food_key)
-            if own:
-                name = own
-                food_id = None
-                food_key = ("own words", name.lower().replace("-", " "))
+            asked = asked_for(ing, prose=bool(ing.free_text))
+            if asked.name:
+                name, food_id = asked.name, None
+            if asked.name or not ing.food:
+                food_key = asked.key or name.lower()
             unit = (ing.unit.abbreviation or ing.unit.name) if ing.unit else ""
             key = (food_key, unit)
             if key not in agg:
