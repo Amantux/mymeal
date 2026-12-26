@@ -180,16 +180,18 @@ def test_a_genuinely_new_food_is_still_created(auth_client):
 
 # --- the second foreign key -------------------------------------------------
 
-def _on_a_list(client, food_id, name="L"):
+def _on_a_list(client, food, name="L"):
     """A shopping list carrying a real food_id.
 
     Note the route: POST /shopping-lists/<id>/items IGNORES foodId, so building
     the fixture that way produced items with food_id NULL and three tests that
-    passed with the bug fully present. Only the from-recipes path populates it.
+    passed with the bug fully present. Only the from-recipes path populates it,
+    and only for a line that says no more than the food does.
     """
+    food_id = food["id"]
     recipe = client.post("/api/v1/recipes", json={
         "name": f"R{name}",
-        "ingredients": [{"display": "thing", "foodId": food_id}],
+        "ingredients": [{"display": food["name"], "foodId": food_id}],
     }).get_json()
     sl = client.post("/api/v1/shopping-lists", json={"name": name}).get_json()
     client.post(f"/api/v1/shopping-lists/{sl['id']}/from-recipes",
@@ -205,14 +207,14 @@ def test_deleting_a_food_on_a_shopping_list_no_longer_500s(auth_client):
     shopping_list_items does too, and detaching only the first still left the
     delete violating a foreign key."""
     food = _food(auth_client, "probefood")
-    _on_a_list(auth_client, food["id"])
+    _on_a_list(auth_client, food)
 
     assert auth_client.delete(f"/api/v1/foods/{food['id']}").status_code == 204
 
 
 def test_deleting_a_food_keeps_the_shopping_line(auth_client):
     food = _food(auth_client, "probefood")
-    sl = _on_a_list(auth_client, food["id"])
+    sl = _on_a_list(auth_client, food)
 
     auth_client.delete(f"/api/v1/foods/{food['id']}")
 
@@ -225,7 +227,7 @@ def test_merge_moves_shopping_references_too(auth_client, app):
     pointing at a row that is about to be deleted."""
     keep = _food(auth_client, "cinnamon")
     drop = _food(auth_client, "Vietnamese cinnamon")
-    sl = _on_a_list(auth_client, drop["id"])
+    sl = _on_a_list(auth_client, drop)
 
     r = auth_client.post(f"/api/v1/foods/{keep['id']}/merge",
                          json={"fromId": drop["id"], "confirm": True})

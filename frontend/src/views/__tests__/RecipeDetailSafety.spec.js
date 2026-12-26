@@ -609,6 +609,46 @@ describe('diet advisories', () => {
       }
     })
 
+  const NINE = ['Milk', 'Egg', 'Fish', 'Crustacean shellfish', 'Tree nuts',
+                'Peanuts', 'Wheat', 'Soybeans', 'Sesame']
+
+  test.each(['contains', 'may_contain'])('all nine allergens are named: %s', async (state) => {
+    const w = await mountWith({ ...SCREENED,
+      allergens: NINE.map((l) => allergen(l, l, state)) })
+
+    const word = state === 'contains' ? 'Contains' : 'May contain'
+    expect(chip(w).text()).toBe(`${word} crustacean shellfish, egg, fish, milk, `
+      + 'peanuts, sesame, soybeans, tree nuts, wheat')
+  })
+
+  test('each allergen in turn is named by its own state among all the others', async () => {
+    const STATES = ['contains', 'may_contain', 'unknown', 'no_known_ingredient_identified']
+    for (let shift = 0; shift < STATES.length; shift += 1) {
+      const rows = NINE.map((l, i) => allergen(l, l, STATES[(i + shift) % 4]))
+      const w = await mountWith({ ...SCREENED, allergens: rows })
+      const parts = chip(w).text().toLowerCase().split(' · ')
+      for (const row of rows) {
+        const name = row.label.toLowerCase()
+        const where = parts.filter((p) => p.replace(/^(may contain|contains) /, '')
+          .split(', ').includes(name))
+        if (row.state === 'contains') expect(where).toEqual([parts[0]])
+        else if (row.state === 'may_contain') expect(where).toEqual([parts[1]])
+        else expect(where).toEqual([])
+      }
+      expect(parts[0]).toMatch(/^contains /)
+      expect(parts[1]).toMatch(/^may contain /)
+      expect(chip(w).text()).not.toContain('more')
+    }
+  })
+
+  test('a garlic baguette: what it has, what it may have, and the diet', async () => {
+    const w = await mountWith({ ...SCREENED,
+      allergens: [allergen('wheat', 'Wheat', 'contains'), allergen('milk', 'Milk', 'may_contain')],
+      diets: [allergen('gf', 'Gluten-free', 'incompatible')] })
+
+    expect(chip(w).text()).toBe('Contains wheat · May contain milk · Not gluten-free')
+  })
+
   test('several failed diets each say so, also behind an allergen', async () => {
     const w = await mountWith({ ...SCREENED,
       allergens: [allergen('milk', 'Milk', 'may_contain')],
