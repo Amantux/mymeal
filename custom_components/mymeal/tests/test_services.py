@@ -240,3 +240,110 @@ async def test_list_recipe_versions_returns_the_documented_shape(
     assert [v["id"] for v in result["versions"]] == ["v1", "v2"]
     assert result["versions"][1]["kind"] == "experiment"
     assert result["versions"][1]["rating"] == 4
+
+
+# --- what can I cook: the sentence must not outrun the facts ----------------
+
+def _spoken(**top):
+    suggestion = {"name": "Pancakes", "haveCount": 3, "totalCount": 3, **top}
+    return services.speak_suggestions({"status": "ok", "suggestions": [suggestion]})
+
+
+def test_speech_says_you_can_only_when_the_amounts_were_checked():
+    assert _spoken(canMake=True) == "You can make Pancakes with what you have."
+
+
+def test_speech_does_not_call_a_short_or_unchecked_recipe_makeable():
+    """3 of 3 on hand is presence. Short of one and unable to check another is
+    not 'you can make this', and voice is where nobody sees the detail."""
+    said = _spoken(canMake=False, shortCount=1, missingCount=0, unknownCount=1)
+
+    assert said == ("You could make Pancakes — you have 3 of 3 ingredients. "
+                    "There isn't enough of 1 of them. "
+                    "I couldn't check the amount of 1.")
+
+
+def test_speech_does_not_count_tap_water_as_missing():
+    """It is not on hand, and it is not wanted: 2 of 4 on hand and one of the
+    four is water, one is not there, one is short."""
+    said = _spoken(
+        haveCount=2, totalCount=4, missingCount=2, canMake=False, shortCount=2,
+        unknownCount=0, ingredients=[
+            {"onHand": False, "quantity": "enough", "basis": "assumed"},
+            {"onHand": False, "quantity": "short", "basis": None},
+            {"onHand": True, "quantity": "short", "basis": "compared"},
+            {"onHand": True, "quantity": "enough", "basis": "compared"}])
+
+    assert said == ("You could make Pancakes — you have 3 of 4 ingredients. "
+                    "There isn't enough of 1 of them.")
+
+
+def test_speech_says_when_water_stands_in_for_something():
+    water = {"ingredient": "1 l stock or water", "onHand": False,
+             "quantity": "enough", "basis": "assumed",
+             "reason": "made_with_water", "reasonText":
+             "myMeal found no stock, so this would be made with water."}
+    plain = {**water, "ingredient": "1 cup water",
+             "reason": "tap_water_assumed", "reasonText": "Tap water is assumed."}
+
+    assert _spoken(canMake=True, ingredients=[plain, water]) == (
+        "You can make Pancakes with what you have. For 1 l stock or water: "
+        "myMeal found no stock, so this would be made with water.")
+    assert _spoken(canMake=True, ingredients=[plain]) == (
+        "You can make Pancakes with what you have.")
+
+
+def test_speech_says_why_it_could_not_check():
+    said = _spoken(canMake=False, shortCount=0, missingCount=0, unknownCount=2,
+                   ingredients=[
+        {"ingredient": "2 eggs", "quantity": "enough", "reasonText": None},
+        {"ingredient": "200 g butter", "quantity": "unknown", "reasonText":
+         "You have Lurpak Spreadable, but myMeal can't tell which food it is. "
+         "Choose its food in Edibl."},
+        {"ingredient": "5 g salt", "quantity": "unknown", "reasonText": "No."}])
+
+    assert said == (
+        "You could make Pancakes — you have 3 of 3 ingredients. "
+        "I couldn't check the amount of 2. For 200 g butter: You have Lurpak "
+        "Spreadable, but myMeal can't tell which food it is. Choose its food "
+        "in Edibl.")
+
+
+def test_speech_does_not_call_it_makeable_when_all_is_on_hand_but_one_is_short():
+    """3 of 3 and nothing unchecked: the count alone would say yes."""
+    said = _spoken(canMake=False, shortCount=1, missingCount=0, unknownCount=0)
+
+    assert said == ("You could make Pancakes — you have 3 of 3 ingredients. "
+                    "There isn't enough of 1 of them.")
+
+
+def test_speech_reads_out_the_first_of_the_five_it_was_handed():
+    """The integration asks for `limit: 5` and speaks the first, in the order
+    myMeal ranked them: what can be made, then the most on hand."""
+    five = [{"name": "Honey Milk", "haveCount": 2, "totalCount": 2,
+             "canMake": True},
+            {"name": "Custard", "haveCount": 3, "totalCount": 4},
+            {"name": "Flatbread", "haveCount": 2, "totalCount": 3},
+            {"name": "Pancakes", "haveCount": 2, "totalCount": 4},
+            {"name": "Big Batch", "haveCount": 1, "totalCount": 4}]
+
+    said = services.speak_suggestions({"status": "ok", "suggestions": five})
+    assert said == ("You can make Honey Milk with what you have. "
+                    "I found 5 options in total.")
+
+    nearly = services.speak_suggestions({"status": "ok",
+                                         "suggestions": five[1:]})
+    assert nearly == ("You could make Custard — you have 3 of 4 ingredients. "
+                      "I found 4 options in total.")
+
+
+def test_speech_does_not_count_a_missing_ingredient_twice():
+    """`shortCount` includes the ones not on hand, which '2 of 3' already said."""
+    said = _spoken(haveCount=2, canMake=False, shortCount=1, missingCount=1,
+                   unknownCount=0)
+
+    assert said == "You could make Pancakes — you have 2 of 3 ingredients."
+
+
+def test_speech_is_unchanged_against_a_mymeal_without_the_new_fields():
+    assert _spoken() == "You could make Pancakes — you have 3 of 3 ingredients."

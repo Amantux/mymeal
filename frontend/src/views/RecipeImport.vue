@@ -2,6 +2,7 @@
 import { ref, computed, watch, nextTick } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { api, streamPost } from '../api'
+import { ingredientToRow, rowToPayload, tidiedRow } from '../utils/ingredientEdit'
 import { useUI } from '../stores/ui'
 import InputMethods from '../components/InputMethods.vue'
 
@@ -260,26 +261,11 @@ async function applyReview() {
     // replaces the ingredient list wholesale, so a partial payload would drop
     // the rest of the recipe.
     const rows = imported.value.ingredients.map((ing, i) => {
+      // Through the editor's own rows: this payload replaces every ingredient,
+      // so it has to carry everything a row can be.
+      const row = ingredientToRow(ing)
       const p = byDisplay.get(ing.display)
-      return {
-        display: ing.display,
-        quantity: p ? p.quantity : ing.quantity,
-        unit: p ? p.unit : ing.unit?.name || '',
-        food: p ? p.food : ing.food?.name || '',
-        note: p ? p.note : ing.note,
-        section: ing.section,
-        position: i,
-        // A component (another recipe used as an ingredient) has no food, and
-        // omitting this would silently unlink it. An import can't produce one
-        // today, but this payload is a full replacement — it has to carry
-        // everything a row can be.
-        refRecipeId: ing.refRecipe?.id || null,
-        // Carried for the same reason, not guessed: an import never SETS this
-        // (an unparsed imported line is the legacy shape, and the flag is the
-        // author's decision in the editor), but this payload replaces every
-        // row, so a flag that did exist would be dropped here.
-        freeText: !!ing.freeText,
-      }
+      return rowToPayload(p ? tidiedRow(row, p) : row, i)
     })
     await api.put(`/recipes/${imported.value.id}`, { ingredients: rows })
     finishReview(`Recipe imported — ${kept.length} line${kept.length === 1 ? '' : 's'} tidied up`)

@@ -2,7 +2,7 @@
 
 The pure half of the food resolver — lexicon only, **no database**, safe to call
 from hot read paths (``units._density_for``, ``conversions.food_term``,
-``inventory._ingredient_covered``). The DB-backed half lives alongside it and
+``inventory._name_matches``). The DB-backed half lives alongside it and
 ranks against a household's own ``Food`` rows.
 
 See ``docs/adr/0001-canonical-foods-and-qualifiers.md``. The short version:
@@ -37,6 +37,11 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from functools import lru_cache
+
+#: How many names the text functions below remember. They are pure, and one
+#: suggest call asks the same few hundred names of them for every recipe.
+_REMEMBERED = 4096
 
 # --- seed vocabulary ---------------------------------------------------------
 # name -> (classification, allergens). Classification and allergens are what
@@ -629,6 +634,7 @@ def singularize(word: str) -> str:
     return word
 
 
+@lru_cache(maxsize=_REMEMBERED)
 def normalize_text(raw: str) -> str:
     """Lowercase, drop preparation after the first comma, strip punctuation."""
     low = (raw or "").strip().lower()
@@ -714,7 +720,13 @@ def _is_functional(qualifier: str) -> bool:
 # "pepper". Without this, "extra virgin olive oil" resolves to plain oil.
 _SEED_BY_LENGTH = sorted(SEED_FOODS, key=lambda n: (-len(n), n))
 
+# Each with the suffix ``normalize`` looks for, folded ONCE. Folding all ~400
+# seed names again on every call was nearly the whole cost of canonicalising a
+# name, and "what can I cook" canonicalises every line of every recipe.
+_SEED_SUFFIXES = tuple((head, " " + fold(head)) for head in _SEED_BY_LENGTH)
 
+
+@lru_cache(maxsize=_REMEMBERED)
 def normalize(raw: str) -> tuple[str, str, str]:
     """``(food, qualifier, matched_on)`` for a free-text ingredient name.
 
@@ -736,8 +748,7 @@ def normalize(raw: str) -> tuple[str, str, str]:
         return direct, "", ("exact" if fold(direct) == fold(text) else "alias")
 
     folded = fold(text)
-    for head in _SEED_BY_LENGTH:
-        suffix = " " + fold(head)
+    for head, suffix in _SEED_SUFFIXES:
         if not folded.endswith(suffix):
             continue
         qualifier = folded[: -len(suffix)].strip()
@@ -782,6 +793,7 @@ def is_known(name: str) -> bool:
     return _lookup(name) is not None
 
 
+@lru_cache(maxsize=_REMEMBERED)
 def match_key(raw: str) -> str:
     """The canonical key for asking "are these two texts the same food?".
 
@@ -820,6 +832,23 @@ def classification(raw: str) -> str:
     return entry[0] if entry else ""
 
 
+@lru_cache(maxsize=_REMEMBERED)
+def dropped_qualifier(raw: str) -> str:
+    """The words ``match_key`` drops to reach the canonical food — "" when it
+    drops nothing but preparation and grade.
+
+    "runny honey" and "vegan butter" both canonicalise to their head noun, and
+    for the questions ``match_key`` exists to answer that is right. It is not
+    right for a caller that is about to claim the two are THE SAME FOOD on
+    stronger evidence than a name, or that a bare number counts the food: the
+    dropped word is "vegan" as readily as it is "runny", and "dozen" as readily
+    as "red". Such a caller asks here and declines when the answer is not "".
+    """
+    text = normalize_text(raw)
+    words = [w for w in text.split() if w not in PREPARATION_WORDS]
+    return normalize(" ".join(words))[1] if words else ""
+
+
 def counted_portion_word(raw: str) -> str:
     """The word a bare count in front of ``raw`` is really counting, when that
     word is NOT the food — otherwise "".
@@ -836,11 +865,7 @@ def counted_portion_word(raw: str) -> str:
     that ``normalize`` already performs; re-deriving it elsewhere is how two
     answers to one question start disagreeing.
     """
-    text = normalize_text(raw)
-    words = [w for w in text.split() if w not in PREPARATION_WORDS]
-    if not words:
-        return ""
-    _, qualifier, _ = normalize(" ".join(words))
+    qualifier = dropped_qualifier(raw)
     last = qualifier.split()[-1] if qualifier else ""
     return last if last and singularize(last) != last else ""
 

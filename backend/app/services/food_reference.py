@@ -228,6 +228,8 @@ def reset_cache() -> None:
         _lookup_grams.cache_clear()
         _lookup_reference_food_key.cache_clear()
         _reference_grams_for_key.cache_clear()
+        _name_index.cache_clear()
+        _scope.cache_clear()
         _lookup_composition.cache_clear()
 
 
@@ -1039,6 +1041,393 @@ def grams_per(unit: str, food_text: str, settings=None) -> float | None:
             )
         else:
             log.debug("foodcore lookup failed (%s)", type(exc).__name__)
+        return None
+
+
+# ===========================================================================
+# Food identity, for matching an ingredient to someone else's stock
+#
+# Edibl persists a foodcore key on a product (its ADR-0006) and serves it on
+# every stock lot. "Is this lot the food my ingredient names?" can therefore be
+# answered by KEY instead of by name — but only if both apps mean the same
+# thing by the key, and a foodcore key is a provider id that a rebuilt dataset
+# may legitimately re-point. So an identity here is always the pair
+# (key, snapshot version), and the two apps compare both.
+#
+# Nothing below decides a food. The identity is ``grams_per``'s own —
+# ``_lookup_reference_food_key``, foodcore's resolver first and its household
+# vocabulary second — so wherever a line HAS an identity it is the food the
+# line is weighed as, asserted by
+# ``test_identity_and_weight_agree_on_the_food``. It has one less often than it
+# has a weight: see ``food_identity``.
+# ===========================================================================
+
+
+def dataset_version(provider: str = "", settings=None) -> str:
+    """The loaded snapshot's version for `provider` ("SR Legacy 2018-04"), or "".
+
+    Mirrors foodcore's own precedence when a file holds several snapshots of
+    one provider (``Dataset._source_for``: most recent wins, tie-broken on the
+    version), because reporting a different snapshot than the one conversions
+    actually cite is how a version check starts passing for the wrong file.
+    Edibl's seam states the same rule for the same reason.
+    """
+    try:
+        ds = _dataset(settings)
+        if ds is None:
+            return ""
+        want = (provider or "").strip().lower()
+        matches = [s for s in ds.sources if not want or s.provider == want]
+        if not matches:
+            return ""
+        best = max(matches, key=lambda s: (s.retrieved_at, s.dataset_version))
+        return str(best.dataset_version)
+    except Exception as exc:  # noqa: BLE001 - provenance must never break a caller
+        log.debug("foodcore dataset version unavailable (%s)", type(exc).__name__)
+        return ""
+
+
+#: State spellings a pantry is labelled with and the weighing seam's list
+#: does not carry. ``declared_states`` reads both lists; ``_STATE_WORDS`` is
+#: deliberately left alone, because that list also decides which foods
+#: ``grams_per`` will weigh, and widening it there is a different change with
+#: a cost of its own — measured, these nine words take "1 cup dry lentils"
+#: (192 g), "dry oats", "dry breadcrumbs", "leftover rice" and "1 tbsp dry
+#: mustard" from an answer to a refusal. Here a word only ever makes two names
+#: LESS alike, and the cost of a false positive is an amount reported
+#: ``unknown``.
+_LABEL_STATE_WORDS = frozenset({
+    "sundried", "precooked", "microwave", "leftover", "roast", "baked",
+    "pickled", "crystallised", "crystallized", "dry",
+})
+
+
+def declared_states(text: str) -> frozenset[str]:
+    """The mass-changing states a food text declares: dried, cooked, canned...
+
+    For a caller outside this module that is comparing two NAMES rather than
+    choosing a food to weigh: blind to hyphens ("sun-dried tomatoes" declares
+    *dried*) and reading the label spellings above as well as
+    ``_STATE_WORDS``. Two texts that declare different states name foods whose
+    amounts are not interchangeable, however alike their canonical names — the
+    reason ``_reference_food`` refuses to let a canonical name stand in for a
+    line that lost a state word.
+    """
+    words = frozenset(
+        re.split(r"[^a-z0-9]+", (text or "").lower()))
+    return frozenset(words & (_STATE_WORDS | _LABEL_STATE_WORDS))
+
+
+def identity_states(food_key: str, version: str, settings=None) -> frozenset[str]:
+    """The states declared by the NAME of the food at `food_key`, when
+    `version` is the snapshot in use. Empty for no dataset, a key from another
+    snapshot (which may name another food), or a key that names nothing.
+
+    For a lot that carries an identity the caller could not use as one: the
+    lot is called "Rice" and keyed to "Rice, white, long-grain, cooked". The
+    name says rice; the key says which rice. Never raises.
+    """
+    try:
+        ds = _dataset(settings)
+        if ds is None or not food_key or not version:
+            return frozenset()
+        provider = food_key.split(":", 1)[0] if ":" in food_key else ""
+        if dataset_version(provider, settings) != version:
+            return frozenset()
+        row = ds.food(food_key)
+        return declared_states(row.name) if row is not None else frozenset()
+    except Exception as exc:  # noqa: BLE001 - a lookup must never break a caller
+        log.debug("foodcore state lookup failed (%s)", type(exc).__name__)
+        return frozenset()
+
+
+#: The foodcore dataset schema whose ``food`` table ``_name_index`` knows how
+#: to read. Any other version gets no index — every lookup then takes the full
+#: path, which is slower and gives the same answers.
+_INDEXED_SCHEMA = 3
+
+
+@dataclass(frozen=True)
+class _NameIndex:
+    """Every food name in a dataset, inverted: which foods contain a token."""
+
+    keys: tuple[str, ...]                    # position -> food key
+    source_ids: tuple[str, ...]              # position -> provider id
+    position: dict[str, int]                 # food key -> position
+    postings: dict[str, tuple[int, ...]]     # name token -> positions
+    identifiers: frozenset[str]              # every key and provider id
+
+    def covering(self, query: str) -> set[int]:
+        """Positions of the foods whose name contains EVERY token of `query` —
+        foodcore's "full-token coverage", the only way ``resolve_food`` puts a
+        food forward for a query that is not literally its key or provider id.
+        """
+        from foodcore.units import tokenise
+
+        lists = sorted((self.postings.get(token, ())
+                        for token in set(tokenise(query))), key=len)
+        if not lists or not lists[0]:
+            return set()
+        found = set(lists[0])
+        for more in lists[1:]:
+            found.intersection_update(more)
+            if not found:
+                break
+        return found
+
+
+@lru_cache(maxsize=2)
+def _name_index(ds) -> _NameIndex | None:
+    """The name index for `ds`, built once per dataset handle; None when it
+    cannot be built, which every caller reads as "no shortcut".
+
+    **Why it exists.** ``resolve_food`` prefilters with a leading-wildcard
+    LIKE — a full scan, ~8 ms on the shipped dataset — and "what can I cook"
+    asks which food a line is for every distinct line in a household's recipe
+    book. Most of those lines provably cannot resolve as written ("finely
+    chopped onion, plus extra" is in no food's name), and the scan is how
+    foodcore finds that out. Reading it off this index instead is what makes
+    the cost follow the number of FOODS a household cooks with rather than the
+    number of ways its recipes spell them.
+
+    **It decides nothing.** It answers one question — could ``resolve_food``
+    put any food forward for this text — and only ever to skip work whose
+    outcome is already known. Tokens come from foodcore's own ``tokenise``.
+
+    foodcore has no public way to list its foods, so this reads the ``food``
+    table of the dataset FILE, whose layout is a versioned contract
+    (``DATASET_SCHEMA_VERSION``): one read-only query, guarded on that version.
+    ~1.4 MB and ~0.1 s for the shipped 7,793 foods.
+    """
+    try:
+        if ds is None or ds.path is None or ds.schema_version != _INDEXED_SCHEMA:
+            return None
+        import sqlite3
+        from contextlib import closing
+
+        from foodcore.units import tokenise
+
+        with closing(sqlite3.connect(f"file:{ds.path}?mode=ro", uri=True)) as con:
+            rows = con.execute("SELECT key, name, source_id FROM food").fetchall()
+        postings: dict[str, list[int]] = {}
+        for pos, (_key, name, _source_id) in enumerate(rows):
+            for token in set(tokenise(name)):
+                postings.setdefault(token, []).append(pos)
+        keys = tuple(str(row[0]) for row in rows)
+        source_ids = tuple(str(row[2] or "") for row in rows)
+        return _NameIndex(
+            keys=keys, source_ids=source_ids,
+            position={key: pos for pos, key in enumerate(keys)},
+            postings={token: tuple(where) for token, where in postings.items()},
+            identifiers=frozenset(keys) | frozenset(filter(None, source_ids)))
+    except Exception as exc:  # noqa: BLE001 - an index is an optimisation
+        log.debug("foodcore name index unavailable (%s)", type(exc).__name__)
+        return None
+
+
+@lru_cache(maxsize=8)
+def _scope(ds, among: frozenset[str]) -> tuple[frozenset[int], frozenset[str]]:
+    """`among` as ``(index positions, provider ids)``.
+
+    Memoised on the frozenset itself: a caller ranking a recipe book passes
+    the SAME set for every line, and a frozenset hashes once.
+    """
+    index = _name_index(ds)
+    where = [index.position[key] for key in among if key in index.position]
+    return frozenset(where), frozenset(index.source_ids[pos] for pos in where)
+
+
+def _may_resolve(index: _NameIndex, query: str) -> bool:
+    """False only when no route ``_reference_food`` has can name a food for
+    `query` AS WRITTEN: it is not a key or provider id, no food's name covers
+    its tokens, and it is not a phrase of the household vocabulary."""
+    from foodcore.rules.household_v1 import household_source_id
+
+    return bool(query) and (query in index.identifiers
+                            or household_source_id(query) is not None
+                            or bool(index.covering(query)))
+
+
+def _may_resolve_to(ds, index: _NameIndex, queries: tuple[str, ...],
+                    among: frozenset[str]) -> bool:
+    """False only when none of `queries` can possibly resolve to one of the
+    keys in `among`.
+
+    A NECESSARY condition, read straight off the three ways ``_reference_food``
+    can name a food, so it can skip the lookup and never change an answer:
+
+    * ``resolve_food`` returns a food only if the food's name contains EVERY
+      token of the query (its "unique full-token coverage" rule) — or the query
+      is literally the food's key or provider id;
+    * the household vocabulary is an exact phrase -> provider id table.
+    """
+    from foodcore.rules.household_v1 import household_source_id
+
+    positions, source_ids = _scope(ds, among)
+    for query in queries:
+        if not query:
+            continue
+        if query in among or query in source_ids:
+            return True
+        if household_source_id(query) in source_ids:
+            return True
+        if not positions.isdisjoint(index.covering(query)):
+            return True
+    return False
+
+
+def food_identity(food_text: str, settings=None,
+                  among=None) -> tuple[str, str] | None:
+    """``(foodcore key, snapshot version)`` for the food a line names, or None.
+
+    None whenever there is no justified identity — no dataset, a name foodcore
+    refuses or does not know, or a snapshot that states no version (a key that
+    cannot say which file it belongs to cannot be compared with anyone else's).
+    None is the common answer and the safe one: the caller falls back to
+    matching by name, exactly as it did before identities existed.
+
+    **Stricter than ``grams_per``, on purpose.** That function may weigh
+    "vegan butter" as butter and "goat milk" as milk: myMeal's canonical name
+    drops the variety, and the two weigh near enough the same. An identity is a
+    claim that two things ARE the same food, so the canonical name stands in
+    for the written one only when canonicalising dropped nothing but
+    preparation and grade ("unsalted butter, softened"). A line that lost a
+    variety word must resolve as written or not at all.
+
+    `among`, when given, is the frozenset of keys the caller can do anything
+    with. A text that provably cannot resolve to one of them is answered None
+    without a lookup (see ``_may_resolve_to``); any other text is resolved in
+    full, so the result may still be a key outside `among`.
+
+    **What a lookup costs follows the food, not the spelling.** A line whose
+    text cannot resolve as written (``_may_resolve``) is looked up under its
+    canonical name — exactly what ``_reference_food`` would have fallen back
+    to after a scan that finds nothing — so "onion, finely chopped", "1 large
+    onion" and "onions (see note)" share one memoised answer instead of paying
+    for a scan each and filling the memo with three entries.
+
+    Never raises.
+    """
+    try:
+        ds = _dataset(settings)
+        if ds is None:
+            return None
+
+        from . import food_resolve  # local: keeps this module import-light
+
+        text = " ".join((food_text or "").split())
+        canonical = (food_resolve.match_key(food_text) or "").strip().lower()
+        if not canonical:
+            return None
+        if food_resolve.dropped_qualifier(food_text):
+            # An empty canonical switches off ``_reference_food``'s second and
+            # third steps and leaves the text as written to stand on its own.
+            canonical = ""
+        states = _declared_states(food_text)
+        index = _name_index(ds)
+        if index is not None:
+            if among is not None and not _may_resolve_to(
+                    ds, index, (text, canonical),
+                    among if isinstance(among, frozenset) else frozenset(among)):
+                return None
+            if not _may_resolve(index, text):
+                # Steps 1 and 3 of ``_reference_food`` find nothing for the
+                # text as written, so all that is left is its step 2 — the
+                # canonical name — and the conditions on it are repeated here
+                # rather than discovered by a scan: there must be one, it must
+                # differ from the text, and canonicalising must not have
+                # dropped a state word. Asked as its own text, the canonical
+                # name gets precisely that step and no other.
+                if (not canonical or canonical == text.lower()
+                        or states - _declared_states(canonical)
+                        or len(set(text.split())) > 64):
+                    return None
+                text = canonical
+        key = _lookup_reference_food_key(ds, text, canonical, states)
+        if key is None:
+            return None
+        version = dataset_version(key.split(":", 1)[0] if ":" in key else "",
+                                  settings)
+        return (key, version) if version else None
+    except Exception as exc:  # noqa: BLE001 - a lookup must never break a caller
+        log.debug("foodcore identity lookup failed (%s)", type(exc).__name__)
+        return None
+
+
+def is_a_name_of(food_text: str, food_key: str, settings=None) -> bool:
+    """Whether `food_text`, exactly as written, is a name for the food at
+    `food_key`: every word of it is a word of the name foodcore gives that
+    food, or it is the household word for it.
+
+    Narrower than ``food_identity`` on purpose. That function may fall back to
+    a line's canonical name, which is right for "which food is this" and no
+    use for "is this text ONLY the food": the fallback is exactly where the
+    words that were not the food get dropped. Nothing is canonicalised here.
+
+    False whenever it cannot be shown — no dataset, no index, an unknown key.
+    Never raises.
+    """
+    try:
+        ds = _dataset(settings)
+        index = _name_index(ds) if ds is not None else None
+        position = index.position.get(food_key) if index is not None else None
+        if position is None:
+            return False
+        from foodcore.rules.household_v1 import household_source_id
+
+        text = " ".join((food_text or "").split())
+        household = household_source_id(text)
+        return ((household is not None
+                 and household == index.source_ids[position])
+                or position in index.covering(text))
+    except Exception as exc:  # noqa: BLE001 - a lookup must never break a caller
+        log.debug("foodcore name check failed (%s)", type(exc).__name__)
+        return False
+
+
+def grams_per_for_key(unit: str, food_key: str, settings=None) -> float | None:
+    """Grams for ONE volume `unit` of the food at `food_key`, or None.
+
+    ``grams_per`` with the identity already in hand: an exact key lookup and no
+    name resolution at all. Volume units only (``_MEASURES``) — mass is
+    definitional and belongs to ``units``, and a COUNT ("1 clove") is absent
+    for the reason it is absent everywhere else in this module: foodcore
+    answers those from a convention it labels ``estimated``, and a bare float
+    cannot say so.
+
+    None on every foodcore refusal (unknown key, no portion row, published
+    variants that disagree). Never raises.
+    """
+    try:
+        if unit not in _MEASURES or not (food_key or "").strip():
+            return None
+        ds = _dataset(settings)
+        if ds is None:
+            return None
+        return _reference_grams_for_key(ds, food_key.strip(), unit)
+    except Exception as exc:  # noqa: BLE001 - a lookup must never break a caller
+        log.debug("foodcore key conversion failed (%s)", type(exc).__name__)
+        return None
+
+
+def packed_grams_for_key(unit: str, food_key: str, settings=None) -> float | None:
+    """Grams for ONE volume `unit` of the food PACKED ("1 cup packed brown
+    sugar"), or None.
+
+    ``grams_per_for_key`` refuses a food whose published portions differ by
+    preparation, because a bare "cup" does not say which. A line that does say
+    has its own row. The heaviest, if there are several. Never raises.
+    """
+    try:
+        ds = _dataset(settings)
+        food = ds.food_record(food_key) if ds is not None else None
+        if food is None:
+            return None
+        return max((p.gram_weight for measure in _MEASURES.get(unit, ())
+                    for p in food.qualified_portions(measure)
+                    if p.qualifier == "packed"), default=None)
+    except Exception as exc:  # noqa: BLE001 - a lookup must never break a caller
+        log.debug("foodcore packed portion failed (%s)", type(exc).__name__)
         return None
 
 

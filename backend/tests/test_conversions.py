@@ -462,4 +462,5 @@ def test_an_unreadable_amount_costs_scaling_not_the_ingredient(auth_client):
         "ingredients": [{"display": "a pinch of salt", "quantity": "loads"}]})
 
     assert r.status_code == 200
-    assert r.get_json()["ingredients"][0]["display"] == "a pinch of salt"
+    # The line is still there, and says what was typed: the two disagree.
+    assert r.get_json()["ingredients"][0]["display"] == "a pinch of salt, loads"

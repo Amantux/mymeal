@@ -1,0 +1,183 @@
+"""Twelve ordinary recipes, and a kitchen that has everything for all of them.
+
+The number this exists for: how many of the twelve "what can I cook" says can
+be made. Written the way recipes are written, before the rules that read them
+were changed to read more of it, and not adjusted to suit those rules since.
+
+Each line is ``(text, lot, cut)``. ``lot`` is the one thing in ``PANTRY`` the
+line needs, and ``cut`` an amount of it, in that lot's own unit, that is
+plainly NOT enough for the line (0 where any amount at all would do). Two lots
+for a line that names two foods.
+"""
+
+#: name -> (amount, unit), as Edibl holds them. "clove", "stick", "rasher",
+#: "can" and "bunch" are units Edibl has no base amount for.
+PANTRY = {
+    "Plain flour": (1500, "g"), "Self-raising flour": (1000, "g"),
+    "Caster sugar": (1000, "g"), "Brown sugar": (500, "g"),
+    "Butter": (1000, "g"), "Eggs": (12, "count"), "Milk": (2272, "ml"),
+    "Double cream": (600, "ml"), "Cheddar": (500, "g"),
+    "Parmesan": (200, "g"), "Olive oil": (750, "ml"),
+    "Vegetable oil": (1000, "ml"), "Sesame oil": (150, "ml"),
+    "Salt": (500, "g"), "Black pepper": (100, "g"),
+    "Ground cumin": (40, "g"), "Paprika": (45, "g"),
+    "Curry powder": (80, "g"), "Cinnamon": (40, "g"),
+    "Dried oregano": (20, "g"), "Chilli powder": (50, "g"),
+    "Bay leaves": (20, "count"), "Dried thyme": (20, "g"),
+    "Baking powder": (150, "g"), "Bicarbonate of soda": (200, "g"),
+    "Vanilla extract": (60, "ml"), "Soy sauce": (250, "ml"),
+    "Tomato puree": (200, "g"), "Dijon mustard": (200, "g"),
+    "Honey": (340, "g"), "Chicken stock": (2000, "ml"),
+    "Vegetable stock": (2000, "ml"), "Chopped tomatoes": (1600, "g"),
+    "Coconut milk": (800, "ml"), "Kidney beans": (3, "can"),
+    "Red lentils": (500, "g"), "Basmati rice": (1000, "g"),
+    "Spaghetti": (1000, "g"), "Macaroni": (500, "g"),
+    "Oats": (1000, "g"), "Chocolate chips": (300, "g"),
+    "Onions": (8, "count"), "Garlic": (20, "clove"),
+    "Carrots": (10, "count"), "Celery": (10, "stick"),
+    "Potatoes": (2500, "g"), "Red pepper": (3, "count"),
+    "Mushrooms": (500, "g"), "Spring onions": (12, "count"),
+    "Lemons": (4, "count"), "Ginger": (150, "g"), "Bananas": (6, "count"),
+    "Apples": (8, "count"), "Parsley": (2, "bunch"),
+    "Chicken thighs": (1200, "g"), "Minced beef": (1000, "g"),
+    "Salmon fillets": (4, "count"), "Frozen peas": (900, "g"),
+    "Bacon": (12, "rasher"),
+}
+
+RECIPES = {
+    "Spaghetti bolognese": [
+        ("2 tbsp olive oil", "Olive oil", 5),
+        ("1 onion, finely chopped", "Onions", 0.5),
+        ("2 carrots, diced", "Carrots", 1),
+        ("1 celery stick, finely chopped", "Celery", 0.5),
+        ("3 garlic cloves, crushed", "Garlic", 1),
+        ("500g minced beef", "Minced beef", 300),
+        ("2 x 400g tins chopped tomatoes", "Chopped tomatoes", 400),
+        ("2 tbsp tomato puree", "Tomato puree", 5),
+        ("400g spaghetti", "Spaghetti", 250),
+        ("Salt and pepper", ("Salt", "Black pepper"), 0),
+    ],
+    "Chicken curry": [
+        ("1 tbsp vegetable oil", "Vegetable oil", 5),
+        ("2 onions, sliced", "Onions", 1),
+        ("4 garlic cloves, crushed", "Garlic", 2),
+        ("thumb-sized piece ginger, grated", "Ginger", 0),
+        ("2 tbsp curry powder", "Curry powder", 3),
+        ("600g chicken thighs, cut into chunks", "Chicken thighs", 400),
+        ("400ml coconut milk", "Coconut milk", 200),
+        ("300g basmati rice, to serve", "Basmati rice", 150),
+    ],
+    "American pancakes": [
+        ("1 1/2 cups plain flour", "Plain flour", 80),
+        ("2 teaspoons baking powder", "Baking powder", 2),
+        ("1/2 teaspoon kosher salt", "Salt", 0.5),
+        ("2 tablespoons caster sugar", "Caster sugar", 8),
+        ("1 1/4 cups milk", "Milk", 150),
+        ("1 large egg", "Eggs", 0),
+        ("3 tablespoons butter, melted, plus extra for frying", "Butter", 15),
+    ],
+    "Banana bread": [
+        ("3 ripe bananas, mashed", "Bananas", 2),
+        ("115g butter, melted", "Butter", 60),
+        ("150g caster sugar", "Caster sugar", 90),
+        ("1 egg, beaten", "Eggs", 0),
+        ("1 tsp vanilla extract", "Vanilla extract", 1),
+        ("1 tsp bicarbonate of soda", "Bicarbonate of soda", 1),
+        ("pinch of salt", "Salt", 0),
+        ("190g plain flour", "Plain flour", 100),
+    ],
+    "Lentil soup": [
+        ("1 tbsp olive oil", "Olive oil", 5),
+        ("1 large onion, chopped", "Onions", 0.5),
+        ("2 garlic cloves, finely chopped", "Garlic", 1),
+        ("1 tsp ground cumin", "Ground cumin", 0.5),
+        ("200g red lentils, rinsed", "Red lentils", 120),
+        ("1.2 litres vegetable stock", "Vegetable stock", 700),
+        ("juice of 1 lemon", "Lemons", 0),
+        ("Salt and freshly ground black pepper", ("Salt", "Black pepper"), 0),
+    ],
+    "Chocolate chip cookies": [
+        ("120g unsalted butter, softened", "Butter", 70),
+        ("3/4 cup packed brown sugar", "Brown sugar", 60),
+        ("1 egg", "Eggs", 0),
+        ("1 tsp vanilla extract", "Vanilla extract", 1),
+        ("200g self-raising flour", "Self-raising flour", 120),
+        ("a pinch of salt", "Salt", 0),
+        ("200g chocolate chips", "Chocolate chips", 100),
+    ],
+    "Chilli con carne": [
+        ("1 tbsp vegetable oil", "Vegetable oil", 5),
+        ("1 onion, chopped", "Onions", 0.5),
+        ("1 red pepper, deseeded and chopped", "Red pepper", 0.5),
+        ("2 cloves garlic, crushed", "Garlic", 1),
+        ("500g minced beef", "Minced beef", 300),
+        ("1 tbsp chilli powder", "Chilli powder", 2),
+        ("1 tsp ground cumin", "Ground cumin", 0.5),
+        ("1 x 400g tin chopped tomatoes", "Chopped tomatoes", 200),
+        ("1 (400g) can kidney beans, drained and rinsed", "Kidney beans", 0),
+        ("salt and pepper, to taste", ("Salt", "Black pepper"), 0),
+    ],
+    "Egg fried rice": [
+        ("250g basmati rice, cooked and cooled", "Basmati rice", 100),
+        ("2 tbsp vegetable oil", "Vegetable oil", 5),
+        ("3 eggs, beaten", "Eggs", 2),
+        ("4 spring onions, sliced", "Spring onions", 2),
+        ("100g frozen peas", "Frozen peas", 50),
+        ("2 tbsp soy sauce", "Soy sauce", 10),
+        ("1 tsp sesame oil", "Sesame oil", 1),
+    ],
+    "Macaroni cheese": [
+        ("350g macaroni", "Macaroni", 200),
+        ("50g butter", "Butter", 25),
+        ("50g plain flour", "Plain flour", 25),
+        ("600ml milk", "Milk", 300),
+        ("1 tsp Dijon mustard", "Dijon mustard", 1),
+        ("250g cheddar, grated", "Cheddar", 150),
+        ("50g parmesan, grated", "Parmesan", 25),
+        ("Salt and black pepper", ("Salt", "Black pepper"), 0),
+    ],
+    "Honey soy salmon": [
+        ("4 salmon fillets", "Salmon fillets", 2),
+        ("3 tbsp soy sauce", "Soy sauce", 15),
+        ("2 tbsp honey", "Honey", 10),
+        ("2 garlic cloves, minced", "Garlic", 1),
+        ("1 tbsp sesame oil", "Sesame oil", 5),
+        ("300g basmati rice", "Basmati rice", 150),
+        ("2 spring onions, thinly sliced, to serve", "Spring onions", 1),
+    ],
+    "Apple crumble": [
+        ("4 apples, peeled, cored and sliced", "Apples", 2),
+        ("2 tbsp caster sugar", "Caster sugar", 8),
+        ("1/2 tsp ground cinnamon", "Cinnamon", 0.2),
+        ("150g plain flour", "Plain flour", 90),
+        ("75g cold butter, cubed", "Butter", 40),
+        ("75g brown sugar", "Brown sugar", 40),
+        ("50g oats", "Oats", 25),
+    ],
+    "Chicken and mushroom stew": [
+        ("8 chicken thighs (about 1kg)", "Chicken thighs", 500),
+        ("1 tbsp olive oil", "Olive oil", 5),
+        ("4 rashers bacon, chopped", "Bacon", 2),
+        ("250g mushrooms, sliced", "Mushrooms", 150),
+        ("2 celery sticks, sliced", "Celery", 1),
+        ("500ml chicken stock", "Chicken stock", 300),
+        ("1 bay leaf", "Bay leaves", 0),
+        ("1 tsp dried thyme", "Dried thyme", 0.2),
+        ("small bunch parsley, chopped", "Parsley", 0),
+        ("500g potatoes, cut into chunks", "Potatoes", 300),
+    ],
+}
+
+#: The same lots as a shop labels them. What brand and range words do to the
+#: score is worth knowing, because Edibl names a product by its label.
+BRANDED = {
+    "Plain flour": "McDougalls Plain Flour",
+    "Caster sugar": "Tate & Lyle Caster Sugar",
+    "Butter": "Lurpak Butter", "Milk": "Cravendale Milk",
+    "Cheddar": "Cathedral City Cheddar", "Olive oil": "Napolina Olive Oil",
+    "Vegetable oil": "Tesco Vegetable Oil", "Salt": "Saxa Salt",
+    "Paprika": "Schwartz Paprika", "Soy sauce": "Kikkoman Soy Sauce",
+    "Honey": "Rowse Honey", "Coconut milk": "Biona Organic Coconut Milk",
+    "Basmati rice": "Tilda Basmati Rice", "Spaghetti": "De Cecco Spaghetti",
+    "Eggs": "Clarence Court Eggs", "Onions": "Sainsbury's Onions",
+}

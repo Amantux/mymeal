@@ -36,6 +36,7 @@ vi.mock('../../api', () => ({
 vi.mock('../../stores/ui', () => ({ useUI: () => ({ toast: vi.fn(), error: vi.fn() }) }))
 
 import IngredientRows from '../IngredientRows.vue'
+import { ingredientToRow, rowToPayload } from '../../utils/ingredientEdit'
 
 // Mount tracking with teardown. The component keeps two debounce timers alive
 // (400 ms suggestion refresh, 200 ms picker search) and only clears them in
@@ -376,6 +377,27 @@ describe('IngredientRows undo + reorder safety', () => {
     expect(row.quantity).toBe('2')
   })
 
+  test.each([
+    ['1 1/2', '1.5', 1.5], ['1½', '1.5', 1.5], ['1/2', '0.5', 0.5],
+    ['a few', '1', 1], ['2-3', '1', 1],
+  ])('linking a row whose amount is typed %s saves the amount it shows',
+    async (typed, shown, saved) => {
+      // "1 1/2" was kept as text: the stepper read it as 1, the line said
+      // 1 1/2, and it was saved as 0.
+      const w = mountIt([{ quantity: typed, unit: 'batch', food: 'Oxtail Stock' }])
+      await flushPromises()
+
+      await w.get('[aria-label="Link this line to a recipe"]').trigger('click')
+      await flushPromises()
+      await w.get('.picker-list li').trigger('click')
+
+      const [row] = lastEmit(w)
+      expect(row.quantity).toBe(shown)
+      const payload = rowToPayload(row, 0)
+      expect(payload.quantity).toBe(saved)
+      expect(payload.display).toBe(`${shown} batch ${row.food}`)
+    })
+
   test('a blank amount becomes one rather than zero', async () => {
     const w = mountIt([{ quantity: '', unit: '', food: 'Oxtail Stock' }])
     await flushPromises()
@@ -385,6 +407,57 @@ describe('IngredientRows undo + reorder safety', () => {
     await w.get('.picker-list li').trigger('click')
 
     expect(lastEmit(w)[0].quantity).toBe('1')
+  })
+
+  const link = async (w) => {
+    await w.get('[aria-label="Link this line to a recipe"]').trigger('click')
+    await flushPromises()
+    await w.get('.picker-list li').trigger('click')
+  }
+
+  test.each([
+    ['prose', { display: 'a good ladle of stock', freeText: true }],
+    ['a line kept as written', { display: 'a good ladle of stock', food: null }],
+  ])('linking %s keeps what it said as the note', async (_, ing) => {
+    const w = mountIt([ingredientToRow(ing)])
+    await flushPromises()
+    await link(w)
+
+    const payload = rowToPayload(lastEmit(w)[0], 0)
+    expect(payload).toMatchObject({ refRecipeId: 'r1', freeText: false, note: 'a good ladle of stock',
+                                    display: '1 batch Garlic Confit, a good ladle of stock' })
+  })
+
+  test('linking a loaded line keeps the words that are not its food', async () => {
+    const w = mountIt([ingredientToRow({ display: '3 cups good stock, strained', quantity: 3, unit: 'cup', food: 'stock' })])
+    await flushPromises()
+    await link(w)
+
+    expect(rowToPayload(lastEmit(w)[0], 0).display).toBe('3 batch good Garlic Confit, strained')
+  })
+
+  test('removing, undoing and moving a row leave its line alone', async () => {
+    const line = '2 dozen eggs, beaten'
+    const w = mountIt([ingredientToRow({ display: line, quantity: 2, food: 'egg' }),
+                       ingredientToRow({ display: 'eggs, three', quantity: 0, food: null })])
+    await flushPromises()
+    for (const i of [0, 1]) {
+      await w.findAll('[aria-label="Remove"]')[i].trigger('click')
+      await w.get('.undo button').trigger('click')
+    }
+    await w.findAll('[aria-label="Move down"]')[0].trigger('click')
+
+    expect(lastEmit(w).map((r) => rowToPayload(r, 0).display)).toEqual(['eggs, three', line])
+  })
+
+  test('the free-text lane takes a loaded line whole, and a note it does not say', async () => {
+    const w = mountIt([ingredientToRow({ display: '2 dozen eggs, beaten', quantity: 2, food: 'egg', note: 'cold' })])
+    await flushPromises()
+    await w.get(TOGGLE).trigger('click')
+    expect(w.get('.ftxt').element.value).toBe('2 dozen eggs, beaten, cold')
+    await w.get(TOGGLE).trigger('click')
+    // One field holds all of it: no amount is left in another to say it twice.
+    expect(rowToPayload(lastEmit(w)[0], 0).display).toBe('2 dozen eggs, beaten, cold')
   })
 
   test('unlinking keeps the line as plain text instead of emptying it', async () => {

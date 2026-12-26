@@ -1,6 +1,6 @@
 """Inventory coverage must respect the same material boundary as everything else.
 
-`_ingredient_covered` asked whether an on-hand name appeared ANYWHERE in the
+The name matcher asked whether an on-hand name appeared ANYWHERE in the
 ingredient's text, so having rice told you that you could make a recipe calling
 for rice vinegar, and an egg covered an eggplant. This is Edibl's ADR-0003
 complaint ("substring never crosses an allergen/item_type edge") reproduced in
@@ -26,8 +26,8 @@ class _Ing:
 
 
 def covered(ingredient_text, on_hand, food=None):
-    names = inventory._name_set([{"name": n} for n in on_hand])
-    return inventory._ingredient_covered(_Ing(ingredient_text, food), names)
+    names = inventory._name_index([{"name": n} for n in on_hand])
+    return bool(inventory._name_matches(_Ing(ingredient_text, food), names))
 
 
 @pytest.mark.parametrize("ingredient, stock", [

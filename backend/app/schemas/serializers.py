@@ -84,6 +84,10 @@ def ingredient_out(ing):
         "id": ing.id,
         "display": ing.display,
         "quantity": ing.quantity,
+        # The line and number as they are in the database. GET /recipes/<id>
+        # rewrites the two above for reading ("2 cups flour (250 g)", or scaled
+        # to more servings); whoever sends a line back sends this one.
+        "stored": {"display": ing.display, "quantity": ing.quantity},
         # Display-ready amount, so the SPA renders the quantity as its own
         # typographic column without re-deriving anything. `quantity` is a raw
         # float (0.6667 after scaling), which must never reach a cook's eye;

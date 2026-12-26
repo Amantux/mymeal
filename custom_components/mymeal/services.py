@@ -63,8 +63,36 @@ def speak_suggestions(status: dict) -> str:
     if not s:
         return "I don't have any recipes to match against your inventory yet."
     top = s[0]
-    line = f"You could make {top['name']} — you have {top['haveCount']} of " \
-           f"{top['totalCount']} ingredients."
+    if top.get("canMake"):
+        line = f"You can make {top['name']} with what you have."
+    else:
+        # Tap water is assumed, not on hand: the presence counts leave it out.
+        assumed = sum(1 for i in top.get("ingredients", [])
+                      if i.get("basis") == "assumed" and not i.get("onHand"))
+        line = f"You could make {top['name']} — you have " \
+               f"{top['haveCount'] + assumed} of " \
+               f"{top['totalCount']} ingredients."
+        # Having an ingredient is not having enough of it. `shortCount` also
+        # counts the ones not on hand at all, already covered by the sentence
+        # above, so only the remainder is news. Both keys are absent from an
+        # older myMeal, where the sentence is exactly what it always was.
+        short = top.get("shortCount", 0) - top.get("missingCount", 0) + assumed
+        if short > 0:
+            line += f" There isn't enough of {short} of them."
+        if top.get("unknownCount", 0) > 0:
+            line += f" I couldn't check the amount of {top['unknownCount']}."
+            # Why, for the first of them: a list of reasons is no use aloud.
+            why = next((i for i in top.get("ingredients", [])
+                        if i.get("quantity") == "unknown" and i.get("reasonText")),
+                       None)
+            if why:
+                line += f" For {why['ingredient']}: {why['reasonText']}"
+    # A choice that only the tap meets is still the cook's to know about.
+    instead = next((i for i in top.get("ingredients", [])
+                    if i.get("reason") == "made_with_water"
+                    and i.get("reasonText")), None)
+    if instead:
+        line += f" For {instead['ingredient']}: {instead['reasonText']}"
     if len(s) > 1:
         line += f" I found {len(s)} options in total."
     return line

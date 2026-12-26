@@ -207,21 +207,70 @@ def whats_for_dinner(day: str = "") -> dict:
 
 @mcp.tool()
 def what_can_i_cook() -> list[dict]:
-    """Suggest recipes you can make now, ranked by on-hand inventory (Edibl)."""
+    """Suggest recipes ranked by whether on-hand inventory (Edibl) can make them.
+
+    `canMake` is the answer; `missing` is not on hand, `notEnough` is on hand
+    in too small an amount, and `amountNotChecked` could not be checked — which
+    is not the same as enough. Each of those says why, and some what to do about
+    it: pass that on to the user. `assumed` (only when there is any) is tap
+    water: the recipe needs it, and the user need not have it recorded or buy
+    it. Pass on what one says after its colon.
+    """
     data = _post("/ai/suggest", {"limit": 5})
     if data.get("ediblAvailable") is False:
         return [{"message": data.get("message", "Inventory is provided by Edibl, "
                  "which isn't connected.")}]
     out = []
     for s in data.get("suggestions", []):
+        lines = [i for i in s.get("ingredients", []) if i.get("onHand")]
+        water = [i for i in s.get("ingredients", [])
+                 if i.get("basis") == "assumed"]
+        assumed = [i["ingredient"] for i in water]
+        have = s["haveCount"] + sum(not i.get("onHand") for i in water)
         out.append(
             {
                 "name": s["name"],
-                "haveOnHand": f"{s['haveCount']}/{s['totalCount']}",
-                "missing": s.get("missing", []),
+                # True only when every ingredient is on hand in a compared,
+                # sufficient amount (or states no amount at all and is on
+                # hand), or is tap water, which nobody records. `haveOnHand`
+                # counts presence, and that water with it, so 5/5 with
+                # canMake false means "it is all there, but not enough of it,
+                # or the amounts could not be checked".
+                "canMake": bool(s.get("canMake")),
+                "haveOnHand": f"{have}/{s['totalCount']}",
+                "missing": [m for m in s.get("missing", []) if m not in assumed],
+                "notEnough": [_short_line(i) for i in lines
+                              if i.get("quantity") == "short"],
+                "amountNotChecked": [_unchecked_line(i)
+                                     for i in s.get("ingredients", [])
+                                     if i.get("quantity") == "unknown"],
+                **({"assumed": [_water_line(i) for i in water]}
+                   if water else {}),
             }
         )
     return out or [{"message": "No recipes to match — add some first."}]
+
+
+def _water_line(item: dict) -> str:
+    """The line, and what the water stands in for: "1 l stock or water:
+    myMeal found no stock, so this would be made with water." """
+    instead = item.get("reason") == "made_with_water"
+    return _unchecked_line(item) if instead else item["ingredient"]
+
+
+def _unchecked_line(item: dict) -> str:
+    """ "500 g flour: You have Flour, but Edibl has no exact amount for it." """
+    why = item.get("reasonText")
+    return f"{item['ingredient']}: {why}" if why else item["ingredient"]
+
+
+def _short_line(item: dict) -> str:
+    """ "500 g flour (short by 300 g)" — the line and how much is missing."""
+    by = item.get("shortBy") or {}
+    if by.get("quantity") is None:
+        return item["ingredient"]
+    amount = f"{by['quantity']:g} {by.get('unit') or ''}".strip()
+    return f"{item['ingredient']} (short by {amount})"
 
 
 @mcp.tool()

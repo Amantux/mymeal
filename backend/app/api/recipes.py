@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import uuid
 import secrets
 from urllib.parse import urljoin
@@ -20,6 +21,11 @@ from ..utils import unique_slug
 
 bp = Blueprint("recipes", __name__)
 
+#: RecipeIngredient.note's column width.
+_NOTE_LEN = 512
+_DISPLAY_LEN = 1000
+#: No amount anybody types is this long.
+_QUANTITY_LEN = 512
 _IMAGE_EXTS = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
 MAX_INGREDIENT_ROWS = 200  # cap rows so a payload can't spawn unbounded Unit/Food
 
@@ -202,6 +208,61 @@ def _owned_id(gid: str, model, raw):
     return rid if exists else None
 
 
+#: A line that opens with an amount in words: "a pinch of salt".
+_WORDED_AMOUNT_RE = re.compile(
+    r"(?:an?|one|two|three|four|five|six|half|some)\b", re.IGNORECASE)
+#: An amount box holding words about the use, not an amount: "to taste".
+_NO_AMOUNT_RE = re.compile(r"(?:to|as|for|or|plus|if)\b|optional\b",
+                           re.IGNORECASE)
+
+
+def _say_quantity(row: dict, display: str, index: int) -> str:
+    """`display`, saying the quantity `row` was sent with as text.
+
+    Only a number fits in the quantity column. A string that is anything more
+    ("2 dozen", "2-3", "three", "1.000") is kept where every other word of the
+    line is kept: in the line. With the rest of it dropped the row would read
+    as two eggs, or as eggs with no amount at all. A line that says it already
+    — the editor composes one that does — is left as it is, so saving it again
+    changes nothing.
+
+    In front of the food, where an amount stands; behind a line that opens with
+    an amount of its own, where the two can be seen to disagree.
+
+    A line with no room for it refuses the save: an amount is not something to
+    lose quietly.
+    """
+    from ..services import units
+
+    given = row.get("quantity")
+    text = given.strip() if isinstance(given, str) else ""
+    # Before anything parses it: what cannot be kept is not worth reading, and
+    # the parser is not built for a megabyte.
+    if len(text) > _QUANTITY_LEN:
+        _refuse_quantity(index)
+    if not text or units.is_plain_number(text) or re.search(
+            rf"(?<!\w){re.escape(text)}(?!\w)", display, re.IGNORECASE):
+        return display
+    # (A row with no line is read from its fields, so the line has to hold them.)
+    display = display or " ".join(
+        str(row.get(part) or "") for part in ("unit", "food")).strip()
+    behind = (_NO_AMOUNT_RE.match(text) or _WORDED_AMOUNT_RE.match(display)
+              or units.parse_line(display)["qty"] is not None)
+    display = (f"{display}, {text}" if behind and display
+               else f"{text} {display}".strip())
+    if len(display) > _DISPLAY_LEN:
+        _refuse_quantity(index)
+    return display
+
+
+def _refuse_quantity(index: int):
+    refusal = jsonify({"error": (
+        f"Ingredient {index + 1}: the amount is too long to keep. "
+        "Shorten it, or write it as a number.")})
+    refusal.status_code = 422
+    abort(refusal)
+
+
 def _set_ingredients(recipe: Recipe, rows):
     """Replace a recipe's ingredient lines with ``rows`` (list of dicts).
 
@@ -221,7 +282,7 @@ def _set_ingredients(recipe: Recipe, rows):
     # of Unit/Food rows or overflow their columns (Unit.name 120, Food.name 255)
     # — a raw string from the AI parser would otherwise 500 on Postgres.
     for i, row in enumerate((rows or [])[:MAX_INGREDIENT_ROWS]):
-        display = str(row.get("display", ""))[:1000]
+        display = str(row.get("display", ""))[:_DISPLAY_LEN]
         qty = row.get("quantity")
         # The author declared this line to be PROSE ("a good knob of butter, for
         # finishing"). Every catalog write below is skipped for it, because
@@ -285,8 +346,14 @@ def _set_ingredients(recipe: Recipe, rows):
         # whole edit. Parse it the same way an ingredient line is parsed, and
         # fall back to 0 rather than failing the request — display is the source
         # of truth, so an unparseable amount costs scaling, not the ingredient.
+        display = _say_quantity(row, display, i)
         if isinstance(qty, str):
-            qty = units.parse_line(qty.strip())["qty"]
+            typed = units.parse_line(qty)
+            qty = typed["qty"]
+            # "500 g" in the amount box and nothing in the unit box is 500 g.
+            if typed["unit"] and not free_text and not ref_recipe_id \
+                    and not unit_id:
+                unit_id = _find_or_create_unit(gid, typed["unit"])
         try:
             qty = float(qty or 0)
         except (TypeError, ValueError):
@@ -298,7 +365,7 @@ def _set_ingredients(recipe: Recipe, rows):
                 # Clamped like display/unit/food above: an AI- or import-supplied
                 # value over the column width is a DataError -> 500 on Postgres
                 # that loses the whole recipe save.
-                note=str(row.get("note") or "")[:512],
+                note=str(row.get("note") or "")[:_NOTE_LEN],
                 qualifier=qualifier,
                 section=str(row.get("section") or "")[:255],
                 position=row.get("position", i),
@@ -1194,6 +1261,8 @@ def parse_ingredient_lines():
             # they save.
             "food": " ".join(x for x in (p["prefix"], p["rest"]) if x),
             "note": note,
+            # Also at the front of `food`; apart, for a client that keeps the line.
+            "prefix": p["prefix"],
         })
     return jsonify({"ingredients": rows})
 

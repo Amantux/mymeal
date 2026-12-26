@@ -9,7 +9,9 @@
 import { ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { api } from '../api'
 import { useUI } from '../stores/ui'
-import { rowToDisplay } from '../utils/ingredientEdit'
+import {
+  amountOf, besideLine, isRewritten, parsedRows, readingOf, rowToDisplay,
+} from '../utils/ingredientEdit'
 import ComboBox from './ComboBox.vue'
 
 const props = defineProps({
@@ -41,9 +43,11 @@ function blank() {
   // the same reason as the keys above — rows are built as { ...blank(), ...r },
   // so a key missing here is dropped from every row the parent hands in, and
   // dropping these two turns the line back into a structured row on save.
-  return { quantity: '', unit: '', food: '', note: '', qualifier: '', section: '',
+  // `loaded` is the stored line and where each field stands in it. A line
+  // that cannot be split into the fields is edited as text: `asWritten`.
+  return { quantity: '', unit: '', food: '', note: '', qualifier: '', section: '', loaded: null,
            sourceText: '', refRecipeId: '', refRecipeName: '',
-           freeText: false, display: '' }
+           freeText: false, asWritten: false, display: '' }
 }
 const rows = ref(props.modelValue.length ? props.modelValue.map((r) => ({ ...blank(), ...r })) : [blank()])
 
@@ -121,18 +125,19 @@ function toggleFreeText(r) {
     // Back to fields: the line becomes the food, which is what the structured
     // editor does with any line it hasn't parsed. Nothing is lost — it is the
     // same text, in the one field wide enough to hold it.
-    r.food = r.display || r.food
-    r.display = ''
-    r.freeText = false
+    Object.assign(r, { quantity: '', unit: '', qualifier: '', loaded: null,
+                       food: r.display || r.food, display: '', freeText: false })
     return
   }
   // Composed fresh from the fields as they are NOW. rowToDisplay folds the note
   // in ("…, ground"), so clearing it loses nothing and keeps the promise that a
   // free-text row is one line: an invisible note would otherwise keep rendering
   // on the recipe page with no way to edit it.
-  r.display = rowToDisplay(r)
-  r.note = ''
-  r.freeText = true
+  // A note the line does not say is folded in here for the same reason.
+  const line = rowToDisplay(r)
+  const apart = r.note && !line.toLowerCase().includes(r.note.trim().toLowerCase())
+  Object.assign(r, { display: apart ? `${line}, ${r.note.trim()}` : line,
+                     note: '', asWritten: false, loaded: null, freeText: true })
 }
 
 // --- Keyboard flow -----------------------------------------------------------
@@ -172,7 +177,7 @@ function undoRemove() {
   lastRemoved.value = null
 }
 function removedLabel(row) {
-  return row.refRecipeName || row.food || row.display || row.sourceText || 'ingredient'
+  return row.refRecipeName || (row.asWritten && row.display) || row.food || row.display || row.sourceText || 'ingredient'
 }
 function move(i, delta) {
   const j = i + delta
@@ -219,11 +224,8 @@ async function parsePaste() {
   parsing.value = true
   try {
     const res = await api.post('/recipes/parse', { lines })
-    const parsed = res.ingredients.map((r) => ({
-      ...blank(), quantity: r.quantity || '', unit: r.unit || '', food: r.food || '',
-      // Carry the note (the parser puts a dropped range high end there) and the
-      // original line, both of which used to be discarded on arrival.
-      note: r.note || '', sourceText: r.display || '',
+    const parsed = parsedRows(res.ingredients).map((r, i) => ({
+      ...blank(), ...r, sourceText: res.ingredients[i].display || '',
     }))
     const onlyBlank = rows.value.length === 1 && !rows.value[0].food
       && !rows.value[0].quantity && !rows.value[0].display
@@ -300,8 +302,10 @@ function linkRow(i, r) {
       refRecipeId: r.id,
       refRecipeName: r.name,
       // A quantity of nothing becomes one, so the row reads "1 batch X"
-      // rather than "0". An existing amount is kept verbatim.
-      quantity: String(row.quantity || '').trim() || '1',
+      // rather than "0". An existing amount is kept, as the number the batch
+      // stepper shows and steps: "1 1/2" read as 1 there and was saved as 0.
+      // One that is no number ("a few") cannot be a count of batches.
+      quantity: String(amountOf(row.quantity) || 1),
       // Keep a whole-batch unit as written ("unit" stays "unit"); otherwise
       // fall back to "batch". Keeping "2 cups" here would mean two whole
       // batches of the sub-recipe on every shopping list.
@@ -310,6 +314,13 @@ function linkRow(i, r) {
       // same precedence, so clear it here rather than posting a combination
       // it will silently resolve.
       freeText: false,
+      // Nor can a line kept as text. What it said goes into the note, unless
+      // it was only the recipe's name.
+      ...(row.freeText || row.asWritten ? {
+        asWritten: false, loaded: null, display: '',
+        note: [row.note, row.display.trim() === r.name ? '' : row.display.trim()]
+          .filter(Boolean).join(', '),
+      } : {}),
     }
     // The suggestion for this row has been acted on; drop it so the hint does
     // not linger beside the link it produced.
@@ -441,10 +452,15 @@ onBeforeUnmount(() => {
            explicit `.ctl { grid-row: 1 }` placement and orphaned the controls. -->
       <p v-if="r.section && r.section !== rows[i - 1]?.section" class="sec-lbl">{{ r.section }}</p>
       <div :ref="(el) => setRowRef(el, i)"
-         class="ing-row" :class="{ 'is-ref': r.refRecipeId, 'is-ftxt': r.freeText }"
+         class="ing-row" :class="{ 'is-ref': r.refRecipeId, 'is-ftxt': r.freeText || r.asWritten }"
          role="group" :aria-label="`Ingredient ${i + 1} of ${rows.length}`"
          @keydown="onRowKey($event, i)">
-      <template v-if="r.refRecipeId">
+      <!-- A line that does not split into the boxes: the line itself is the
+           field. The paragraph under the controls says why. -->
+      <input v-if="r.asWritten" :ref="(el) => setQtyRef(el, i)" v-model="r.display" class="ftxt"
+             :aria-label="`Ingredient ${i + 1} line`" :aria-describedby="`as-written-${i}`"
+             @keydown.enter.prevent="addAfter(i)" />
+      <template v-else-if="r.refRecipeId">
         <div class="batch">
           <button type="button" class="bstep" :aria-label="`Fewer ${pluralUnit(r)}`" @click="stepBatch(r, -0.5)">−</button>
           <span class="bval tnum">{{ fmtBatch(r.quantity) }}</span>
@@ -479,7 +495,7 @@ onBeforeUnmount(() => {
         <ComboBox v-model="r.food" class="food" :options="foods" placeholder="e.g. flour"
                   aria-label="Ingredient" @enter="addAfter(i)" />
       </template>
-      <input v-if="!r.freeText" v-model="r.note" class="note"
+      <input v-if="!r.freeText && !r.asWritten" v-model="r.note" class="note"
              placeholder="Note (optional)" aria-label="Note"
              @keydown.enter.prevent="addAfter(i)" />
       <div class="ctl">
@@ -542,7 +558,21 @@ onBeforeUnmount(() => {
       <!-- The line the parser was handed, so a wrong split is visible against its
            ground truth. Must come AFTER the controls: it spans every column, so
            in DOM order before them it pushes them onto a grid row of their own. -->
-      <p v-if="r.sourceText" class="src">
+      <p v-if="r.asWritten" :id="`as-written-${i}`" class="src">
+        <span class="src-txt">
+          Kept as written, because it doesn't split into the boxes. Edit the line itself.
+          <template v-if="!r.refRecipeId && !/^\W*\d/.test(r.display)">To use the boxes, start the line with the amount.</template>
+          <template v-if="isRewritten(r)">myMeal reads it again when you save.</template>
+          <template v-else-if="r.refRecipeId">It links to {{ r.refRecipeName }}.</template>
+          <template v-else-if="readingOf(r)">myMeal reads it as “{{ readingOf(r) }}”.</template>
+          <template v-if="besideLine(r)">“{{ besideLine(r) }}” beside it is kept too.</template>
+        </span>
+      </p>
+      <!-- The line has words that no box holds. They stay, so show them. -->
+      <p v-else-if="r.loaded?.saysMore" class="src">
+        <span class="src-txt">Saved as “{{ rowToDisplay(r) }}”</span>
+      </p>
+      <p v-else-if="r.sourceText" class="src">
         <span class="src-txt">{{ r.sourceText }}</span>
         <button type="button" class="src-hide" @click="r.sourceText = ''">Hide original</button>
       </p>
