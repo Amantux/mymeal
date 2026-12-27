@@ -184,7 +184,12 @@ def resolve_job_provider(kind, gid, settings=None, opts=None) -> AIProvider | No
         kwargs["base_url"] = base_url
     if api_key:
         kwargs["api_key"] = api_key
-    return provider_for_group(gid, settings, **kwargs)
+    built = provider_for_group(gid, settings, **kwargs)
+    if opts.get("model"):
+        built.model_setting = "the model field of this run"
+    elif pref["model"] or pref["provider"]:
+        built.model_setting = "Settings → AI for background tasks"
+    return built
 
 
 def list_providers(settings=None) -> list[dict]:

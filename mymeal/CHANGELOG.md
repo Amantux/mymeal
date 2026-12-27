@@ -4,13 +4,50 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
-## 1.2.84
+## 1.2.86
 
 - **A change made elsewhere right after you open myMeal now shows up.** What the
   assistant, Home Assistant or another device changed in the first 12 seconds
   stayed invisible until something else changed or you loaded the page again.
 - Renaming, merging or deleting a food now refreshes the pages that are open
   elsewhere, so a recipe there gets its new allergen and diet answer.
+
+## 1.2.81
+
+- **OpenAI shuts down `gpt-4o-mini` on 14 January 2027, so myMeal now uses `gpt-6-luna`.**
+  It costs less per token. OpenAI also shuts down `gpt-4o`, `gpt-4.1` and `gpt-4.1-mini`
+  that day. Nothing changes if your base URL is another server, such as LiteLLM or Azure.
+  If that server passes requests on to OpenAI, see the documentation.
+- **Do you use OpenAI? Look at Settings → AI provider → Model.** myMeal keeps a saved
+  model, and the old default was saved with it whenever you saved that form. If the model
+  is one of these four, a warning shows below it. Before that date, select
+  **Use gpt-6-luna** there, then **Save**.
+- When an AI service says it has no such model, myMeal now tells you so, and which setting
+  to change. The nutrition task says it too when it could fill in only some recipes.
+
+## 1.2.80
+
+- **"What can I cook" tells fresh from dried.** Dried pasta no longer counts for
+  a recipe that wants fresh pasta, nor packet breadcrumbs for fresh ones. When a
+  jar just says "Thyme" and the recipe asks for fresh thyme, myMeal says that it
+  cannot tell. To settle it, name the item "Fresh thyme" or "Dried thyme" in
+  Edibl. For *dried* oregano, thyme, sage, rosemary or marjoram, the plain name
+  is enough, unless you keep it as a bunch, a plant or a pot.
+- **Tap water stays off your shopping list**, whether it comes from a recipe, a
+  meal plan or the assistant. The recipe still shows it, and water you add
+  yourself stays. Sparkling, coconut, rose and orange blossom water, and ice,
+  are still listed, now under their own names instead of just "water".
+- "Ice water" and "ice-cold water" in a recipe count as tap water.
+- A line with water and also something to buy, such as "500 ml water to boil 200 g
+  pasta", stays on the list whole. So does water with a note such as "for cooking,
+  rice".
+- "1 bottle of water" is listed as "water", not as "of water".
+- "What can I cook" names a missing ingredient in full, also when "vegan" stands
+  only in its note or in the food you chose for it, so that the assistant does not
+  put plain butter on your list.
+- "Water to cook pasta" with "gluten-free" beside it keeps that word on the
+  shopping list and in what Edibl is told. "Water, sugar" is no longer listed as
+  "sugar water".
 
 ## 1.2.79
 

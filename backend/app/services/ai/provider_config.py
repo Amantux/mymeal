@@ -19,6 +19,7 @@ from types import SimpleNamespace
 
 from ...extensions import db
 from ...models import Setting
+from .openai_models import default_model, shutdown_notice
 
 _LOGGER = logging.getLogger("mymeal")
 
@@ -131,9 +132,22 @@ def job_override(gid: str | None, kind: str) -> dict:
 
 def get_job_prefs(gid: str | None) -> dict:
     """UI view. Never includes the API key value — only whether one is stored."""
+    from .settings_access import resolved
     over = _all(gid) if gid else {}
+
+    def notice(area):
+        """About the model the job ends up with, also when the area leaves it blank. An
+        area that is the same as chat has chat's own warning."""
+        own = {f: over.get(f"{area}_{f}") for f in ("provider", "model", "base_url")}
+        eff = effective_settings(resolved(), gid, provider=own["provider"])
+        if eff.AI_PROVIDER != "openai" or not any(own.values()):
+            return None
+        eff.OPENAI_BASE_URL = own["base_url"] or eff.OPENAI_BASE_URL
+        return shutdown_notice(own["model"] or openai_model(eff), eff.OPENAI_BASE_URL)
+
     return {area: {"provider": over.get(f"{area}_provider", ""),
                    "model": over.get(f"{area}_model", ""),
+                   "modelNotice": notice(area),
                    "baseUrl": over.get(f"{area}_base_url", ""),
                    "apiKeySet": bool(over.get(f"{area}_api_key", ""))}
             for area in JOB_AREAS}
@@ -201,6 +215,11 @@ def effective_settings(base, gid: str | None, provider: str | None = None):
     return ns
 
 
+def openai_model(eff) -> str:
+    """The chosen model, or the default of the server the settings point at."""
+    return eff.OPENAI_MODEL or default_model(eff.OPENAI_BASE_URL)
+
+
 def _active_view(eff) -> dict:
     """The active provider's base_url/model and whether a key is set — for the
     editable UI. NEVER includes the API key value."""
@@ -209,7 +228,7 @@ def _active_view(eff) -> dict:
         return {"baseUrl": eff.OLLAMA_HOST, "model": eff.OLLAMA_MODEL,
                 "apiKeySet": bool(getattr(eff, "OLLAMA_API_KEY", ""))}
     if p == "openai":
-        return {"baseUrl": eff.OPENAI_BASE_URL, "model": eff.OPENAI_MODEL,
+        return {"baseUrl": eff.OPENAI_BASE_URL, "model": openai_model(eff),
                 "apiKeySet": bool(eff.OPENAI_API_KEY)}
     if p == "claude":
         return {"baseUrl": "", "model": eff.CLAUDE_MODEL,
@@ -221,7 +240,10 @@ def settings_view(base, gid: str | None) -> dict:
     """Redacted, UI-facing view of the effective AI config. No secret values."""
     eff = effective_settings(base, gid)
     over = _all(gid) if gid else {}
-    return {"provider": eff.AI_PROVIDER, **_active_view(eff),
+    view = _active_view(eff)
+    return {"provider": eff.AI_PROVIDER, **view,
+            "modelNotice": (shutdown_notice(view["model"], view["baseUrl"])
+                            if eff.AI_PROVIDER == "openai" else None),
             "validProviders": list(VALID_PROVIDERS),
             "source": {"provider": "saved" if over.get(KEY_PROVIDER)
                        else ("env" if base.AI_PROVIDER else "unset")}}

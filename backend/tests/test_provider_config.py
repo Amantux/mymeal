@@ -327,6 +327,8 @@ def test_the_curated_message_is_what_a_real_request_actually_raises(noauth_app, 
     """Wire-level, not helper-level. An earlier version of this file only called
     _explain() directly, so reverting _post to the raw httpx string broke no
     test — the mutation survived and the fix was unprotected."""
+    import socket
+
     import httpx
     import pytest
 
@@ -336,14 +338,22 @@ def test_the_curated_message_is_what_a_real_request_actually_raises(noauth_app, 
     p = OllamaCloudProvider.__new__(OllamaCloudProvider)
     p.host, p.model, p.timeout, p.api_key = "https://ollama.com", "m", 60, ""
 
-    def fake_post(*a, **k):
-        return httpx.Response(401, json={"error": "Unauthorized"},
-                              request=httpx.Request("POST", "https://ollama.com/api/chat"))
+    asked = []
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    def refuse(request):
+        asked.append((request.headers["host"], request.url.path))
+        return httpx.Response(401, json={"error": "Unauthorized"})
+
+    # The provider looks the host up, then sends through a Client of its own.
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))])
+    real = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **k: real(
+        transport=httpx.MockTransport(refuse), **k))
     with pytest.raises(ProviderError) as ei:
         p._post({"model": "m", "messages": []})
 
+    assert asked == [("ollama.com", "/api/chat")]
     msg = str(ei.value)
     assert "API key" in msg
     assert "HTTPStatusError" not in msg and "/api/chat" not in msg

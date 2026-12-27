@@ -73,6 +73,7 @@ from typing import NamedTuple
 from . import food_reference, food_resolve, pantry_names, tap_water, units
 from .components import (component_multiplier, component_unit_is_multiple,
                          iter_leaf_ingredients, iter_recipe_tree)
+from .safety_words import line_in_full
 
 #: Edibl's base unit -> the name ``units.dimension`` uses for that dimension.
 _BASE_DIMENSION = {"g": "weight", "ml": "volume", "count": "count"}
@@ -928,16 +929,38 @@ def _keys_of_food(ing, name: str) -> frozenset[str]:
     return frozenset({key, *map(_plain_key, food_resolve.aliases_of(food))})
 
 
+def asks_only_for_tap_water(ing) -> bool:
+    """Whether this row is plain water and nothing else: there is none to buy.
+    (Not "water or stock": somebody may want to buy the stock.)"""
+    return _tap_water(ing) == ""
+
+
+def named_beyond_water(ing) -> str:
+    """The words for a row whose food is stored as "water" although it asks
+    for another one, "rose" being kept as its qualifier, or whose line is water
+    and whose note is not ("for cooking, rice"); else ""."""
+    food = getattr(getattr(ing, "food", None), "name", "") or ""
+    line = (getattr(ing, "display", "") or "").strip()
+    if not tap_water.is_tap_water(line or food):
+        return line if tap_water.is_tap_water(food) else ""
+    line = line or " ".join(
+        [getattr(ing, "qualifier", "") or "", food]).strip()
+    return ", ".join([line, *(
+        beside for beside in _beside_the_line(ing)
+        if beside.lower() not in line.lower()
+        and not tap_water.says_no_other(beside))])
+
+
 def _tap_water(ing) -> str | None:
     """"" when tap water is all this row asks for; the other food when it is
     one side of a choice the row leaves open ("1 cup water or stock"); None
     when it is neither. The other side has to be one food the lexicon lists,
     so that "flour and salt or water" is not taken for one."""
-    text = (getattr(ing, "display", "") or "").strip()
+    food = getattr(getattr(ing, "food", None), "name", "") or ""
+    text = (getattr(ing, "display", "") or "").strip() or food
     if "water" not in text.lower():
         return None
     # The row's other fields can still say that it is another water.
-    food = getattr(getattr(ing, "food", None), "name", "") or ""
     if not _letters(food) <= _letters(text) or not all(
             beside.lower() in text.lower() or tap_water.says_no_other(beside)
             for beside in _beside_the_line(ing)):
@@ -991,9 +1014,6 @@ def _variety(item: dict) -> frozenset[str]:
     all_said = _letters(name)
     if key not in _SEASONINGS | {"pepper"} and not key.endswith(" mince"):
         held |= all_said & _WORKED
-    if pantry_names.plain(re.sub(r"(?i)\bfresh\b", " ", name)).name \
-            in pantry_names.SOLD_DRIED:
-        held |= all_said & {"fresh"}
     return held
 
 
@@ -1362,6 +1382,15 @@ def rank_recipes(recipes: list, on_hand: list[dict],
             varieties[pos] = _variety(shelf[pos])
         return varieties[pos]
 
+    def words_of(pos: int, said: frozenset[str]) -> frozenset[str]:
+        """The words of a lot's name, and "dried" when the line says so and
+        the food somebody chose for the jar does too. (Nothing is made of a
+        food that is "fresh": foodcore picks that for any jar of "Thyme".)
+        What it is counted in says as much as its name: a bunch is fresh."""
+        return _letters(shelf[pos]["name"]) \
+            | _letters(shelf[pos].get("unit") or "") \
+            | (states_of_its_key(on_hand[pos]) & said)
+
     def other_form(pos: int, key: str, said: frozenset[str],
                    keyed: bool) -> bool:
         """Whether the line or the lot says "ground", and nothing shows that
@@ -1474,11 +1503,19 @@ def rank_recipes(recipes: list, on_hand: list[dict],
             return (food_reference.declared_states(name)
                     - pantry_names.plain(name).dropped)
 
+        def is_its_jar(pos):
+            """Whether the line says "dried" and the lot, silent, is that."""
+            name = shelf[pos]["name"]
+            return states == {"dried"} and not states_of(name) \
+                and not pantry_names.another_form(
+                    text, said, name, words_of(pos, said))
+
         unsure = {
             p: "different_form" for p in fresh
             if (p not in by_identity or states != named_states)
             and (states_of(shelf[p]["name"]) != states
-                 or states_of_its_key(on_hand[p]) - states)}
+                 or states_of_its_key(on_hand[p]) - states)
+            and not is_its_jar(p)}
         # Which of those lots the line's own words are proved to name. All of
         # them when the lexicon lists the name; otherwise only the ones that
         # vouch for it; none when a word is left unexplained — and then nothing
@@ -1524,11 +1561,14 @@ def rank_recipes(recipes: list, on_hand: list[dict],
                 if key in ("cumin", "cumin seed"):
                     unground |= {p for p in proven if bool(said & _SEEDS)
                                  != bool(_letters(shelf[p]["name"]) & _SEEDS)}
-                proven -= unground
+            if pantry_names.may_be_dried(text):
+                unground |= {p for p in proven if pantry_names.another_form(
+                    text, said, shelf[p]["name"], words_of(p, said))}
+            proven -= unground
 
         def unproven(pos):
             extra = variety(pos) - said
-            if extra and extra <= _WORKED | {"fresh"} or pos in unground:
+            if extra and extra <= _WORKED or pos in unground:
                 return "different_form"
             return "which_food" if extra else "may_not_match"
 
@@ -1640,12 +1680,12 @@ def rank_recipes(recipes: list, on_hand: list[dict],
             "totalCount": total,
             "missingCount": total - have,
             "coverage": round(have / total, 3),
-            "missing": [ing.display for ing, v in judged if not v.on_hand],
+            "missing": [line_in_full(ing) for ing, v in judged if not v.on_hand],
             "canMake": short == 0 and unknown == 0,
             "shortCount": short,
             "unknownCount": unknown,
             "ingredients": [{
-                "ingredient": ing.display,
+                "ingredient": line_in_full(ing),
                 "onHand": v.on_hand,
                 "matchedOn": v.matched_on,
                 "quantity": v.state,

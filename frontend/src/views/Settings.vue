@@ -3,12 +3,14 @@ import { ref, reactive, onMounted, onUnmounted, computed, watch, nextTick } from
 import { useJobRunner } from '../composables/useJobRunner'
 import { api } from '../api'
 import { useUI } from '../stores/ui'
+import ModelNotice, { sameServer } from '../components/ModelNotice.vue'
 
 const ui = useUI()
 const loading = ref(true)
 const saving = ref(false)
 const providers = ref([])          // status list (name/available/active)
 const models = ref([])             // model-picker options for the active provider
+const savedAi = ref({})            // the last answer, to tell what was edited
 const modelsError = ref('')        // why the picker is empty, when it is
 const loadingModels = ref(false)
 const discovering = ref(false)
@@ -88,6 +90,7 @@ async function load() {
     form.provider = s.provider || ''
     form.baseUrl = s.baseUrl || ''
     form.model = s.model || ''
+    savedAi.value = s
     form.apiKey = ''
     apiKeySet.value = !!s.apiKeySet
     providers.value = p.providers
@@ -133,8 +136,13 @@ const JOB_AREAS = [
   { k: 'enrich', l: 'Nutrition' },
   { k: 'organize', l: 'Background (auto-tag + collections)' },
 ]
+const jobSaved = ref({})         // the last answer, to tell what was edited
+function setJobAi(v) {
+  jobAi.value = v
+  jobSaved.value = structuredClone(v)
+}
 async function loadJobAi() {
-  try { jobAi.value = await api.get('/ai/job-settings') } catch (e) { /* keep defaults */ }
+  try { setJobAi(await api.get('/ai/job-settings')) } catch (e) { /* keep defaults */ }
 }
 async function saveJobAi() {
   jobAiSaving.value = true
@@ -148,7 +156,7 @@ async function saveJobAi() {
       if (v.apiKey) body[a].apiKey = v.apiKey
       if (v.clearApiKey) body[a].clearApiKey = true
     }
-    jobAi.value = await api.put('/ai/job-settings', body)
+    setJobAi(await api.put('/ai/job-settings', body))
     ui.toast('Saved background-task AI')
   } catch (e) { ui.toast(e.message || 'Could not save', 'error') } finally { jobAiSaving.value = false }
 }
@@ -331,6 +339,7 @@ async function pollNutrition() {
       const r = nutriJob.value.result || {}
       ui.toast(`Estimated nutrition for ${r.estimated ?? 0} recipe(s).` +
         (r.remaining ? ` ${r.remaining} left — run again to continue.` : ''))
+      if (r.problem) ui.error(r.problem)
       return
     }
     if (nutriJob.value.status === 'error') { ui.error(nutriJob.value.error || 'Failed.'); return }
@@ -678,6 +687,8 @@ async function findOllama() {
             No models found at that host yet — check it's running, or type the model name.
           </span>
         </label>
+        <ModelNotice v-if="sameServer(form, savedAi)" v-model="form.model"
+          :notice="savedAi.modelNotice" :saved="savedAi.model" />
       </template>
 
       <div class="row" style="margin-top:8px">
@@ -722,6 +733,8 @@ async function findOllama() {
         <button type="button" class="secondary sm" :disabled="jobModelsLoading[area.k]"
                 @click="listJobModels(area.k)">{{ jobModelsLoading[area.k] ? '…' : 'List' }}</button>
       </div>
+      <ModelNotice v-if="sameServer(jobAi[area.k], jobSaved[area.k])" v-model="jobAi[area.k].model"
+        :notice="jobSaved[area.k].modelNotice" :saved="jobSaved[area.k].model" />
       <!-- Its own server + key. Blank = the same one chat uses. -->
       <div v-if="jobAi[area.k].provider" class="row job-row" style="gap:8px;margin-top:6px">
         <input v-model="jobAi[area.k].baseUrl" style="flex:2"
