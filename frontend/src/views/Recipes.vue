@@ -14,7 +14,7 @@ const categories = ref([])
 const q = ref('')
 const category = ref('')   // selected category slug ('' = all)
 
-async function load() {
+async function load(newest) {
   const params = new URLSearchParams()
   if (q.value) params.set('q', q.value)
   if (category.value) params.set('category', category.value)
@@ -24,7 +24,7 @@ async function load() {
     // Load the category list once (cheap) so the filter can populate.
     categories.value.length ? Promise.resolve() : loadCategories(),
   ])
-  recipes.value = res.items
+  if (newest()) recipes.value = res.items
 }
 async function loadCategories() {
   try { categories.value = (await api.get('/categories')) || [] } catch { /* optional */ }

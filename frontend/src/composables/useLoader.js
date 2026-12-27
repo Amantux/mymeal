@@ -10,20 +10,28 @@ import { useUI } from '../stores/ui'
 // change-cursor poller (see useLiveSync) when data changes anywhere. This
 // refresh is QUIET — no skeleton flash, and a transient failure keeps the
 // current data rather than replacing the view with an error.
+//
+// Only the newest request counts. `loadFn` gets a function that says whether it
+// is still the newest one, to be asked before it shows what came back: the
+// answer to an old question ("all recipes") can come after that to a newer one
+// (the recipes with "racer").
 export function useLoader(loadFn, { immediate = true, live = true } = {}) {
   const loading = ref(immediate)
   const error = ref(null)
   const ui = useUI()
+  let asked = 0
 
   async function reload() {
+    const mine = ++asked
+    const newest = () => mine === asked
     loading.value = true
     error.value = null
     try {
-      await loadFn()
+      await loadFn(newest)
     } catch (e) {
-      error.value = e?.message || 'Something went wrong loading this page.'
+      if (newest()) error.value = e?.message || 'Something went wrong loading this page.'
     } finally {
-      loading.value = false
+      if (newest()) loading.value = false
     }
   }
 
@@ -32,9 +40,11 @@ export function useLoader(loadFn, { immediate = true, live = true } = {}) {
   // explicit, visible path (initial load + user-triggered "Try again").
   async function refresh() {
     if (loading.value) return // don't race an in-flight full load
+    const mine = ++asked
+    const newest = () => mine === asked
     try {
-      await loadFn()
-      error.value = null
+      await loadFn(newest)
+      if (newest()) error.value = null
     } catch {
       // Keep stale data; leave any existing error untouched.
     }

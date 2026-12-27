@@ -11,7 +11,7 @@ from flask import Blueprint, jsonify, request
 from sqlalchemy import func
 
 from ..extensions import db
-from ..models import Recipe, MealPlanEntry, ShoppingList, ShoppingListItem
+from ..models import Food, Recipe, MealPlanEntry, ShoppingList, ShoppingListItem
 from ..auth import login_required, current_group
 from .mealplans import entry_load_opts
 
@@ -121,7 +121,14 @@ def version():
         .one()
     )
 
-    token = "|".join((stamp(rc, ru), stamp(mc, mu), stamp(sc, su)))
+    # A line that has only its food's name reads otherwise once that is renamed.
+    fc, fu = (
+        db.session.query(func.count(Food.id), func.max(Food.updated_at))
+        .filter(Food.group_id == gid)
+        .one()
+    )
+
+    token = "|".join((stamp(rc, ru), stamp(mc, mu), stamp(sc, su), stamp(fc, fu)))
     return jsonify({"v": token})
 
 
