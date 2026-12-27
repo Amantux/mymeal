@@ -304,6 +304,7 @@ def nothing_is_lost(book, old, new):
     ("(vegan) and with peanuts", "200 g cheddar", "with peanuts", "vegan"),
     ("vegan but not dairy-free, with peanuts", "200 g cheddar", None, None),
     ("vegan with peanuts, not nut-free", "200 g cheddar", "with peanuts, not nut-free", "vegan"),
+    ("vegan with peanuts but not halal", "200 g cheddar", "with peanuts but not halal", "vegan"),
     ("vegan with peanuts", "1 cup zorblax", "with peanuts", "vegan"),
 ])
 def test_an_example_leaves_out_what_was_claimed_of_the_old_food(book, note, text, example, left_out):
@@ -337,6 +338,14 @@ def test_an_example_for_one_old_line_and_two_new_ones(book, old, new, example, l
     assert ("is left out there" in said) == bool(left_out)
     assert left_out is None or f'"{left_out}" is left out' in said
     assert nothing_is_lost(book, old, new)[1] >= 1
+
+
+def test_an_example_says_nothing_of_a_field_that_is_not_open(book):
+    recipe = book.new(SALT, {"display": "250 ml milk", "note": "vegan", "qualifier": "cold"},
+                      line("1 lemon"))
+    said = book.put(recipe, line("1 tsp salt"), line("1 cup zorblax", note=""),
+                    line("200 g cheddar", note=""), line("1 lemon"), status=422)["error"]
+    assert '{"display": "1 cup zorblax", "qualifier": "cold"}' in said and "vegan" not in said
 
 
 def test_the_example_holds_the_old_words_when_there_is_one_old_line(book):
