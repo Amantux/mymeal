@@ -21,6 +21,22 @@ whether to hit Update — not for developers reading a diff.
   Each one keeps its last 20 edits under its version history. Restoring the
   version from before the change brings the notes and links back.
 
+## 1.2.82
+
+- **The allergen and diet filter on the Recipes page is much faster after its
+  first use.** myMeal remembers what it found for each recipe and checks again
+  only what changed: a line, a note, a linked recipe or its own rules. The first
+  use after a start still takes a while with many recipes, and the filter then
+  says "Checking your recipes…".
+- That first check no longer blocks the rest of the app when the page is
+  reloaded or open twice.
+- With the filter open, a recipe changed in the chat or on another device gets
+  its new answer without a reload. That now includes a change to nothing but its
+  ingredients.
+- If that check fails, the filter you chose stays on. A line above the list says
+  that it may be out of date, with "Try again", and recipes that are new or
+  changed since say "not checked".
+
 ## 1.2.81
 
 - **OpenAI shuts down `gpt-4o-mini` on 14 January 2027, so myMeal now uses `gpt-6-luna`.**
