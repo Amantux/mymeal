@@ -56,6 +56,10 @@ _CLAIM_RE = re.compile(r"""
 _DENIED_RE = re.compile(r"""(?:\b(?:not|non|nicht|pas) | n['’]t)
     (?:[-\s]+(?:a|always|certified|guaranteed|necessarily|really|strictly))?[-\s]+$""",
                         re.IGNORECASE | re.VERBOSE)
+#: What a claim leaves hanging when it is taken out of a text.
+_HANGING_RE = re.compile(r"""^(?:(?:but|and|or|also|aber|und|oder|mais|et|ou)\b|[\s,;:&+/.-])+
+    |(?:\b(?:but|and|or|also|aber|und|oder|mais|et|ou)|[\s,;:&+/-])+$""",
+                         re.IGNORECASE | re.VERBOSE)
 #: Of `states`: from here on an allergen is there, or may be.
 _THERE = 2
 
@@ -150,13 +154,20 @@ def _open(olds: list[_Old], news: list[_New], *, any_at_all=False) -> list[str]:
                  or any_at_all and field in olds[0].beside)]
 
 
-def _refuse(olds: list[_Old], news: list[_New], fields: list[str]):
+def _refuse(olds: list[_Old], news: list[_New], fields: list[str], is_food, states):
     """Says what to send, in the names every client uses, so that the same edit
     with that in it is saved."""
     asked = [new for new in news if set(fields) & new.missing]
     lines = " and ".join(f"'{new.text}'" for new in asked)
     # (With several old lines, nobody knows whose words to put in.)
-    only = olds[0].beside if len(olds) == 1 else {}
+    only, gone, first = dict(olds[0].beside) if len(olds) == 1 else {}, [], asked[0]
+    if only and _may_be_another(olds[0], first):
+        if _names_another(olds[0], first, is_food):
+            only = {field: text for field, text in only.items() if field == "note"}
+        for field in [f for f in ("note", "qualifier") if f in only and f in fields]:
+            stay, claims, _ = _still_true(olds[0], first, field, states)
+            only[field] = _example(olds[0], first, field, stay, states)
+            gone += claims if only[field] != olds[0].row[field] else []
     like = json.dumps({"display": asked[0].text,
                        **{field: only.get(field, "") for field in fields}},
                       ensure_ascii=False)
@@ -168,10 +179,10 @@ def _refuse(olds: list[_Old], news: list[_New], fields: list[str]):
     raise Unclear(
         f"Nothing was saved: it is not clear which of the old lines {lines} "
         f"stands for. Write each of these lines as an object, like {like}, with "
-        f"what it should have; \"\" is nothing. The old lines are {held}.")
+        f"what it should have; \"\" is nothing.{_left_out(gone)} The old lines are {held}.")
 
 
-def _pair(olds: list[_Old], news: list[_New], is_food) -> dict[int, _Old]:
+def _pair(olds: list[_Old], news: list[_New], is_food, states) -> dict[int, _Old]:
     """The old row that each new one stands for, by the place of the new one.
     By id, then by the same text, then by a similar text, then by place."""
     pairs: dict[int, _Old] = {}
@@ -207,7 +218,7 @@ def _pair(olds: list[_Old], news: list[_New], is_food) -> dict[int, _Old]:
         if len(some_old) == 1:
             some_new = sorted(some_new, key=lambda n: n.at != some_old[0].at)
         elif len(some_old) != len(some_new) and (fields := _open(some_old, some_new)):
-            _refuse(some_old, some_new, fields)
+            _refuse(some_old, some_new, fields, is_food, states)
         join(some_old, some_new)
 
     # "1 cup rice, 2 cups rice" that comes back as "2 cups rice, 4 cups rice"
@@ -218,7 +229,7 @@ def _pair(olds: list[_Old], news: list[_New], is_food) -> dict[int, _Old]:
                 and (fields := _open(some_old, some_new))
                 and any(pairs.get(new.at, old) is not old
                         for old, new in zip(some_old, some_new))):
-            _refuse(some_old, some_new, fields)
+            _refuse(some_old, some_new, fields, is_food, states)
 
     for some_old, some_new in left(lambda row: row.food):
         if not some_old[0].food:
@@ -226,13 +237,13 @@ def _pair(olds: list[_Old], news: list[_New], is_food) -> dict[int, _Old]:
         if len(some_old) == 1 < len(some_new) and some_old[0].beside:
             there = [new for new in some_new if new.at == some_old[0].at]
             if not there and (fields := _open(some_old, some_new, any_at_all=True)):
-                _refuse(some_old, some_new, fields)
+                _refuse(some_old, some_new, fields, is_food, states)
             some_new = there or some_new
         elif len(some_old) > 1 and not (
                 len(some_old) == len(some_new)
                 and all(map(same_place, some_old, some_new))) and (
                 fields := _open(some_old, some_new)):
-            _refuse(some_old, some_new, fields)
+            _refuse(some_old, some_new, fields, is_food, states)
         join(some_old, some_new)
 
     # What stands between the same two neighbours.
@@ -254,8 +265,13 @@ def _pair(olds: list[_Old], news: list[_New], is_food) -> dict[int, _Old]:
         elif all(_names_another(old, new, is_food) for old in some_old for new in some_new):
             continue                                # these went, those are new
         elif fields := _open([*some_old, _Old(-1, {})], some_new):
-            _refuse(some_old, some_new, fields)
+            _refuse(some_old, some_new, fields, is_food, states)
     return pairs
+
+
+def _may_be_another(old: _Old, new: _New) -> bool:
+    """Known or not: "2 EL Erdnussbutter" may be the same food or any other."""
+    return bool(new.text) and new.food not in (old.food, _food_of(_said(old.row, "food")))
 
 
 def _names_another(old: _Old, new: _New, is_food: Callable[[str], bool]) -> bool:
@@ -265,32 +281,71 @@ def _names_another(old: _Old, new: _New, is_food: Callable[[str], bool]) -> bool
     return food_resolve.is_known(new.food) or is_food(new.food)
 
 
-def _of_another_food(old: _Old, new: _New, field: str, states) -> tuple[str, str]:
+def _denied(text: str, claim: re.Match) -> bool:
+    return bool(_DENIED_RE.search(text[:claim.start()]))
+
+
+def _claims(text: str) -> list[str]:
+    return [claim[0] for claim in _CLAIM_RE.finditer(text) if not _denied(text, claim)]
+
+
+def _unclaimed(part: str) -> str:
+    """`part` without its claims, and without what they leave hanging."""
+    rest = _CLAIM_RE.sub(lambda claim: claim[0] if _denied(part, claim) else " ", part)
+    rest = " ".join(re.sub(r"\(\s*\)|\[\s*\]", " ", rest).split())
+    return _HANGING_RE.sub("", rest)
+
+
+def _still_true(old: _Old, new: _New, field: str, states) -> tuple[list, list, str]:
     """What of a note or variety may stand beside a line about another food, and
     what may not: a claim, and whatever would let the panel say less than it
-    says of the line alone. One that warns too, in the same breath, is refused."""
-    alone, stay, gone = states(new.text, ""), [], []
+    says of the line alone. Of a part that warns too, in the same breath, the
+    warning stays; the first of those is the third thing returned."""
+    alone, stay, gone, mixed = states(new.text, ""), [], [], ""
     for part in filter(None, map(str.strip, re.split(r"[,;\n]+", old.row[field]))):
         now = states(new.text, ", ".join([*stay, part]))
-        claim = _claims(part)
-        if not claim and not any(now.get(key, state) < state for key, state in alone.items()):
+        claims = _claims(part)
+        if not claims and not any(now.get(key, state) < state for key, state in alone.items()):
             stay.append(part)
             continue
-        rest = states(new.text, _CLAIM_RE.sub(" ", part).strip())
-        if any(state >= _THERE and state > alone.get(key, 0) for key, state in rest.items()):
-            like = json.dumps({"display": new.text, field: old.row[field]}, ensure_ascii=False)
-            raise Unclear(
-                f"Nothing was saved: '{new.text}' is another food than '{old.text}', "
-                f"and myMeal cannot tell what of its {field} \"{part}\" is still "
-                f"true. Write this line as an object, like {like}, with the {field} "
-                "it should have; \"\" is nothing.")
-        gone.append(part)
+        rest = _unclaimed(part)
+        if any(state >= _THERE and state > alone.get(key, 0)
+               for key, state in states(new.text, rest).items()):
+            stay.append(rest)
+            gone += claims
+            mixed = mixed or part
+        else:
+            gone.append(part)
+    return stay, gone, mixed
+
+
+def _example(old: _Old, new: _New, field: str, stay: list, states) -> str:
+    """What a refusal shows for `field`: copied as it stands, it says no less
+    than the line alone. The old words, when nothing better can be made."""
+    text, alone = ", ".join(stay), states(new.text, "")
+    now = states(new.text, text)
+    return old.row[field] if any(now.get(key, state) < state
+                                 for key, state in alone.items()) else text
+
+
+def _left_out(gone: list) -> str:
+    return (f" (\"{', '.join(gone)}\" is left out there, because it was said of the "
+            "old food. Put it back if it is true of the new one.)") if gone else ""
+
+
+def _of_another_food(old: _Old, new: _New, field: str, states) -> tuple[str, str]:
+    """`_still_true` as text, but a part that claims and warns is refused."""
+    stay, gone, mixed = _still_true(old, new, field, states)
+    if mixed:
+        text = _example(old, new, field, stay, states)
+        like = json.dumps({"display": new.text, field: text}, ensure_ascii=False)
+        raise Unclear(
+            f"Nothing was saved: '{new.text}' is another food than '{old.text}', "
+            f"and myMeal cannot tell what of its {field} \"{mixed}\" is still "
+            f"true. Write this line as an object, like {like}, with the {field} "
+            "it should have; \"\" is nothing."
+            + _left_out(gone if text != old.row[field] else []))
     return ", ".join(stay), ", ".join(gone)
-
-
-def _claims(text: str) -> bool:
-    return any(not _DENIED_RE.search(text[:found.start()])
-               for found in _CLAIM_RE.finditer(text))
 
 
 def without_invented(line: str, text: str, states) -> tuple[str, list[str]]:
@@ -298,8 +353,7 @@ def without_invented(line: str, text: str, states) -> tuple[str, list[str]]:
     the line does not say of who may eat it; and what that was."""
     alone, stay, gone = states(line, ""), [], []
     # What the line denies, it does not say.
-    said = _CLAIM_RE.sub(lambda found: " " if _DENIED_RE.search(line[:found.start()])
-                         else found[0], line)
+    said = _CLAIM_RE.sub(lambda claim: " " if _denied(line, claim) else claim[0], line)
     for part in filter(None, map(str.strip, re.split(r"[,;\n]+", text))):
         now = states(line, part)
         weaker = any(now.get(key, state) < state for key, state in alone.items())
@@ -312,8 +366,8 @@ def carried(was: dict, text: str, is_food: Callable[[str], bool],
     """What of the note, variety and food in `was` stays when somebody writes
     `text` over its line on the page, or another food into its box, by the rules
     of `merge`, and what went. Nothing is refused: the person is looking at it."""
-    old, new = _Old(0, was), _New(0, {"display": text})
     stays = {field: _said(was, field) for field in ("note", "qualifier", "food")}
+    old, new = _Old(0, {**was, **{field: str(was.get(field) or "").strip() for field in stays}}), _New(0, {"display": text})
     gone = []
     if new.food in (old.food, _food_of(stays["food"])):
         return stays, gone
@@ -324,13 +378,12 @@ def carried(was: dict, text: str, is_food: Callable[[str], bool],
                 gone.append(stays[field])
                 stays[field] = ""
     for field in ("note", "qualifier"):
-        try:
-            stays[field], went = _of_another_food(old, new, field, states) \
-                if stays[field] else ("", "")
-        except Unclear:
-            # It warns, so it stays as it is.
+        if not stays[field]:
             continue
-        gone += [went] if went else []
+        stay, went, _ = _still_true(old, new, field, states)
+        if went and (left := _example(old, new, field, stay, states)) != stays[field]:
+            stays[field] = left
+            gone += went
     return stays, gone
 
 
@@ -353,9 +406,6 @@ def _filled(old: _Old, new: _New, is_food, states, kept: list, removed: list) ->
     else:
         another = _names_another(old, new, is_food)
 
-    # Known or not: "2 EL Erdnussbutter" may be the same food or any other.
-    changed = new.text and new.food not in (old.food, _food_of(_said(was, "food")))
-
     def keep(field, belongs_to_food):
         if field in row or (field == "food" and food_sent) or not was.get(field):
             return
@@ -373,7 +423,7 @@ def _filled(old: _Old, new: _New, is_food, states, kept: list, removed: list) ->
                                f"myMeal does not know what food '{text}' is")
             return
         stays, label = was[field], {"qualifier": "variety"}.get(field, field)
-        if aside and changed and field in ("note", "qualifier"):
+        if aside and _may_be_another(old, new) and field in ("note", "qualifier"):
             stays, gone = _of_another_food(old, new, field, states)
             if gone:
                 removed.append(f"{label} '{gone}' of '{old.text}', because "
@@ -436,7 +486,7 @@ def merge(old: list, new, is_food: Callable[[str], bool],
                 f"Nothing was saved: a line has no field '{odd[0]}'. Beside "
                 "\"display\" it can have \"note\", \"qualifier\" (the variety), "
                 "\"food\", \"refRecipeId\" (a linked recipe) and \"section\".")
-    pairs = _pair(olds, known, is_food)
+    pairs = _pair(olds, known, is_food, states)
     sections = defaultdict(set)
     for row in olds:
         sections[row.food].add(_said(row.row, "section"))

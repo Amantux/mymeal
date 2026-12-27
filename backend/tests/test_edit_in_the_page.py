@@ -70,8 +70,8 @@ def test_another_food_takes_the_old_one_with_it(book, row, text, food, note):
 
 @pytest.mark.parametrize("note, stays", [
     ("dairy-free", ""), ("dairy-free, with peanuts", "with peanuts"),
-    # Not refused, as an edit by line is: the person sees it.
-    ("dairy-free with peanuts", "dairy-free with peanuts"),
+    # Not refused, as an edit by line is: the page says what went.
+    ("dairy-free with peanuts", "with peanuts"),
 ])
 def test_a_claim_about_the_old_food_goes_here_too(book, note, stays):
     recipe = book.new({"display": "milk, 250 ml", "quantity": 250, "unit": "ml",
@@ -114,6 +114,7 @@ def test_another_food_in_the_box_takes_a_claim_with_it(
     ("dairy-free, with peanuts", {"food": "cheddar"}, "with peanuts"),
     ("chopped", {"food": "cheddar"}, "chopped"),
     ("chopped; cold", {"food": "cheddar"}, "chopped; cold"),
+    ("chopped, dairy-free with peanuts", {"food": "cheddar"}, "chopped, with peanuts"),
     ("dairy-free", {"food": "Milk"}, "dairy-free"),                 # the same food
     ("dairy-free", {"quantity": "300"}, "dairy-free"),              # nor is this another one
     ("vegan", {"food": "cheddar", "note": "dairy-free"}, "dairy-free"),  # typed for the new food
@@ -202,6 +203,8 @@ def test_the_parse_answers_only_what_it_is_asked(book):
         ["butter"], [], None]
     assert parse(lines=["200 g cheddar"], was=[{"display": "250 ml milk", "note": "vegan"}]) == [
         ["vegan"]]
+    assert parse(lines=["200 g cheddar"], was=[{"display": "250 ml milk", "note": "vegan with nuts\ndairy-free"}]) == [
+        ["vegan", "dairy-free"]]
     assert parse(lines=["", "2 tbsp olive oil"], was=[None, was]) == [["butter"]]
     for odd in ("butter", ["butter"], [None], [{"display": 5, "food": ["x"]}], {"a": 1}):
         assert len(parse(lines=["2 tbsp olive oil"], was=odd)) == 1
