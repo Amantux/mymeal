@@ -90,6 +90,21 @@ def _api_error(exc: httpx.HTTPStatusError) -> str:
     return message or f"HTTP {exc.response.status_code}"
 
 
+def _rows(ingredients: list) -> list[dict]:
+    """The API's rows for what a tool was given. Only what was said: the API
+    keeps the rest of a line's row (its note, food, linked recipe, and whether
+    it is prose), and refuses when it cannot tell which row was meant."""
+    return [x if isinstance(x, dict) else {"display": str(x)} for x in ingredients]
+
+
+def _changes(saved: dict) -> str:
+    """What the API kept beside the lines, or let go, for the person."""
+    changes = saved.get("ingredientChanges") or {}
+    return "".join(f" {label}: {'; '.join(changes[key])}."
+                   for key, label in (("kept", "Kept"), ("removed", "Removed"))
+                   if changes.get(key))
+
+
 def _resolve(name_or_id: str):
     """``(recipe, candidates)`` — resolve a name/id, never guessing.
 
@@ -385,6 +400,12 @@ def update_recipe(name_or_id: str, name: str | None = None,
     call get_recipe first and send the full edited list back. The previous state
     is snapshotted automatically, so restore_recipe_version can undo this.
 
+    A line can hold more than its text: a note, the food it stands for, a linked
+    recipe. That is kept, and the answer names it: TELL the user what was kept or
+    removed, it can decide an allergy. To remove such a thing, pass an object
+    for that line, e.g. {"display": "1 cup rice", "note": ""} (also "qualifier",
+    "food", "refRecipeId").
+
     An ambiguous name edits nothing and returns the candidates instead — ask
     which recipe was meant rather than picking one.
     """
@@ -397,23 +418,7 @@ def update_recipe(name_or_id: str, name: str | None = None,
     if name:
         body["name"] = name
     if ingredients is not None:
-        # get_recipe hands back plain display strings and this tool's docstring
-        # tells callers to send that list back edited. Rebuilt as bare
-        # {"display": ...} every line is unflagged, so an untouched prose line
-        # ("a good knob of butter, for finishing") comes back as a structured
-        # row and its whole sentence is find-or-created into the shared Food
-        # catalog — the pollution the free-text lane exists to prevent,
-        # reintroduced by the workflow we document.
-        #
-        # Match on the exact line: unchanged means keep the author's flag; an
-        # edited or brand-new line is the legacy shape and stays unflagged,
-        # because declaring a line to be prose is a decision this tool must not
-        # make on the author's behalf.
-        prose = {i["display"] for i in recipe.get("ingredients", [])
-                 if i.get("freeText")}
-        body["ingredients"] = [
-            {"display": str(x), "freeText": str(x) in prose} for x in ingredients
-        ]
+        body["ingredients"] = _rows(ingredients)
     if steps is not None:
         body["steps"] = [{"text": str(x)} for x in steps]
     if servings is not None:
@@ -426,7 +431,7 @@ def update_recipe(name_or_id: str, name: str | None = None,
     except httpx.HTTPStatusError as exc:
         return f"Could not update {recipe['name']}: {_api_error(exc)}"
     changed = ", ".join(sorted(body))
-    return f"Updated '{r.get('name', recipe['name'])}' ({changed})."
+    return f"Updated '{r.get('name', recipe['name'])}' ({changed}).{_changes(r)}"
 
 
 @mcp.tool()
@@ -540,7 +545,8 @@ def update_experiment(name_or_id: str, version_id: str, name: str | None = None,
 
     Only the fields you pass are altered — the rest of the experiment's snapshot
     is preserved. As with update_recipe, passing `ingredients` or `steps`
-    replaces that whole list. Only open experiments are editable.
+    replaces that whole list, and what a line held beside its text is kept and
+    named in the answer. Only open experiments are editable.
     """
     recipe, candidates = _resolve(name_or_id)
     if candidates:
@@ -556,17 +562,17 @@ def update_experiment(name_or_id: str, version_id: str, name: str | None = None,
     if name:
         snap["name"] = name
     if ingredients is not None:
-        snap["ingredients"] = [{"display": str(x)} for x in ingredients]
+        snap["ingredients"] = _rows(ingredients)
     if steps is not None:
         snap["steps"] = [{"text": str(x)} for x in steps]
     if servings is not None:
         snap["servings"] = servings
     try:
-        _put(f"/recipes/{recipe['id']}/versions/{version_id}", snap)
+        saved = _put(f"/recipes/{recipe['id']}/versions/{version_id}", snap)
     except httpx.HTTPStatusError as exc:
         return f"Could not edit that experiment: {_api_error(exc)}"
     return (f"Updated experiment '{version.get('label') or version_id}' "
-            f"— {recipe['name']} itself is unchanged.")
+            f"— {recipe['name']} itself is unchanged.{_changes(saved)}")
 
 
 @mcp.tool()
