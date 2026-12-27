@@ -252,6 +252,19 @@ describe('what a line does not say', () => {
     expect(toasts()).toEqual([])
   })
 
+  test('a claim in the line itself is asked about when the food is changed', async () => {
+    const get = api.get.getMockImplementation()
+    api.get.mockImplementation(async (path) => (path === '/recipes/r1'
+      ? { ...RECIPE, ingredients: [forReading({ ...oat, display: '250 ml milk (dairy-free)', food: { name: 'milk' }, note: '' })] } : get(path)))
+    const w = await open(RecipeDetail)
+    await press(w, 'Edit')
+    expect(w.text()).not.toContain('Is that true')
+    await w.get('input[aria-label="Ingredient"]').setValue('cheddar')
+    expect(w.get('.kept').text()).toBe('The line still says dairy-free. Is that true of cheddar?')
+    await press(w, 'Save')
+    expect(sent()).toMatchObject([{ display: '250 ml cheddar (dairy-free)', food: 'cheddar' }])
+  })
+
   test('Tidy says what the AI added, and which lines got no sure answer', async () => {
     const get = api.get.getMockImplementation(), post = api.post.getMockImplementation()
     api.get.mockImplementation(async (path) => (path === '/recipes/r1'

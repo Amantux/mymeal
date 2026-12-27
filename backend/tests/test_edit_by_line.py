@@ -426,12 +426,44 @@ def test_what_is_no_list_of_rows_is_refused(book, rows):
 
 # --- what was said about another food ----------------------------------------
 
+@pytest.mark.parametrize("text, rest", [
+    ("no milk and may contain peanuts", "may contain peanuts"),
+    ("without milk or soy but with peanuts", "with peanuts"),
+    ("no milk added but with peanuts", "with peanuts"),
+    ("sans lait ni soja, mais with peanuts", "with peanuts"),
+    ("may contain nuts unless gluten-free", "may contain nuts unless"),      # no sentence, but a warning
+])
+def test_a_warning_after_a_claim_is_no_part_of_it(text, rest):
+    assert ingredient_rows.unclaimed(text) == rest
+
+
 @pytest.mark.parametrize("was, now, stays, gone", [
     ("dairy-free", "200 g cheddar", "", "dairy-free"),
     ("dairy-free, with peanuts", "200 g cheddar", "with peanuts", "dairy-free"),
     ("chopped; vegan\nin a bowl", "2 eggs", "chopped, in a bowl", "vegan"),
     ("without peanuts", "2 eggs", "", "without peanuts"),
     ("free from nuts", "2 eggs", "", "free from nuts"),
+    # A list of what is not there is one claim, whatever joins it.
+    ("without peanuts or almonds", "2 eggs", "", "without peanuts or almonds"),
+    ("free from gluten, nuts and soy", "2 eggs", "", "free from gluten, nuts and soy"),
+    ("no milk/soy, chopped", "2 eggs", "chopped", "no milk/soy"),
+    ("without milk, soy, or tree nuts", "2 eggs", "", "without milk, soy, or tree nuts"),
+    ("contains no peanuts & almonds", "2 eggs", "", "contains no peanuts & almonds"),
+    ("made free from nuts and soy", "2 eggs", "", "made free from nuts and soy"),
+    ("no added peanuts", "2 eggs", "", "no added peanuts"),
+    ("no peanuts added", "2 eggs", "", "no peanuts added"),
+    ("no tree nuts", "2 eggs", "", "no tree nuts"),
+    ("without soy sauce", "2 eggs", "", "without soy sauce"),
+    ("ohne Milch und Soja", "2 eggs", "", "ohne Milch und Soja"),
+    ("sans lait ni soja", "2 eggs", "", "sans lait ni soja"),
+    ("not free from milk, nuts or soy", "2 eggs", "not free from milk, nuts or soy", ""),
+    # What comes after the list is no part of it.
+    ("no milk, may contain peanuts and soy", "2 eggs", "may contain peanuts and soy", "no milk"),
+    ("no milk, contains peanuts and soy", "2 eggs", "contains peanuts and soy", "no milk"),
+    ("dairy-free, peanuts and soy", "2 eggs", "peanuts and soy", "dairy-free"),
+    ("no milk, peanuts", "2 eggs", "peanuts", "no milk"),
+    ("no milk or soy, finely chopped and toasted", "2 eggs", "finely chopped and toasted", "no milk or soy"),
+    ("no milk, linseed and soy", "2 eggs", "", "no milk, linseed and soy"),
     ("optional", "200 g cheddar", "", "optional"),
     ("free-range", "2 eggs", "free-range", ""),
     ("not vegan", "2 eggs", "not vegan", ""),

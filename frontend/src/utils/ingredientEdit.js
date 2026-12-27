@@ -453,18 +453,36 @@ export async function tidiedRows(rows, ask) {
   const out = rows.map(({ dropped, ...r }) => r)      // (it has been told)
   const invented = []
   const answered = new Set()
+  let count = 0
   for (const proposed of await ask(at.map((k) => rowToDisplay(rows[k])))) {
     const k = at[proposed.line]
-    if (k === undefined || !said(proposed.food)) continue
+    const claims = proposed.invented || []
+    if (k === undefined || !(said(proposed.food) || claims.length)) continue
     answered.add(k)
+    invented.push(...claims.map((t) => `“${t}” for “${rowToDisplay(rows[k])}”`))
+    if (!said(proposed.food)) continue        // (what is left says no food)
     out[k] = tidiedRow(rows[k], proposed)
-    invented.push(...(proposed.invented || []).map((t) => `“${t}” for “${rowToDisplay(rows[k])}”`))
+    count += 1
   }
   const left = at.length - answered.size
-  return { rows: out, count: answered.size, said: [
+  return { rows: out, count, said: [
     invented.length && `The AI added ${invented.join(' and ')}. The line doesn't say that, so it was left out.`,
     left && `${left === 1 ? '1 line was' : `${left} lines were`} left as before, because the AI gave no clear answer for ${left === 1 ? 'it' : 'them'}.`,
   ].filter(Boolean).join(' ') }
+}
+
+// Of a row whose food was changed in its box: what its line still says of who may
+// eat it, outside the boxes ("250 ml milk (dairy-free)"). It is the person's own
+// text and may be true of the new food, so it is asked and not taken out. The
+// words are the common ones of `_CLAIM_RE` in the backend's ingredient_rows.py.
+const CLAIM = new RegExp([
+  /(?<!\b(?:not|non|nicht|pas)[- ])\b(?:(?:contains? )?(?:no|without|ohne|keine?|sans)|free (?:of|from)) [^,;()[\]]+/,
+  /(?<!\b(?:not|non|nicht|pas)[- ])\b(?:[\p{L}]+[- ]free(?![- ](?:range|run|of|from)\b)|\p{L}+frei(?:e[mnrs]?)?|non-?dairy|plant[- ]based)(?!\p{L})/,
+  /(?<!\b(?:not|non|nicht|pas)[- ])\b(?:vegan|vegetarian|halal|kosher)(?!\p{L})/,
+].map((r) => r.source).join('|'), 'iu')
+export function claimInLine(r) {
+  if (!r.loaded || r.asWritten || r.freeText || r.refRecipeId || !said(r.food) || notEdited(r, 'food')) return ''
+  return said(rowToDisplay({ ...r, food: '', qualifier: '', note: '' }).match(CLAIM)?.[0])
 }
 
 // A row whose fields an AI has filled in. The line stays the author's.

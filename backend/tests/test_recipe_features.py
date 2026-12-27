@@ -122,8 +122,23 @@ def tidy(auth_client, monkeypatch):
     (["1 egg"], [("", "eggs")], [0]),
     (["--", "2 eggs"], [("", "milk")], [None]),
     (["1-2 eggs"], [("1 2 eggs", "egg"), ("1,2 eggs", "eggs")], [None, None]),
-    (["1 cup milk", "2 eggs"], [("milk", "milk"), ("2 eggs", "egg")], [None, 1]),
-    # Without its line, an answer counts by its place if its food is in there.
+    # The same line, though the model wrote it a little differently.
+    (["2 eggs", "200g flour", "1 tbsp oil"],
+     [("2 Eggs.", "egg"), ("1 tablespoon oil", "oil"), ("200 grams flour", "flour")], [0, 2, 1]),
+    # Another line than any of these: its place counts, if its food is in there.
+    (["1 cup milk", "2 eggs"], [("milk", "milk"), ("2 eggs", "egg")], [0, 1]),
+    (["1 cup milk", "2 eggs"], [("vegan milk", "vegan milk"), ("2 eggs", "egg")], [0, 1]),
+    (["1 cup milk", "2 eggs"], [("eggs", "egg"), ("milk", "milk")], [None, None]),
+    (["1 cup milk", "2 eggs"], [("milk", "milk")], [None]),
+    # ...all of the food, and in no other line that is left. One word is not enough.
+    (["200 g rice flour", "1 cup rice"], [("rice", "rice"), ("flour", "rice flour")], [None, None]),
+    (["200 g rice flour", "1 cup rice"], [("flour", "rice flour"), ("rice", "rice")], [0, 1]),
+    (["200 g rice flour", "1 cup oat flour"], [("a", "oat flour"), ("b", "rice flour")], [None, None]),
+    (["1 tsp salt", "salt, to taste"], [("a", "salt"), ("b", "salt")], [None, None]),
+    (["1 tsp salt", "salt, to taste"], [("1 tsp salt", "salt"), ("b", "salt")], [0, 1]),
+    (["1 brie", "200 g cream cheese"], [("a", "cream cheese"), ("b", "cream cheese")], [None, None]),
+    (["2 eggs"], [("two", "")], [None]),
+    # Without its line, too.
     (["1 cup milk", "2 eggs"], [("", "milk"), ("", "egg")], [0, 1]),
     (["1 cup milk", "2 eggs"], [("", "egg"), ("", "milk")], [None, None]),
     (["1 cup milk", "2 eggs"], [("", "egg")], [None]),
@@ -153,6 +168,33 @@ def test_a_model_cannot_say_who_may_eat_it(tidy, line, field, said, stays):
     (item,) = tidy([" ", line], {"display": line, "food": "x", field: said})
     assert item[field] == stays
     assert item["invented"] == [part for part in said.split(", ") if part not in stays]
+
+
+@pytest.mark.parametrize("line, note, stays, gone", [
+    ("1 cookie", "without peanuts or almonds, chopped", "chopped", "without peanuts or almonds"),
+    ("1 cookie", "free from gluten, nuts and soy", "", "free from gluten, nuts and soy"),
+    ("1 cookie, no added peanuts", "no added peanuts", "no added peanuts", ""),
+    ("1 cookie without peanuts or almonds", "without peanuts or almonds", "without peanuts or almonds", ""),
+])
+def test_a_list_of_what_is_not_there_goes_or_stays_whole(tidy, line, note, stays, gone):
+    (item,) = tidy([line], {"display": line, "food": "cookie", "note": note})
+    assert (item["note"], item["invented"]) == (stays, [gone] if gone else [])
+
+
+@pytest.mark.parametrize("display, food, invented", [
+    ("250 ml vegan milk", "milk", ["vegan"]),
+    ("250 ml vegan milk", "vegan milk", ["vegan milk"]),          # once
+    ("250 ml milk.", "milk", []),
+    ("", "dairy-free milk", ["dairy-free milk"]),
+])
+def test_a_claim_in_the_line_or_food_of_an_answer_is_named(tidy, display, food, invented):
+    (item,) = tidy(["250 ml milk"], {"display": display, "food": food})
+    assert (item["line"], item["display"], item["invented"]) == (0, "250 ml milk", invented)
+
+
+def test_the_model_is_told_to_copy_the_line(tidy):
+    from app.services.ai import recipe_import
+    assert "`display` is the input line, copied exactly" in recipe_import._PARSE_HINT
 
 
 def test_a_claim_in_an_answer_without_its_line_is_not_taken(tidy):

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import {
-  amountOf, besideLine, droppedFrom, ingredientToRow, isFilled, isRewritten, parsedRows, readRows,
+  amountOf, besideLine, claimInLine, droppedFrom, ingredientToRow, isFilled, isRewritten, parsedRows, readRows,
   readingOf, rowToDisplay, rowToPayload, settleRows, tidiedRow, tidiedRows,
 } from '../ingredientEdit'
 
@@ -341,6 +341,34 @@ describe('a line that cannot be split', () => {
     expect([count, droppedFrom(rows)]).toEqual([1, ''])
     expect(said).toContain('1 line was left as before')
     expect(await tidiedRows([prose], () => { throw new Error('nothing to ask') })).toBe(null)
+  })
+
+  it('names a claim in a food that it left out, and does not call it no clear answer', async () => {
+    const eggs = ingredientToRow({ display: '2 eggs', quantity: 2, food: 'egg' })
+    const { rows, count, said } = await tidiedRows([eggs],
+      async () => [{ line: 0, food: '', invented: ['vegan egg'] }])
+    expect([rows[0].food, count]).toEqual(['egg', 0])
+    expect(said).toBe('The AI added “vegan egg” for “2 eggs”. The line doesn\'t say that, so it was left out.')
+  })
+
+  it.each([
+    ['250 ml milk (dairy-free)', 'milk', 'cheddar', 'dairy-free'],
+    ['250 ml milk, without nuts or soy, warm', 'milk', 'cheddar', 'without nuts or soy'],
+    ['250 ml milk (vegan)', 'milk', 'milk', ''],                 // the same food
+    ['250 ml milk (vegan)', 'milk', '', ''],
+    ['250 ml milk', 'milk', 'vegan cheddar', ''],                // said of the new one
+    ['250 ml milk (not vegan)', 'milk', 'cheddar', ''],
+    ['2 eggs (organic free-range)', 'eggs', 'duck eggs', ''],
+  ])('knows what “%s” still claims when “%s” becomes “%s”', (display, food, now, claim) => {
+    const row = ingredientToRow({ display, quantity: parseFloat(display), unit: display.includes('ml') ? 'ml' : '', food })
+    expect(row.asWritten).toBeFalsy()
+    expect(claimInLine({ ...row, food: now })).toBe(claim)
+  })
+
+  it('does not ask about a note that goes by itself, or about a line kept as text', () => {
+    const row = ingredientToRow({ display: '250 ml milk, dairy-free', quantity: 250, unit: 'ml', food: 'milk', note: 'dairy-free' })
+    expect(claimInLine({ ...row, food: 'cheddar' })).toBe('')
+    expect(claimInLine({ ...row, asWritten: true, display: 'vegan', food: 'x' })).toBe('')
   })
 
   it('does not put back what went because the new line looks like it', async () => {

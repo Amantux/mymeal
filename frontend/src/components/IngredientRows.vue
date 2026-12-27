@@ -10,7 +10,7 @@ import { ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { api } from '../api'
 import { useUI } from '../stores/ui'
 import {
-  amountOf, besideLine, isRewritten, parsedRows, readingOf, rowToDisplay, saysMoreThan,
+  amountOf, besideLine, claimInLine, isRewritten, parsedRows, readingOf, rowToDisplay, saysMoreThan,
 } from '../utils/ingredientEdit'
 import ComboBox from './ComboBox.vue'
 
@@ -587,6 +587,10 @@ onBeforeUnmount(() => {
       <p v-else-if="r.sourceText" class="src">
         <span class="src-txt">{{ r.sourceText }}</span>
         <button type="button" class="src-hide" @click="r.sourceText = ''">Hide original</button>
+      </p>
+      <!-- Said of the old food, outside the boxes, so nothing takes it out. -->
+      <p v-if="claimInLine(r)" class="link-hint kept">
+        <span class="lh-txt">The line still says {{ claimInLine(r) }}. Is that true of {{ r.food.trim() }}?</span>
       </p>
       <!-- What the row holds and its line does not say. It may be why somebody
            can or cannot eat this, so it never goes unseen. The allergen list

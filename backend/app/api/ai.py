@@ -506,6 +506,11 @@ def parse_ingredients_endpoint():
             item[field], gone = ingredient_rows.without_invented(
                 line, item[field], panel_states)
             item["invented"] += gone
+        if line:
+            item["invented"] += [
+                claim for claim in ingredient_rows.added_claims(line, item["display"])
+                if not any(claim.casefold() in gone.casefold() for gone in item["invented"])]
+            item["display"] = line
     return jsonify({"ingredients": result})
 
 

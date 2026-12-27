@@ -17,7 +17,9 @@ whether to hit Update — not for developers reading a diff.
   write it in the line.
 - **"Dairy-free" does not move from milk to cheddar.** When you write another
   food in the line or in its Ingredient box, such a note goes, and "What this
-  contains" says milk again. "With peanuts" stays.
+  contains" says milk again. "With peanuts" stays. If the words stand in the
+  line itself, as in "250 ml milk (dairy-free)", they stay, and the page asks
+  under the line whether they are true of the cheddar.
 - What went is named in a message that stays until you close it.
 - **"Tidy up with AI" keeps it too.** It sorts what the line says. A food,
   variety or note that the line does not say stays with it.
