@@ -38,12 +38,24 @@ _MOST = 200
 #: Count makings of a linked recipe, and are no part of its name.
 _BATCHES = frozenset({"batch", "unit", "portion", "serving", "recipe"})
 _JOINS = frozenset({"and", "or", "with", "without"})
-#: Says what is NOT in a food, or for whom it is.
+#: Says what is NOT in a food, or for whom it is. English, with the words a
+#: German or French recipe has for the same. (The panel reads only English.)
 _CLAIM_RE = re.compile(r"""
-    \b(?:free\ (?:of|from)\ \w+ | (?:\w+[-\ ])?\w*(?:free|frei)\b(?![-\ ](?:range|run)\b)
-    | (?:contains?\ )?(?:no|non|without|ohne|sans)\b[-\ ]?\w*
+    \b(?:free\ (?:of|from)\ \w+
+    | (?:(?!(?:not|non|nicht|pas|t)\b)\w+[-\ ])?\w*(?:free|frei(?:e[mnrs]?)?)\b
+      (?![-\ ](?:range|run)\b)
+    | (?!non[-\ ](?:vegan|vegetarian|halal|kosher))
+      (?:contains?\ )?(?:no|non|zero|without|ohne|keine?|sans)\b[-\ ]?\w*
     | (?:suitable\ )?(?:for\ )?(?:vegans?|vegetarians?|veggie|co?eliacs?)
-    | plant[-\ ]based | halal | kosher)\b""", re.IGNORECASE | re.VERBOSE)
+    | (?:meat|dairy|milk|egg|gluten|wheat|flour|nut|soy|fish)less | df | gf
+    | plant[-\ ]based | halal | kosher
+    | vegane[mnrs]? | vegetarisch\w* | (?:rein\ )?pflanzlich\w* | fleischlos\w* | koscher\w*
+    | v[eé]gane?s? | v[eé]g[eé]ta(?:l|le|ux|lien|lienne|rien|rienne)s? | ca(?:s|c)her
+    )\b""", re.IGNORECASE | re.VERBOSE)
+#: Ends right before a claim that is denied: "not vegan", "isn't always vegan".
+_DENIED_RE = re.compile(r"""(?:\b(?:not|non|nicht|pas) | n['’]t)
+    (?:[-\s]+(?:a|always|certified|guaranteed|necessarily|really|strictly))?[-\s]+$""",
+                        re.IGNORECASE | re.VERBOSE)
 #: Of `states`: from here on an allergen is there, or may be.
 _THERE = 2
 
@@ -143,7 +155,10 @@ def _refuse(olds: list[_Old], news: list[_New], fields: list[str]):
     with that in it is saved."""
     asked = [new for new in news if set(fields) & new.missing]
     lines = " and ".join(f"'{new.text}'" for new in asked)
-    like = json.dumps({"display": asked[0].text, **dict.fromkeys(fields, "")},
+    # (With several old lines, nobody knows whose words to put in.)
+    only = olds[0].beside if len(olds) == 1 else {}
+    like = json.dumps({"display": asked[0].text,
+                       **{field: only.get(field, "") for field in fields}},
                       ensure_ascii=False)
     held = "; ".join(f"'{old.text}' with " + (", ".join(
         f'{field} "{old.beside[field]}"' + (
@@ -257,13 +272,14 @@ def _of_another_food(old: _Old, new: _New, field: str, states) -> tuple[str, str
     alone, stay, gone = states(new.text, ""), [], []
     for part in filter(None, map(str.strip, re.split(r"[,;\n]+", old.row[field]))):
         now = states(new.text, ", ".join([*stay, part]))
-        claim = _CLAIM_RE.search(part) and not re.search(r"\bnot\b", part, re.IGNORECASE)
+        claim = any(not _DENIED_RE.search(part[:found.start()])
+                    for found in _CLAIM_RE.finditer(part))
         if not claim and not any(now.get(key, state) < state for key, state in alone.items()):
             stay.append(part)
             continue
         rest = states(new.text, _CLAIM_RE.sub(" ", part).strip())
         if any(state >= _THERE and state > alone.get(key, 0) for key, state in rest.items()):
-            like = json.dumps({"display": new.text, field: ""}, ensure_ascii=False)
+            like = json.dumps({"display": new.text, field: old.row[field]}, ensure_ascii=False)
             raise Unclear(
                 f"Nothing was saved: '{new.text}' is another food than '{old.text}', "
                 f"and myMeal cannot tell what of its {field} \"{part}\" is still "
@@ -365,6 +381,17 @@ def _filled(old: _Old, new: _New, is_food, states, kept: list, removed: list) ->
     return row
 
 
+def _emptied(old: _Old, new: _New) -> list[str]:
+    """What only stood beside the old line, and was sent empty with the new one."""
+    row, gone = new.row, []
+    for field, held in old.beside.items():
+        names = ("food", "foodId") if field == "food" else (field,)
+        if (any(name in row for name in names) and not any(row.get(name) for name in names)
+                and not _says(new.text, held)):
+            gone.append(f"{old.told(field)} of '{old.text}', because it was sent empty")
+    return gone
+
+
 def merge(old: list, new, is_food: Callable[[str], bool],
           states: Callable[[str, str], dict[str, int]]) -> Merged:
     """`new` as it can be stored. `old` are the rows it replaces, in the shape
@@ -395,6 +422,8 @@ def merge(old: list, new, is_food: Callable[[str], bool],
     rows, kept, removed = list(new), [], []
     for row in known:
         old_row = pairs.get(row.at)
+        if old_row:
+            removed += _emptied(old_row, row)
         if old_row and not (row.whole and not old_row.row.get("refRecipeId")):
             rows[row.at] = _filled(old_row, row, is_food, states, kept, removed)
         elif not old_row and "section" not in row.row and row.food and len(
