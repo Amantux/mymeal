@@ -5,7 +5,7 @@ import { api, apiUrl, mediaUrl } from '../api'
 import { useUI } from '../stores/ui'
 import IngredientRows from '../components/IngredientRows.vue'
 import StepRows from '../components/StepRows.vue'
-import { isFilled, readRows, rowToDisplay, rowToPayload, settleRows, tidiedRow } from '../utils/ingredientEdit'
+import { droppedFrom, isFilled, readRows, rowToPayload, settleRows, tidiedRows } from '../utils/ingredientEdit'
 
 const route = useRoute()
 const router = useRouter()
@@ -459,38 +459,19 @@ const filledRows = () => editIngredients.value.filter(isFilled)
 
 // Rows are built, and turned back into lines, by utils/ingredientEdit.js and
 // nowhere else: a row built by hand here loses whatever it forgets to carry.
-const parseLines = async (lines) => (await api.post('/recipes/parse', { lines })).ingredients
+const parseLines = async (lines, was) => (await api.post('/recipes/parse', { lines, was })).ingredients
 
 async function tidyIngredients() {
-  const src = filledRows()
-  // Free-text rows are held OUT of the tidy and spliced back untouched.
-  // Restructuring them is exactly what their author opted out of, and Tidy
-  // replaces the whole list — so including them would be a third way to
-  // silently convert prose back into catalog-minting structured rows.
-  //
-  // Pairing each line with the index it came from also fixes a latent desync:
-  // a row whose display is empty was dropped by `.filter(Boolean)` while the
-  // results were still zipped by position, shifting every later row's section
-  // onto the wrong ingredient.
-  const pairs = src
-    .map((r, idx) => ({ r, idx, line: rowToDisplay(r) }))
-    .filter((p) => !p.r.freeText && !p.r.refRecipeId && p.line)
-  if (!pairs.length || structuring.value) return
+  if (structuring.value) return
   structuring.value = true
   try {
-    const res = await api.post('/ai/parse-ingredients', { lines: pairs.map((p) => p.line) })
-    const out = src.slice()
-    res.ingredients.forEach((r, k) => {
-      // The model is not guaranteed to return one row per line — the backend
-      // only trusts the positional mapping when the counts match, and drops
-      // items it can't read. An extra row here used to destructure undefined
-      // and surface as a raw TypeError toast.
-      const pair = pairs[k]
-      if (!pair) return
-      out[pair.idx] = tidiedRow(pair.r, r)
-    })
-    editIngredients.value = out
-    ui.toast('Tidied ingredients')
+    // Settled first: a line edited into another food must not get its old one back.
+    const src = await settleRows(filledRows(), parseLines)
+    const tidy = await tidiedRows(src, async (lines) => (
+      await api.post('/ai/parse-ingredients', { lines })).ingredients)
+    if (!tidy) return
+    editIngredients.value = tidy.rows
+    ui.done('Tidied ingredients', droppedFrom(src), tidy.said)
   } catch (e) {
     ui.error(e.message || 'Could not tidy ingredients')
   } finally {
@@ -628,7 +609,7 @@ async function save() {
       editingVersionId.value = null
       editing.value = false
       await loadVersions()
-      ui.toast('Experiment saved')
+      ui.done('Experiment saved', droppedFrom(rows))
     } else {
       recipe.value = await api.put(`/recipes/${recipe.value.id}`, payload)
       editing.value = false
@@ -638,7 +619,7 @@ async function save() {
       // identified" sitting under a freshly-added jar of peanut butter is the
       // worst thing this panel can do, and it is silent.
       await loadSafety()
-      ui.toast('Saved')
+      ui.done('Saved', droppedFrom(rows))
     }
   } catch (e) {
     ui.error(e.message)

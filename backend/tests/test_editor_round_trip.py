@@ -31,12 +31,12 @@ def _run(given):
     return json.loads(done.stdout)
 
 
-def parse(client, lines):
+def parse(client, lines, was=()):
     """What /recipes/parse makes of `lines`, line by line."""
     read = []
     for at in range(0, len(lines), 200):
         got = client.post("/api/v1/recipes/parse",
-                          json={"lines": lines[at:at + 200]})
+                          json={"lines": lines[at:at + 200], "was": was[at:at + 200]})
         read += got.get_json()["ingredients"]
     assert len(read) == len(lines)
     return read
@@ -49,7 +49,10 @@ def editor(client, source, rows, **given):
         got = _run(given)
         if "unread" not in got:
             return got
-        given["reads"].update(zip(got["unread"], parse(client, got["unread"])))
+        asked = got["unread"]
+        given["reads"].update(zip(asked, parse(
+            client, [a["line"] for a in asked.values()],
+            [a.get("was") for a in asked.values()])))
     raise AssertionError("the editor keeps asking for lines")
 
 

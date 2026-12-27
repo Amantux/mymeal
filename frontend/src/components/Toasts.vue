@@ -8,7 +8,7 @@ const ui = useUI()
     <div v-for="t in ui.toasts" :key="t.id" class="toast" :class="t.type"
          :role="t.type === 'error' ? 'alert' : 'status'" @click="ui.dismiss(t.id)">
       <span>{{ t.message }}</span>
-      <button v-if="t.type === 'error'" class="ghost icon-btn toast-close"
+      <button v-if="t.stays" class="ghost icon-btn toast-close"
               aria-label="Dismiss" @click.stop="ui.dismiss(t.id)">✕</button>
     </div>
   </div>

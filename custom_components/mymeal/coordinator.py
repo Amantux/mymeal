@@ -25,6 +25,10 @@ _LOGGER = logging.getLogger(__name__)
 _TIMEOUT = ClientTimeout(total=15)
 
 
+class Refused(ClientError):
+    """The API answered, and said why it did not do it."""
+
+
 class MyMealDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Polls the myMeal ``/ha/summary`` endpoint (counts + this week's meals)."""
 
@@ -123,6 +127,9 @@ class MyMealDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         async with self._session.put(
             url, json=json or {}, headers=self._headers, timeout=_TIMEOUT
         ) as resp:
+            if resp.status == 422:
+                # The API's own sentence about what it could not do.
+                raise Refused(str((await resp.json()).get("error") or ""))
             resp.raise_for_status()
             return await resp.json()
 
@@ -221,7 +228,9 @@ class MyMealDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if "servings" in fields:
             body["servings"] = fields["servings"]
         if "ingredients" in fields:
-            body["ingredients"] = [{"display": str(x)} for x in fields["ingredients"]]
+            body["ingredients"] = [
+                x if isinstance(x, dict) else {"display": str(x)}
+                for x in fields["ingredients"]]
         if "steps" in fields:
             body["steps"] = [{"text": str(x)} for x in fields["steps"]]
         return body
@@ -242,10 +251,17 @@ class MyMealDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return {"status": "error", "error": "Nothing to update."}
         try:
             r = await self._put(f"/api/v1/recipes/{found['recipe']['id']}", body)
+        except Refused as err:
+            return {"status": "error",
+                    "error": str(err) or "myMeal could not save that."}
         except (ClientError, asyncio.TimeoutError):
             return {"status": "error", "error": "Could not reach myMeal."}
+        # What stood beside a line (a note, a linked recipe) and was kept or
+        # went: {"kept": [...], "removed": [...]}, in words for a person.
+        changes = r.get("ingredientChanges") or {}
         return {"status": "ok", "id": r.get("id"), "name": r.get("name"),
-                "updated": sorted(body)}
+                "updated": sorted(body),
+                **{key: said for key, said in changes.items() if said}}
 
     async def delete_recipe(self, name_or_id: str, confirm: bool) -> dict:
         """Delete a recipe. Irreversible — it also removes its saved versions."""

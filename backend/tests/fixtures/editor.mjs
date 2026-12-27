@@ -2,21 +2,25 @@
 // test_editor_grid.py: the rows a screen would show, and what it would send.
 //
 //   {"from": "loaded" | "parsed" | "reviewed" | "typed", "rows": [...],
-//    "proposals": [...], "edit": {field: value}, "reads": {line: parsed}}
+//    "proposals": [...], "edit": {field: value}, "reads": {key: parsed}}
+//
+// "edit" may also hold "text", another line for a row kept as written, and
+// "out", the fields taken out beside it.
 //
 // There is no server here, so a line that /recipes/parse has to read is asked
-// for: the answer is then {"unread": [line, ...]}, and the caller asks again
-// with those in "reads".
+// for: the answer is then {"unread": {key: {line, was}}}, and the caller asks
+// again with those in "reads".
 import { readFileSync } from 'node:fs'
 import {
   UNIT_SPELLINGS, ingredientToRow, isFilled, parsedRows, readRows, rowToPayload, settleRows, tidiedRow,
 } from '../../../frontend/src/utils/ingredientEdit.js'
 
 const given = JSON.parse(readFileSync(0, 'utf8'))
-const unread = new Set()
-const parse = async (lines) => lines.map((line) => {
-  if (!given.reads?.[line]) unread.add(line)
-  return given.reads?.[line] || { display: line }
+const unread = {}
+const parse = async (lines, was) => lines.map((line, i) => {
+  const key = JSON.stringify([line, was?.[i]])
+  if (!given.reads?.[key]) unread[key] = { line, was: was?.[i] }
+  return given.reads?.[key] || { display: line }
 })
 
 const opened = {
@@ -35,12 +39,13 @@ const shown = given.spellings ? [] : await opened(given.rows)
 const edited = shown.map((r) => {
   const row = JSON.parse(JSON.stringify(r))
   for (const [field, value] of Object.entries(given.edit || {})) {
-    if (field === 'line') { if (row.asWritten || row.freeText) row.display += value }
-    else if (field === 'section' || !(row.asWritten || row.freeText)) row[field] = value
+    if (field === 'text') { if (row.asWritten) row.display = value }
+    else if (field === 'line') { if (row.asWritten || row.freeText) row.display += value }
+    else if (field === 'section' || field === 'out' || !(row.asWritten || row.freeText)) row[field] = value
   }
   return row
 })
 const kept = given.spellings ? [] : await settleRows(edited.filter(isFilled), parse)
 process.stdout.write(JSON.stringify(given.spellings ? UNIT_SPELLINGS
-  : unread.size ? { unread: [...unread] }
+  : Object.keys(unread).length ? { unread }
     : { rows: shown, payload: kept.map(rowToPayload) }))
