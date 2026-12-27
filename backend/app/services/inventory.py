@@ -1404,7 +1404,7 @@ def _assess(need: _Need, lots: list[tuple], claimed: dict[int, float],
         # (What it took may be more than it needed.)
         loose.update(pos for pos, _, _ in available)
         if have >= need_qty * need.least * (1.0 - _SAME_AMOUNT):
-            unsettled = unsettled or [available[0][0]]
+            unsettled = [available[0][0]]
     if have >= need_qty * (1.0 - _SAME_AMOUNT):
         return "enough", None, 0.0, None
     # Some of it could not be counted, or was counted for less than it is, so

@@ -289,6 +289,7 @@ TWO_MEASURES = [
     # (Enough by the ounces, and not by the grams.)
     ("4 oz/125g butter", [("Butter", 124, "g")], UNKNOWN),
     ("4 oz/125g butter", [("Butter", 114, "g")], UNKNOWN),
+    ("4 oz/125g butter", [("Butter", 113.39, "g")], UNKNOWN),        # (tables differ)
     ("4 oz/125g butter", [("Butter", 113, "g")], SHORT),
     ("125g/4 oz butter", [("Butter", 113, "g")], SHORT),
     ("25g/1oz butter", [("Butter", 24, "g")], SHORT),
@@ -297,6 +298,7 @@ TWO_MEASURES = [
     ("4 oz butter, or 125 g", [("Butter", 124, "g")], UNKNOWN),
     ("1 lb (500 g) butter", [("Butter", 454, "g")], UNKNOWN),
     ("1 lb (500 g) butter", [("Butter", 453, "g")], SHORT),
+    ("4 oz (125 g) butter, or 4.4 oz", [("Butter", 114, "g")], UNKNOWN),
     ("1 lb (500 g) butter", [("Butter", 500, "g")], ENOUGH),
     ("40g/1½oz butter", [("Butter", 39, "g")], SHORT),
     ("600g/1lb 5oz butter", [("Butter", 600, "g")], ENOUGH),
