@@ -401,8 +401,31 @@ export function readRows(ingredients, parse) {
 // The same rows, ready to send: a line that was edited as text says something
 // else now, so its amount, unit and food are read from it again. So is one whose
 // food was taken out: the line's own takes its place.
-export function settleRows(rows, parse) {
-  return reread(rows, parse, (r) => isRewritten(r) || isOut(r, 'food'))
+export async function settleRows(rows, parse) {
+  return keepWhatIsTrue(await reread(rows, parse, (r) => isRewritten(r) || isOut(r, 'food')), parse)
+}
+
+// A row whose food was changed in its box: "dairy-free" was said of the milk,
+// not of the cheddar. What was edited along with the food is about the new one.
+const notEdited = (r, field) => (said(r[field]) === r.loaded.fields[field] ? said(r[field]) : '')
+const hasAnotherFood = (r) => !!r.loaded && !r.refRecipeId
+  && !notEdited(r, 'food') && !!(notEdited(r, 'note') || notEdited(r, 'qualifier'))
+
+async function keepWhatIsTrue(rows, parse) {
+  const asked = rows.filter(hasAnotherFood)
+  if (!asked.length) return rows
+  const was = asked.map((r) => ({
+    display: r.loaded.line, qualifier: notEdited(r, 'qualifier'), note: notEdited(r, 'note') }))
+  try {
+    // (The line without them, or it would say them itself.)
+    const parsed = await parse(asked.map((r) => rowToDisplay({ ...r, note: '', qualifier: '' })), was)
+    const settled = new Map(asked.map((r, n) => [r, parsed[n]?.gone?.length ? {
+      ...r, dropped: parsed[n].gone,
+      ...(was[n].note && { note: parsed[n].stays.note }),
+      ...(was[n].qualifier && { qualifier: parsed[n].stays.qualifier }),
+    } : r]))
+    return rows.map((r) => settled.get(r) || r)
+  } catch { return rows /* as in reread */ }
 }
 
 async function reread(rows, parse, which) {
@@ -418,6 +441,30 @@ async function reread(rows, parse, which) {
     })
   } catch { /* the line itself is kept, and the server reads what it can */ }
   return out
+}
+
+// The rows after "Tidy up with AI", and what to tell the person about it. `ask`
+// sends lines to the model, and says for each answer which `line` it is of. A
+// line that got no sure answer stays as it was. Free text and linked recipes are
+// held out: to restructure them is what their author opted out of.
+export async function tidiedRows(rows, ask) {
+  const at = rows.map((r, k) => (!r.freeText && !r.refRecipeId && rowToDisplay(r) ? k : -1)).filter((k) => k >= 0)
+  if (!at.length) return null
+  const out = rows.map(({ dropped, ...r }) => r)      // (it has been told)
+  const invented = []
+  const answered = new Set()
+  for (const proposed of await ask(at.map((k) => rowToDisplay(rows[k])))) {
+    const k = at[proposed.line]
+    if (k === undefined || !said(proposed.food)) continue
+    answered.add(k)
+    out[k] = tidiedRow(rows[k], proposed)
+    invented.push(...(proposed.invented || []).map((t) => `“${t}” for “${rowToDisplay(rows[k])}”`))
+  }
+  const left = at.length - answered.size
+  return { rows: out, count: answered.size, said: [
+    invented.length && `The AI added ${invented.join(' and ')}. The line doesn't say that, so it was left out.`,
+    left && `${left === 1 ? '1 line was' : `${left} lines were`} left as before, because the AI gave no clear answer for ${left === 1 ? 'it' : 'them'}.`,
+  ].filter(Boolean).join(' ') }
 }
 
 // A row whose fields an AI has filled in. The line stays the author's.

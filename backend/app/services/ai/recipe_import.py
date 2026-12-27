@@ -16,11 +16,13 @@ import ipaddress
 import json
 import re
 import socket
+import unicodedata
 from urllib.parse import urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
 
+from ..food_resolve import singularize
 from .base import AIProvider
 
 _IMPORT_SYSTEM = (
@@ -532,7 +534,9 @@ _PARSE_HINT = (
 def parse_ingredients(lines, provider: AIProvider) -> list[dict]:
     """Structure free-text ingredient lines into {display, quantity, unit, food,
     note} using the provider. On-demand (like Mealie's parser) — the caller
-    reviews before saving. Never raises for a partial/misshaped model reply."""
+    reviews before saving. Never raises for a partial/misshaped model reply.
+    ``line`` is which of the lines an answer is of, or None when that is not
+    sure: a model does not always keep the order it was given."""
     clean = [str(x).strip() for x in (lines or []) if str(x).strip()]
     if not clean:
         return []
@@ -555,8 +559,40 @@ def parse_ingredients(lines, provider: AIProvider) -> list[dict]:
             "food": _text(item.get("food")),
             "note": _text(item.get("note")),
             "qualifier": _text(item.get("qualifier"))[:120],
+            "line": None,
         })
+        # Without the line, its place says less: the food has to be in there.
+        if not _text(item.get("display")) and not _shares_a_word(display, out[-1]["food"]):
+            out[-1]["display"] = ""
+    _find_lines(clean, out)
     return out
+
+
+def _line_words(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", text).casefold())
+
+
+def _shares_a_word(line: str, food: str) -> bool:
+    words = {singularize(word) for word in _line_words(line)}
+    return any(singularize(word) in words for word in _line_words(food))
+
+
+def _find_lines(lines: list[str], items: list[dict]) -> None:
+    """Give each item the place of its line: the same text, one after the other
+    when there are several; or the same words, when only one line has them."""
+    free = dict(enumerate(lines))
+    for key, one_only in ((lambda text: " ".join(text.split()), False),
+                          (_line_words, True)):
+        for item in items:
+            if item["line"] is not None or not item["display"]:
+                continue
+            wanted = key(item["display"])
+            at = [k for k, line in free.items() if key(line) == wanted]
+            if at and not (one_only and (len(at) > 1 or sum(
+                    other["line"] is None and key(other["display"]) == wanted
+                    for other in items) > 1)):
+                item["line"] = at[0]
+                del free[at[0]]
 
 
 _GENERATE_SYSTEM = (

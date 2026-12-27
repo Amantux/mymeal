@@ -144,6 +144,11 @@ function toggleFreeText(r) {
 
 // Take what stands beside a line out of its row, or put it back.
 const AS_ITS = { food: 'as its food', qualifier: 'as its variety', note: 'as its note' }
+const GOES_IF = {
+  food: 'It goes only if the line now names another food.',
+  qualifier: 'It goes only if the line may now be about another food.',
+  note: 'It goes only if the line may now be about another food and the note is a claim like “dairy-free”.',
+}
 function toggleOut(r, field) {
   r.out = r.out.includes(field) ? r.out.filter((f) => f !== field) : [...r.out, field]
 }
@@ -591,9 +596,9 @@ onBeforeUnmount(() => {
           <template v-if="b.out"><s>{{ b.text }}</s> goes when you save.</template>
           <template v-else><strong>{{ b.text }}</strong> is kept {{ AS_ITS[b.field] }}, because the line doesn't say it.
             {{ b.field === 'note' ? 'It can matter for an allergy.' : 'The allergen list does not read it: if it matters, write it in the line.' }}
-            <template v-if="b.field !== 'note' && isRewritten(r)">It goes only if the line now names another food.</template></template>
+            <template v-if="isRewritten(r)">{{ GOES_IF[b.field] }}</template></template>
         </span>
-        <button type="button" class="lh-dis" :aria-label="b.out ? `Keep ${b.text}` : `Take out ${b.text}`"
+        <button type="button" class="lh-dis" :aria-label="b.out ? `Keep it: ${b.text}` : `Take it out: ${b.text}`"
                 @click="toggleOut(r, b.field)">{{ b.out ? 'Keep it' : 'Take it out' }}</button>
       </p>
       </div>

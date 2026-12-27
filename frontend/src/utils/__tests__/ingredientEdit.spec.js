@@ -316,6 +316,15 @@ describe('a line that cannot be split', () => {
     expect(droppedFrom([settled])).toBe('“oat milk” and “barista” went, because the line now says “2 tbsp olive oil”.')
   })
 
+  it('asks about a changed food only when something was said of the old one, and keeps the rows if that fails', async () => {
+    const milk = ingredientToRow({ display: '250 ml milk', quantity: 250, unit: 'ml', food: 'milk', note: 'dairy-free' })
+    const plain = ingredientToRow({ display: '1 cup rice', quantity: 1, unit: 'cup', food: 'rice' })
+    const rows = [{ ...milk, food: 'cheddar' }, { ...plain, food: 'oats' }]
+    const asked = []
+    expect(await settleRows(rows, async (lines) => { asked.push(...lines); throw new Error('offline') })).toEqual(rows)
+    expect(asked).toEqual(['250 ml cheddar'])
+  })
+
   it('does not put back what went because the new line looks like it', async () => {
     const row = { ...ingredientToRow({ ...oat, note: 'dairy-free' }), display: '200 g cheddar (dairy-free)' }
     const [settled] = await settleRows([row], reads('cheddar', {

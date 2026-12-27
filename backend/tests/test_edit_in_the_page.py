@@ -87,6 +87,66 @@ def test_a_claim_about_the_old_food_goes_here_too(book, note, stays):
     assert after["note"] == note
 
 
+MILK = {"display": "250 ml milk", "quantity": 250, "unit": "ml", "food": "milk"}
+FLOUR = {"display": "200 g flour", "quantity": 200, "unit": "g", "food": "flour"}
+
+
+@pytest.mark.parametrize("row, edit, line, note, variety, allergen", [
+    (MILK, {"food": "cheddar"}, "250 ml cheddar", "", "", "milk"),
+    (FLOUR, {"food": "pasta"}, "200 g pasta", "", "", "wheat"),
+    ({"display": "1 cup butter", "quantity": 1, "unit": "cup", "food": "butter"},
+     {"food": "eggs"}, "1 cup eggs", "", "", "egg"),
+    # A food nobody knows, and an amount edited with it.
+    (MILK, {"food": "zorblax", "quantity": "3"}, "3 ml zorblax", "", "", None),
+])
+@pytest.mark.parametrize("in_line", [False, True])
+def test_another_food_in_the_box_takes_a_claim_with_it(
+        book, row, edit, line, note, variety, allergen, in_line):
+    claim = {"milk": "dairy-free", "wheat": "gluten-free", "egg": "vegan"}.get(allergen, "vegan")
+    row = {**row, "note": claim, "display": row["display"] + (f", {claim}" if in_line else "")}
+    recipe = book.new(row)
+    (after,) = save(book, recipe, edit=edit)
+    assert (after["stored"]["display"], after["note"], after["qualifier"]) == (line, note, variety)
+    assert allergen is None or book.panel(recipe["id"])[allergen] == "contains"
+
+
+@pytest.mark.parametrize("note, edit, left", [
+    ("dairy-free, with peanuts", {"food": "cheddar"}, "with peanuts"),
+    ("chopped", {"food": "cheddar"}, "chopped"),
+    ("chopped; cold", {"food": "cheddar"}, "chopped; cold"),
+    ("dairy-free", {"food": "Milk"}, "dairy-free"),                 # the same food
+    ("dairy-free", {"quantity": "300"}, "dairy-free"),              # nor is this another one
+    ("vegan", {"food": "cheddar", "note": "dairy-free"}, "dairy-free"),  # typed for the new food
+])
+def test_what_stays_when_the_box_is_edited(book, note, edit, left):
+    (after,) = save(book, book.new({**MILK, "note": note}), edit=edit)
+    assert after["note"] == left
+
+
+def test_a_line_that_is_linked_to_a_recipe_keeps_its_note(book):
+    sauce = book.new({"display": "1 cup oats"}, name="Vegan cream")
+    (after,) = save(book, book.new({**MILK, "note": "dairy-free"}),
+                    edit={"food": "Vegan cream", "refRecipeId": sauce["id"], "unit": "batch"})
+    assert after["refRecipe"]["name"] == "Vegan cream" and after["note"] == "dairy-free"
+
+
+@pytest.mark.parametrize("variety, line, stays", [
+    ("vegan", "1 cup cheddar", ""), ("optional", "1 cup cheddar", ""), ("salted", "1 cup salted cheddar", "salted")])
+def test_a_variety_that_stands_in_the_line_goes_if_it_is_a_claim(book, variety, line, stays):
+    row = {**BUTTER, "display": f"1 cup {variety} butter", "qualifier": variety}
+    (after,) = save(book, book.new(row), edit={"food": "cheddar"})
+    assert (after["stored"]["display"], after["qualifier"]) == (line, stays)
+    # What was typed for the new food is not what goes with the old one.
+    (after,) = save(book, book.new(row), edit={"food": "cheddar", "note": "dairy-free"})
+    assert (after["note"], after["qualifier"]) == ("dairy-free", stays)
+
+
+def test_a_note_that_weakens_goes_from_the_line_too(book):
+    row = {**MILK, "display": "250 ml milk, optional", "note": "optional"}
+    (after,) = save(book, book.new(row), edit={"food": "cheddar"})
+    assert (after["stored"]["display"], after["note"]) == ("250 ml cheddar", "")
+
+
 @pytest.mark.parametrize("variety, text, stays", [
     ("salted", "zorblax, 1 cup", "salted"), ("vegan", "zorblax, 1 cup", ""),
     ("salted", "peanut butter, 1 cup", ""), ("salted", "butter, 2 cups", "salted")])

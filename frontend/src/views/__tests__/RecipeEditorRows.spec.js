@@ -5,7 +5,7 @@
  * uses them, because the one that built its own lost "2 dozen eggs".
  */
 import { flushPromises, mount } from '@vue/test-utils'
-import { createPinia } from 'pinia'
+import { createPinia, getActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 vi.mock('vue-router', () => ({
@@ -37,6 +37,7 @@ vi.mock('../../api', () => ({
 import RecipeBuilder from '../RecipeBuilder.vue'
 import RecipeDetail from '../RecipeDetail.vue'
 import RecipeImport from '../RecipeImport.vue'
+import Toasts from '../../components/Toasts.vue'
 import { useUI } from '../../stores/ui'
 
 const parsed = (display) => display === LINE
@@ -55,7 +56,7 @@ beforeEach(() => {
   api.post.mockImplementation(async (path, body) => {
     if (path === '/recipes/parse') return { ingredients: body.lines.map(parsed) }
     if (path === '/ai/parse-ingredients') {
-      return { ingredients: body.lines.map((display) => ({ display, quantity: 24, unit: '', food: 'egg', note: 'beaten' })) }
+      return { ingredients: body.lines.map((display, line) => ({ line, display, quantity: 24, unit: '', food: 'egg', note: 'beaten' })) }
     }
     if (path === '/ai/generate') return { name: 'Omelette', ingredients: [{ display: LINE }], steps: [] }
     return { id: 'new', ...RECIPE }
@@ -176,7 +177,7 @@ describe('what a line does not say', () => {
   test('stays through Tidy, unless the line was edited into another food', async () => {
     const post = api.post.getMockImplementation()
     api.post.mockImplementation(async (path, body) => {
-      const as = (food, more) => ({ ingredients: body.lines.map((display) => ({ display, quantity: 2, unit: 'tbsp', food, note: '', ...more })) })
+      const as = (food, more) => ({ ingredients: body.lines.map((display, line) => ({ line, display, quantity: 2, unit: 'tbsp', food, note: '', ...more })) })
       if (path === '/recipes/parse') return as('olive oil', went('oat milk'))
       if (path === '/ai/parse-ingredients') return as(body.lines[0].includes('oil') ? 'olive oil' : 'milk')
       return post(path, body)
@@ -206,15 +207,74 @@ describe('what a line does not say', () => {
     expect(w.get('.kept').text()).toContain('The allergen list does not read it')
   })
 
-  test('a kept note is not said to go with the food', async () => {
+  test('a kept note says when it goes', async () => {
     const get = api.get.getMockImplementation()
     api.get.mockImplementation(async (path) => (path === '/recipes/r1'
       ? { ...RECIPE, ingredients: [forReading({ ...oat, display: 'whole milk, 250 ml', food: { name: 'whole milk' }, note: 'or almond' })] } : get(path)))
     const w = await open(RecipeDetail)
     await press(w, 'Edit')
+    expect(w.get('.kept').text()).not.toContain('goes only if')
     await w.get('.ftxt').setValue('300 ml whole milk, warm')
     expect(w.get('.kept').text()).toContain('It can matter for an allergy.')
-    expect(w.get('.kept').text()).not.toContain('goes only if')
+    expect(w.get('.kept').text()).toContain('goes only if the line may now be about another food and the note is a claim')
+  })
+
+  test('a claim goes when the food is changed in its box, and the page says so until that is closed', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    const get = api.get.getMockImplementation(), post = api.post.getMockImplementation()
+    api.get.mockImplementation(async (path) => (path === '/recipes/r1'
+      ? { ...RECIPE, ingredients: [forReading({ ...oat, display: '250 ml milk', food: { name: 'milk' }, note: 'dairy-free' })] } : get(path)))
+    api.post.mockImplementation(async (path, body) => (path === '/recipes/parse'
+      ? { ingredients: body.lines.map((display) => ({ display, quantity: 250, unit: 'ml', food: 'cheddar', note: '', ...went('dairy-free') })) }
+      : post(path, body)))
+    api.put.mockImplementation(() => api.get('/recipes/r1'))
+    const w = await open(RecipeDetail)
+    await press(w, 'Edit')
+    await w.get('input[aria-label="Quantity"]').setValue('250')
+    await press(w, 'Save')
+    expect(api.post).not.toHaveBeenCalledWith('/recipes/parse', expect.anything())     // nothing to ask
+    useUI().toasts = []
+    await press(w, 'Edit')
+    await w.get('input[aria-label="Ingredient"]').setValue('cheddar')
+    await press(w, 'Save')
+    expect(api.post).toHaveBeenCalledWith('/recipes/parse', {
+      lines: ['250 ml cheddar'], was: [{ display: '250 ml milk', qualifier: '', note: 'dairy-free' }] })
+    expect(sent()).toMatchObject([{ display: '250 ml cheddar', food: 'cheddar', note: '' }])
+    useUI().toast('Something else')
+    vi.advanceTimersByTime(60000)
+    expect(toasts()).toEqual(['Saved. “dairy-free” went, because the line now says “250 ml cheddar”.'])
+    vi.useRealTimers()
+    const shown = mount(Toasts, { global: { plugins: [getActivePinia()] } })
+    await shown.get('[aria-label="Dismiss"]').trigger('click')
+    expect(toasts()).toEqual([])
+  })
+
+  test('Tidy says what the AI added, and which lines got no sure answer', async () => {
+    const get = api.get.getMockImplementation(), post = api.post.getMockImplementation()
+    api.get.mockImplementation(async (path) => (path === '/recipes/r1'
+      ? { ...RECIPE, ingredients: [forReading(oat), forReading({ ...loose, display: 'eggs, three' })] } : get(path)))
+    api.post.mockImplementation(async (path, body) => (path === '/ai/parse-ingredients'
+      ? { ingredients: [
+        { line: 1, display: 'eggs, three', quantity: 3, unit: '', food: 'egg', note: '', invented: ['vegan'] },
+        { line: null, display: 'milk', quantity: 9, unit: 'l', food: 'cream', note: '', invented: ['x'] }] }
+      : post(path, body)))
+    const w = await open(RecipeDetail)
+    await press(w, 'Edit')
+    await press(w, '✨ Tidy up with AI')
+    expect(toasts()).toEqual(['Tidied ingredients. The AI added “vegan” for “eggs, three”. '
+      + "The line doesn't say that, so it was left out. 1 line was left as before, because the AI gave no clear answer for it."])
+    await press(w, 'Save')
+    expect(sent()).toMatchObject([{ display: '250 ml whole milk', food: 'oat milk' }, { display: 'eggs, three', food: 'egg' }])
+  })
+
+  test('the button begins its spoken name with what it shows', async () => {
+    const w = await open(RecipeDetail)
+    await press(w, 'Edit')
+    const button = w.get('.kept button')
+    for (const shown of ['Take it out', 'Keep it']) {
+      expect([button.text(), button.attributes('aria-label')]).toEqual([shown, `${shown}: oat milk`])
+      await button.trigger('click')
+    }
   })
 
   test.each(['tidied again', 'saved'])('on the new-recipe page the same holds when it is %s', async (how) => {
@@ -222,7 +282,7 @@ describe('what a line does not say', () => {
     api.post.mockImplementation(async (path, body) => {
       if (path === '/ai/generate') return { name: 'Cake', ingredients: [{ display: 'eggs, three' }], steps: [] }
       if (path === '/ai/parse-ingredients') {
-        return { ingredients: body.lines.map((display) => ({ display, quantity: 3, unit: '', food: display.includes('oil') ? 'olive oil' : 'duck egg', note: '' })) }
+        return { ingredients: body.lines.map((display, line) => ({ line, display, quantity: 3, unit: '', food: display.includes('oil') ? 'olive oil' : 'duck egg', note: '' })) }
       }
       if (path === '/recipes/parse' && body.was) {
         return { ingredients: body.lines.map((display) => ({ display, quantity: 2, unit: 'tbsp', food: 'olive oil', note: '', ...went('duck egg') })) }

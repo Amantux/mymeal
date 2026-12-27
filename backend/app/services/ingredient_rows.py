@@ -272,8 +272,7 @@ def _of_another_food(old: _Old, new: _New, field: str, states) -> tuple[str, str
     alone, stay, gone = states(new.text, ""), [], []
     for part in filter(None, map(str.strip, re.split(r"[,;\n]+", old.row[field]))):
         now = states(new.text, ", ".join([*stay, part]))
-        claim = any(not _DENIED_RE.search(part[:found.start()])
-                    for found in _CLAIM_RE.finditer(part))
+        claim = _claims(part)
         if not claim and not any(now.get(key, state) < state for key, state in alone.items()):
             stay.append(part)
             continue
@@ -289,19 +288,41 @@ def _of_another_food(old: _Old, new: _New, field: str, states) -> tuple[str, str
     return ", ".join(stay), ", ".join(gone)
 
 
+def _claims(text: str) -> bool:
+    return any(not _DENIED_RE.search(text[:found.start()])
+               for found in _CLAIM_RE.finditer(text))
+
+
+def without_invented(line: str, text: str, states) -> tuple[str, list[str]]:
+    """`text`, which a model gave as a note or variety of `line`, without what
+    the line does not say of who may eat it; and what that was."""
+    alone, stay, gone = states(line, ""), [], []
+    # What the line denies, it does not say.
+    said = _CLAIM_RE.sub(lambda found: " " if _DENIED_RE.search(line[:found.start()])
+                         else found[0], line)
+    for part in filter(None, map(str.strip, re.split(r"[,;\n]+", text))):
+        now = states(line, part)
+        weaker = any(now.get(key, state) < state for key, state in alone.items())
+        (stay if _says(said, part) or not (weaker or _claims(part)) else gone).append(part)
+    return ", ".join(stay), gone
+
+
 def carried(was: dict, text: str, is_food: Callable[[str], bool],
             states: Callable[[str, str], dict[str, int]]) -> tuple[dict, list[str]]:
     """What of the note, variety and food in `was` stays when somebody writes
-    `text` over its line on the page, by the rules of `merge`, and what went.
-    Nothing is refused: the person is looking at it."""
+    `text` over its line on the page, or another food into its box, by the rules
+    of `merge`, and what went. Nothing is refused: the person is looking at it."""
     old, new = _Old(0, was), _New(0, {"display": text})
     stays = {field: _said(was, field) for field in ("note", "qualifier", "food")}
     gone = []
     if new.food in (old.food, _food_of(stays["food"])):
         return stays, gone
     if _names_another(old, new, is_food):
-        gone += filter(None, (stays["food"], stays["qualifier"]))
-        stays.update(food="", qualifier="")
+        # (A harmless word that stands in the line is the person's to edit.)
+        for field in ("food", "qualifier"):
+            if stays[field] and (field == "food" or field in old.beside):
+                gone.append(stays[field])
+                stays[field] = ""
     for field in ("note", "qualifier"):
         try:
             stays[field], went = _of_another_food(old, new, field, states) \

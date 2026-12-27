@@ -1,4 +1,6 @@
 """Recipe import (images + tags) and the assistant's create_recipe tool."""
+import pytest
+
 from app.extensions import db
 from app.models import Group, Recipe
 from app.services.ai.agent import execute_tool
@@ -89,6 +91,65 @@ def test_ai_parse_ingredients_endpoint(auth_client, monkeypatch):
     assert r.status_code == 200
     ing = r.get_json()["ingredients"][0]
     assert ing["quantity"] == 2 and ing["unit"] == "cup" and ing["food"] == "flour"
+
+
+@pytest.fixture()
+def tidy(auth_client, monkeypatch):
+    """Send lines to "Tidy up with AI", with what the model answers."""
+    import app.api.ai as ai_api
+
+    def ask(lines, *answers):
+        class _P:
+            def complete_json(self, prompt, system=""):
+                return {"ingredients": list(answers)}
+
+        monkeypatch.setattr(ai_api, "get_provider", lambda: _P())
+        got = auth_client.post("/api/v1/ai/parse-ingredients", json={"lines": lines})
+        assert got.status_code == 200
+        return got.get_json()["ingredients"]
+    return ask
+
+
+@pytest.mark.parametrize("lines, answers, found", [
+    # In another order; the same line twice; with other blanks and signs.
+    (["1 cup milk", "2 eggs"], [("2 eggs", "egg"), ("1 cup milk", "milk")], [1, 0]),
+    (["2 eggs", "1 lemon", "2 eggs"], [("2 eggs", "egg")] * 2 + [("1 lemon", "lemon")], [0, 2, 1]),
+    (["½ cup  milk", "2 eggs"], [("2 Eggs.", "egg"), ("1/2 cup milk", "milk")], [1, 0]),
+    # Two lines, or two answers, that only differ in their signs: which is not said.
+    (["1-2 eggs", "1/2 eggs"], [("1 2 eggs", "egg"), ("1/2 eggs", "egg")], [0, 1]),
+    (["1-2 eggs", "1/2 eggs"], [("1 2 eggs", "egg")], [None]),
+    (["1-2 eggs"], [("1 2 eggs", "egg"), ("1,2 eggs", "eggs")], [None, None]),
+    (["1 cup milk", "2 eggs"], [("milk", "milk"), ("2 eggs", "egg")], [None, 1]),
+    # Without its line, an answer counts by its place if its food is in there.
+    (["1 cup milk", "2 eggs"], [("", "milk"), ("", "egg")], [0, 1]),
+    (["1 cup milk", "2 eggs"], [("", "egg"), ("", "milk")], [None, None]),
+    (["1 cup milk", "2 eggs"], [("", "egg")], [None]),
+    (["1 cup milk"], [("1 cup milk", "milk"), ("1 cup milk", "cream")], [0, None]),
+])
+def test_an_answer_of_the_model_goes_to_its_own_line(tidy, lines, answers, found):
+    got = tidy(lines, *({"display": display, "food": food} for display, food in answers))
+    assert [item["line"] for item in got] == found
+
+
+@pytest.mark.parametrize("line, field, said, stays", [
+    ("250 ml milk", "note", "dairy-free, warm", "warm"),
+    ("250 ml milk", "qualifier", "vegan", ""),
+    ("250 ml milk", "food", "vegan milk", ""),
+    ("250 ml milk", "note", "optional", ""),          # weakens the panel's answer
+    ("200 g beef, not halal", "qualifier", "halal", ""),
+    ("250 ml milk", "note", "contains milk", "contains milk"),
+    # The line says it.
+    ("1 cup vegan butter", "qualifier", "vegan", "vegan"),
+    ("1 cup vegan butter", "food", "vegan butter", "vegan butter"),
+    ("200 g halal beef", "qualifier", "halal", "halal"),
+    ("1 cup flour, gluten free", "note", "gluten-free", "gluten-free"),
+    ("1 cup flour, optional", "note", "optional", "optional"),
+    ("200 g beef, not halal", "note", "not halal", "not halal"),
+])
+def test_a_model_cannot_say_who_may_eat_it(tidy, line, field, said, stays):
+    (item,) = tidy([" ", line], {"display": line, "food": "x", field: said})
+    assert item[field] == stays
+    assert item["invented"] == [part for part in said.split(", ") if part not in stays]
 
 
 def test_structured_row_matches_unit_and_food_on_save(auth_client):
