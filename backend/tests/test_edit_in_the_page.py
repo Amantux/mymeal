@@ -142,6 +142,10 @@ def test_a_variety_that_stands_in_the_line_goes_if_it_is_a_claim(book, variety, 
 
 
 def test_a_note_that_weakens_goes_from_the_line_too(book):
+    row = {**BUTTER, "display": "1 cup vegan butter", "note": "optional"}
+    (after,) = save(book, book.new(row), edit={"food": "cheddar"})
+    assert beside(after) == ("cheddar", "", "", None)
+
     row = {**MILK, "display": "250 ml milk, optional", "note": "optional"}
     (after,) = save(book, book.new(row), edit={"food": "cheddar"})
     assert (after["stored"]["display"], after["note"]) == ("250 ml cheddar", "")

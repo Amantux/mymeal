@@ -155,6 +155,11 @@ def test_a_model_cannot_say_who_may_eat_it(tidy, line, field, said, stays):
     assert item["invented"] == [part for part in said.split(", ") if part not in stays]
 
 
+def test_a_claim_in_an_answer_without_its_line_is_not_taken(tidy):
+    (item,) = tidy(["1 cup vegan butter", "2 eggs"], {"display": "butter", "food": "butter", "note": "vegan"})
+    assert (item["line"], item["note"], item["invented"]) == (None, "", ["vegan"])
+
+
 def test_structured_row_matches_unit_and_food_on_save(auth_client):
     rid = auth_client.post("/api/v1/recipes", json={
         "name": "Struct", "ingredients": [

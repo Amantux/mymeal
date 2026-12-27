@@ -499,11 +499,12 @@ def parse_ingredients_endpoint():
     sent = [line.strip() for line in lines if line.strip()]
     for item in result:
         # Who may eat it is for the author to say, not for the model.
-        line = item["display"] if item["line"] is None else sent[item["line"]]
+        # (Without its line, all of it is the model's own.)
+        line = "" if item["line"] is None else sent[item["line"]]
         item["invented"] = []
         for field in ("note", "qualifier", "food"):
             item[field], gone = ingredient_rows.without_invented(
-                line, item[field], panel_states if field != "food" else lambda *_: {})
+                line, item[field], panel_states)
             item["invented"] += gone
     return jsonify({"ingredients": result})
 
