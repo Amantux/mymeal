@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import {
   amountOf, besideLine, droppedFrom, ingredientToRow, isFilled, isRewritten, parsedRows, readRows,
-  readingOf, rowToDisplay, rowToPayload, settleRows, tidiedRow,
+  readingOf, rowToDisplay, rowToPayload, settleRows, tidiedRow, tidiedRows,
 } from '../ingredientEdit'
 
 // Regression guard for the edit round-trip. The editor rebuilds every
@@ -323,6 +323,24 @@ describe('a line that cannot be split', () => {
     const asked = []
     expect(await settleRows(rows, async (lines) => { asked.push(...lines); throw new Error('offline') })).toEqual(rows)
     expect(asked).toEqual(['250 ml cheddar'])
+  })
+
+  it('tidies only rows with a line of their own, and leaves what got no food', async () => {
+    const eggs = ingredientToRow({ display: '2 eggs', quantity: 2, food: 'egg' })
+    const prose = ingredientToRow({ display: 'a knob of butter', freeText: true })
+    const linked = ingredientToRow({ display: '1 batch sauce', quantity: 1, unit: 'batch', refRecipe: { id: 's', name: 'sauce' } })
+    const blank = { ...eggs, loaded: null, quantity: '', food: '' }
+    const told = { ...ingredientToRow({ display: '1 lemon', quantity: 1, food: 'lemon' }), dropped: ['lime'] }
+    const asked = []
+    const { rows, count, said } = await tidiedRows([prose, linked, blank, eggs, told], async (lines) => {
+      asked.push(...lines)
+      return [{ line: 0, food: 'hen egg', quantity: 2 }, { line: 1, food: ' ' }]
+    })
+    expect(asked).toEqual(['2 eggs', '1 lemon'])
+    expect(rows.map((r) => r.food || r.display)).toEqual(['a knob of butter', 'sauce', '', 'hen egg', 'lemon'])
+    expect([count, droppedFrom(rows)]).toEqual([1, ''])
+    expect(said).toContain('1 line was left as before')
+    expect(await tidiedRows([prose], () => { throw new Error('nothing to ask') })).toBe(null)
   })
 
   it('does not put back what went because the new line looks like it', async () => {

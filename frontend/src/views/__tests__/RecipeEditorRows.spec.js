@@ -241,7 +241,10 @@ describe('what a line does not say', () => {
       lines: ['250 ml cheddar'], was: [{ display: '250 ml milk', qualifier: '', note: 'dairy-free' }] })
     expect(sent()).toMatchObject([{ display: '250 ml cheddar', food: 'cheddar', note: '' }])
     useUI().toast('Something else')
+    useUI().error('Broken')
     vi.advanceTimersByTime(60000)
+    expect(toasts().pop()).toBe('Broken')
+    useUI().dismiss(useUI().toasts.at(-1).id)
     expect(toasts()).toEqual(['Saved. “dairy-free” went, because the line now says “250 ml cheddar”.'])
     vi.useRealTimers()
     const shown = mount(Toasts, { global: { plugins: [getActivePinia()] } })
@@ -282,7 +285,7 @@ describe('what a line does not say', () => {
     api.post.mockImplementation(async (path, body) => {
       if (path === '/ai/generate') return { name: 'Cake', ingredients: [{ display: 'eggs, three' }], steps: [] }
       if (path === '/ai/parse-ingredients') {
-        return { ingredients: body.lines.map((display, line) => ({ line, display, quantity: 3, unit: '', food: display.includes('oil') ? 'olive oil' : 'duck egg', note: '' })) }
+        return { ingredients: body.lines.map((display, line) => ({ line, display, quantity: 3, unit: '', food: display.includes('oil') ? 'olive oil' : 'duck egg', note: '', invented: ['vegan'] })) }
       }
       if (path === '/recipes/parse' && body.was) {
         return { ingredients: body.lines.map((display) => ({ display, quantity: 2, unit: 'tbsp', food: 'olive oil', note: '', ...went('duck egg') })) }
@@ -297,6 +300,7 @@ describe('what a line does not say', () => {
       await flushPromises()
     }
     await tidy()
+    expect(toasts().at(-1)).toContain('Structured 1 ingredient. The AI added “vegan” for “eggs, three”.')
     expect(w.get('.kept').text()).toContain('duck egg is kept')
     await w.get('.ftxt').setValue('olive oil, a splash')
     if (how === 'saved') await press(w, 'Save recipe')

@@ -581,8 +581,7 @@ def _find_lines(lines: list[str], items: list[dict]) -> None:
     """Give each item the place of its line: the same text, one after the other
     when there are several; or the same words, when only one line has them."""
     free = dict(enumerate(lines))
-    for key, one_only in ((lambda text: " ".join(text.split()), False),
-                          (_line_words, True)):
+    for key, one_only in ((str, False), (_line_words, True)):
         for item in items:
             if item["line"] is not None or not item["display"]:
                 continue

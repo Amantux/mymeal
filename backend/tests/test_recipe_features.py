@@ -118,6 +118,9 @@ def tidy(auth_client, monkeypatch):
     # Two lines, or two answers, that only differ in their signs: which is not said.
     (["1-2 eggs", "1/2 eggs"], [("1 2 eggs", "egg"), ("1/2 eggs", "egg")], [0, 1]),
     (["1-2 eggs", "1/2 eggs"], [("1 2 eggs", "egg")], [None]),
+    (["1-2 eggs", "1/2 eggs"], [("1/2 eggs", "egg")], [1]),
+    (["1 egg"], [("", "eggs")], [0]),
+    (["--", "2 eggs"], [("", "milk")], [None]),
     (["1-2 eggs"], [("1 2 eggs", "egg"), ("1,2 eggs", "eggs")], [None, None]),
     (["1 cup milk", "2 eggs"], [("milk", "milk"), ("2 eggs", "egg")], [None, 1]),
     # Without its line, an answer counts by its place if its food is in there.

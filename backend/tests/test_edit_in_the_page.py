@@ -196,6 +196,8 @@ def test_the_parse_answers_only_what_it_is_asked(book):
     assert parse(lines=["2 tbsp olive oil"]) == [None]
     assert parse(lines=["2 tbsp olive oil", "2 cups butter", "2 eggs"], was=[was, was]) == [
         ["butter"], [], None]
+    assert parse(lines=["200 g cheddar"], was=[{"display": "250 ml milk", "note": "vegan"}]) == [
+        ["vegan"]]
     assert parse(lines=["", "2 tbsp olive oil"], was=[None, was]) == [["butter"]]
     for odd in ("butter", ["butter"], [None], [{"display": 5, "food": ["x"]}], {"a": 1}):
         assert len(parse(lines=["2 tbsp olive oil"], was=odd)) == 1
