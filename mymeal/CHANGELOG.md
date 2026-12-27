@@ -27,6 +27,38 @@ whether to hit Update — not for developers reading a diff.
   does not say so, or put a food on the wrong line. It tells you what it left
   out, and leaves a line as it was when the AI gave no clear answer for it.
 
+## 1.2.85
+
+- **Settings keeps your AI model and server address when you look at another provider.**
+  If you chose another provider under Settings → AI provider and then went back, the
+  Model and address boxes were empty, and **Save** deleted what was saved. An API key for your
+  own server could then be sent to OpenAI. The boxes now show what is saved for the provider
+  you choose. If your AI stopped working after such a Save, enter the model and the address again.
+- **If your own server's address was lost that way, replace that server's API key.** myMeal may
+  have sent the key to OpenAI in the meantime.
+- **Save** stores only what you changed there, so a default model is no longer kept as if you
+  had chosen it. **Find Ollama** picks a model that the server has.
+
+## 1.2.84
+
+- **"What can I cook" reads more of the ways recipes write amounts**, so more
+  recipes count as something you can make:
+  - an amount given twice: "200g/7oz chocolate", "1 cup (90 g/3 oz) oats", "2 x
+    400g/14oz tins". If the two are not the same amount, myMeal says that it
+    cannot tell;
+  - pounds and ounces: "1 lb 2 oz chicken";
+  - a weight beside a number: "2 carrots, about 200g";
+  - a percentage of fat: "beef mince (5% fat)". If what you have says another
+    percentage, or "fat-free", myMeal says that it cannot tell;
+  - more words about preparation: "melted and slightly cooled", "washed and
+    dried", "tails left on".
+- When an amount is given twice, a full pack by either measure is enough: "1 lb
+  (450 g)", "8 oz (227 g)". If the two are further apart than a rounding, the
+  larger one has to be there: 125 g for "4 oz/125g butter". With only the
+  smaller one, myMeal says that it cannot tell.
+- When a recipe gives a weight beside a cup, "1 cup (110 g) oats", that weight is
+  what counts.
+
 ## 1.2.83
 - **Changing a recipe through an assistant or Home Assistant no longer loses
   what stood beside a line.** Every ingredient used to be saved again from its
@@ -43,6 +75,22 @@ whether to hit Update — not for developers reading a diff.
 - **If you have changed ingredients that way, please look at those recipes.**
   Each one keeps its last 20 edits under its version history. Restoring the
   version from before the change brings the notes and links back.
+
+## 1.2.82
+
+- **The allergen and diet filter on the Recipes page is much faster after its
+  first use.** myMeal remembers what it found for each recipe and checks again
+  only what changed: a line, a note, a linked recipe or its own rules. The first
+  use after a start still takes a while with many recipes, and the filter then
+  says "Checking your recipes…".
+- That first check no longer blocks the rest of the app when the page is
+  reloaded or open twice.
+- With the filter open, a recipe changed in the chat or on another device gets
+  its new answer without a reload. That now includes a change to nothing but its
+  ingredients.
+- If that check fails, the filter you chose stays on. A line above the list says
+  that it may be out of date, with "Try again", and recipes that are new or
+  changed since say "not checked".
 
 ## 1.2.81
 

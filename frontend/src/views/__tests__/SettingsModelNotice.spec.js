@@ -9,7 +9,8 @@ vi.mock('../../api', () => ({
   api: {
     get: async (p) => {
       if (p === '/ai/settings') {
-        return { provider: 'openai', model: 'gpt-4o-mini', baseUrl: '', modelNotice }
+        return { provider: 'openai',
+          connections: { openai: { model: 'gpt-4o-mini', baseUrl: '', modelNotice } } }
       }
       if (p === '/ai/providers') return { providers: [] }
       if (p === '/ai/job-settings') {
@@ -78,6 +79,16 @@ describe('a saved model that is being shut down', () => {
     expect(w.findAll('.model-notice')).toHaveLength(1)
     await selects[1].setValue('claude')
     expect(w.findAll('.model-notice')).toHaveLength(0)
+  })
+
+  test('it is back with the provider, also after its button was used', async () => {
+    const [line] = await open(notice)
+    await line.find('button').trigger('click')
+    const provider = w.find('select')
+    await provider.setValue('claude')
+    await provider.setValue('openai')
+    expect(w.find('input[list="model-options"]').element.value).toBe('gpt-4o-mini')
+    expect(w.find('.model-notice').text()).toContain('14 January 2027')
   })
 
   test('a model that stays has none', async () => {

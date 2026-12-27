@@ -103,6 +103,36 @@ _GRADED = [(food_resolve.fold(food), food, frozenset(words.split()))
            for food, words in _GRADES.items()]
 #: How much fat is in it. A line may not care; one that says does.
 MILK_FAT = frozenset({"whole", "full", "semi", "skimmed", "skim"})
+#: ...or in figures: "5% fat", "80% lean", "2% milk". Not other percentages:
+#: "70% cocoa" is another chocolate, and so is "40% milk chocolate".
+_FAT_RE = re.compile(
+    r"(?<![\w.,])(?P<n>\d{1,2}(?:[.,]\d+)?)\s?%"
+    r"(?:\s*(?:(?P<rest>lean|fat[- ]?free)|(?:milk\s?)?fat)\b"
+    r"|(?=\s+milk\b(?!\s+choc)))"
+    r"|(?<=\bmilk )(?P<of>\d(?:[.,]\d+)?)\s?%(?!\s*\w)", re.IGNORECASE)
+_NO_FAT_RE = re.compile(r"\b(?:fat[- ]?free|(?:non|no|zero)[- ]?fat)\b",
+                        re.IGNORECASE)
+
+
+def without_fat(text: str) -> str:
+    """`text` without a percentage of fat, which leaves the food the food."""
+    return _FAT_RE.sub(" ", text)
+
+
+def fat_in(text: str) -> frozenset[float]:
+    """The percentages of fat that `text` gives, "fat-free" being 0."""
+    found = [(float((m["n"] or m["of"]).replace(",", ".")), m["rest"])
+             for m in _FAT_RE.finditer(text)]
+    none = {0.0} if _NO_FAT_RE.search(without_fat(text)) else set()
+    return none | frozenset(
+        round(100 - n if rest else n, 2) for n, rest in found)
+
+
+def bare_percentages(text: str) -> frozenset[float]:
+    """The percentages in `text` that do not say of what: "20% beef mince"."""
+    return frozenset(float(n.replace(",", ".")) for n in re.findall(
+        r"(\d+(?:[.,]\d+)?)\s?%", without_fat(text)))
+
 
 #: Two names for one food, whole names only.
 _SAME = {
@@ -192,8 +222,8 @@ def another_form(line: str, said: frozenset[str], lot: str,
     and by no other, unless what is done to it shows that it is fresh."""
     if "freshly" in said and said & _ONLY_FRESH:
         said |= {"fresh"}
-    if "fresh" in said and said & _DRY:
-        return False            # "dried thyme, or fresh": either will do
+    if "fresh" in said and said & _DRY and "/" in line:
+        return False            # "fresh/dried thyme": either will do
     wants, has = _form(line, said), _form(lot, held, _KEPT_FRESH)
     if wants is None and has == "fresh" and said & _ONLY_FRESH:
         return False
@@ -282,5 +312,6 @@ _LABEL_TAIL_RE = re.compile(
 
 
 def shelf_name(name: str, brand=None) -> str:
-    """A lot's name as a food's name: no brand, no label tail."""
-    return _LABEL_TAIL_RE.sub("", without_brand(name, brand))
+    """A lot's name as a food's name: no brand, no fat, no label tail."""
+    name = without_fat(without_brand(name, brand)).replace("( )", " ")
+    return " ".join(_LABEL_TAIL_RE.sub("", name).split()).strip(" ,") or name
