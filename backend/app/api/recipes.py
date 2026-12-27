@@ -440,10 +440,12 @@ def is_household_food(gid: str):
         Food.group_id == gid, db.func.lower(Food.name) == name.lower()).first() is not None
 
 
-#: How much a state warns, for ``ingredient_rows``. (The words of the two
-#: engines do not overlap but for "unknown", which is the same thing in both.)
-_WARNS = {"no_known_ingredient_identified": 0, "no_conflict_identified": 0,
-          "unknown": 1, "may_contain": 2, "uncertain": 2, "contains": 3}
+#: How much a state warns, for ``ingredient_rows``. A diet stays below all that
+#: an allergen can say: eggs beside a vegan line are nothing to ask about.
+_WARNS = {"no_known_ingredient_identified": 0, "unknown": 1, "may_contain": 2,
+          "contains": 3}
+_DIET_WARNS = {"no_conflict_identified": 0, "unknown": 0.1, "uncertain": 0.2,
+               "incompatible": 0.3}
 
 
 def panel_states(line: str, note: str) -> dict[str, int]:
@@ -460,9 +462,7 @@ def panel_states(line: str, note: str) -> dict[str, int]:
     return {
         **{f"allergen {v.allergen}": _WARNS[v.state.value]
            for v in found.allergens.verdicts},
-        # ("Incompatible" is not above 2: eggs beside a vegan line are no allergen
-        # to refuse for, and the allergens say it when they are.)
-        **{f"diet {v.diet}": _WARNS.get(v.state.value, 2.5)
+        **{f"diet {v.diet}": _DIET_WARNS[v.state.value]
            for v in found.diets.verdicts}}
 
 

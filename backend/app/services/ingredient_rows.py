@@ -44,8 +44,8 @@ _CLAIM_RE = re.compile(r"""
     | (?:contains?\ )?(?:no|non|without|ohne|sans)\b[-\ ]?\w*
     | (?:suitable\ )?(?:for\ )?(?:vegans?|vegetarians?|veggie|co?eliacs?)
     | plant[-\ ]based | halal | kosher)\b""", re.IGNORECASE | re.VERBOSE)
-#: Of `states`: the panel says "contains".
-_CONTAINS = 3
+#: Of `states`: from here on an allergen is there, or may be.
+_THERE = 2
 
 
 class Unclear(ValueError):
@@ -262,7 +262,7 @@ def _of_another_food(old: _Old, new: _New, field: str, states) -> tuple[str, str
             stay.append(part)
             continue
         rest = states(new.text, _CLAIM_RE.sub(" ", part).strip())
-        if any(state == _CONTAINS > alone.get(key, 0) for key, state in rest.items()):
+        if any(state >= _THERE and state > alone.get(key, 0) for key, state in rest.items()):
             like = json.dumps({"display": new.text, field: ""}, ensure_ascii=False)
             raise Unclear(
                 f"Nothing was saved: '{new.text}' is another food than '{old.text}', "
@@ -346,7 +346,7 @@ def merge(old: list, new, is_food: Callable[[str], bool],
     """`new` as it can be stored. `old` are the rows it replaces, in the shape
     of a version snapshot, with an `id` and a `refRecipeName` if there is one.
     `states` gives what the allergen panel says of a line and a note, by key, as
-    a number: the higher, the more it warns, and `_CONTAINS` is "contains"."""
+    a number: the higher, the more it warns. Only an allergen reaches `_THERE`."""
     if not isinstance(new, list) or not all(isinstance(row, dict) for row in new):
         return Merged(new, None)
     olds = [_Old(at, row) for at, row in enumerate(
