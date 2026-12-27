@@ -243,6 +243,7 @@ def test_when_two_could_be_meant_nothing_is_saved(book, old, new):
     versions = book.client.get(f"{_API}/{recipe['id']}/versions").get_json()
     assert versions["items"] == []
 
+    assert nothing_is_lost(book, old, new)[1] >= 1
     # Whoever does what it says is not refused again, and gets what they said.
     for note in ("with peanuts", ""):
         fixed = [follow(said, text, note=note) for text in new]
@@ -263,6 +264,79 @@ def follow(refusal, text, **what):
     assert "display" in like and len(like) > 1
     assert set(like) <= {"display", "note", "qualifier", "food", "refRecipeId"}
     return {**like, "display": text, **{k: v for k, v in what.items() if k in like}}
+
+
+def copied(book, recipe, *rows):
+    """Save `rows`, and for each refusal send its example back word for word, in
+    the place of its line. The answer, and how often that was needed."""
+    rows, times = list(rows), 0
+    while True:
+        got = book.client.put(f"{_API}/{recipe['id']}", json={"ingredients": rows})
+        if got.status_code == 200:
+            return got.get_json(), times
+        assert got.status_code == 422 and times < len(rows), got.get_json()
+        like = json.loads(re.search(r"like (\{.*?\})", got.get_json()["error"])[1])
+        rows[rows.index(line(like["display"]))] = like
+        times += 1
+
+
+def nothing_is_lost(book, old, new):
+    """What `copied` saved warns of all that the old notes did, or names it as
+    removed, and says no less of any allergen than the new lines alone."""
+    levels = ("unknown", "may_contain", "contains")
+    got, times = copied(book, book.new(*old), *map(line, new))
+    now, alone = book.panel(got["id"]), book.panel(book.new(*map(line, new), name="Alone")["id"])
+    for allergen, state in alone.items():
+        assert levels.index(now[allergen]) >= levels.index(state), (allergen, got)
+    beside = " ".join(r["note"] + r["qualifier"] for r in got["ingredients"])
+    for warning in ("peanuts", "hazelnuts", "eggs"):
+        if any(warning in row.get("note", "") for row in old):
+            assert warning in beside + str(got["ingredientChanges"]["removed"])
+    return got, times
+
+
+@pytest.mark.parametrize("note, text, example, left_out", [
+    ("dairy-free with peanuts", "200 g cheddar", "with peanuts", "dairy-free"),
+    ("chopped, dairy-free with peanuts, cold", "200 g cheddar", "chopped, with peanuts, cold", "dairy-free"),
+    ("dairy-free may contain hazelnuts, vegan", "200 g cheddar", "may contain hazelnuts", "dairy-free, vegan"),
+    ("with peanuts but dairy-free", "200 g cheddar", "with peanuts", "dairy-free"),
+    ("vegan, but with peanuts and  nut-free", "200 g cheddar", "with peanuts", "vegan, nut-free"),
+    ("(vegan) and with peanuts", "200 g cheddar", "with peanuts", "vegan"),
+    ("vegan but not dairy-free, with peanuts", "200 g cheddar", None, None),
+    ("vegan with peanuts, not nut-free", "200 g cheddar", "with peanuts, not nut-free", "vegan"),
+    ("vegan with peanuts", "1 cup zorblax", "with peanuts", "vegan"),
+])
+def test_an_example_leaves_out_what_was_claimed_of_the_old_food(book, note, text, example, left_out):
+    old = {"display": "250 ml milk", "food": "milk", "note": note}
+    if example is None:                                      # a claim alone: nothing to ask
+        assert "removed" in book.put(book.new(old), line(text))["ingredientChanges"]
+        return
+    said = book.put(book.new(old), line(text), status=422)["error"]
+    assert json.loads(re.search(r"like (\{.*?\})", said)[1]) == {"display": text, "note": example}
+    assert (f"(\"{left_out}\" is left out there, because it was said of the old food. "
+            "Put it back if it is true of the new one.)" in said) == bool(left_out)
+    if left_out:
+        assert nothing_is_lost(book, [old], [text])[1] == 1
+
+
+@pytest.mark.parametrize("old, new, example, left_out", [
+    # The same food: the old words, whole.
+    ({"display": "250 ml milk", "note": "dairy-free with peanuts"}, ["1 tsp salt", "1 lemon", "1 l milk", "2 l milk"],
+     {"note": "dairy-free with peanuts"}, None),
+    ({"display": "250 ml milk", "note": "dairy-free with peanuts", "qualifier": "vegan"},
+     ["1 tsp salt", "200 g cheddar", "1 cup zorblax", "1 lemon"], {"note": "with peanuts", "qualifier": ""}, "dairy-free"),
+    # Nobody knows what it is: its food and a harmless variety may still be right.
+    ({"display": "250 ml milk", "note": "vegan", "qualifier": "cold", "food": "oat milk"},
+     ["1 tsp salt", "1 cup zorblax", "200 g cheddar", "1 lemon"], {"note": "", "qualifier": "cold", "food": "oat milk"}, "vegan"),
+])
+def test_an_example_for_one_old_line_and_two_new_ones(book, old, new, example, left_out):
+    old = [SALT, old, line("1 lemon")]
+    said = book.put(book.new(*old), *map(line, new), status=422)["error"]
+    assert json.loads(re.search(r"like (\{.*?\})", said)[1]) == {
+        "display": next(text for text in new if text not in ("1 tsp salt", "1 lemon")), **example}
+    assert ("is left out there" in said) == bool(left_out)
+    assert left_out is None or f'"{left_out}" is left out' in said
+    assert nothing_is_lost(book, old, new)[1] >= 1
 
 
 def test_the_example_holds_the_old_words_when_there_is_one_old_line(book):
@@ -436,10 +510,8 @@ def test_a_claim_that_warns_in_the_same_breath_is_asked_about(book):
     assert '"dairy-free with peanuts" is still true' in said
     like = json.loads(re.search(r"like (\{.*?\})", said)[1])
     # Copied as it stands it loses nothing, and nothing goes unsaid.
-    assert like == {"display": "200 g cheddar", "note": "dairy-free with peanuts"}
-    assert book.put(recipe, like)["ingredientChanges"]["removed"] == []
-    assert book.panel(recipe["id"])["peanuts"] == "contains"
-    book.put(recipe, {**like, "note": "with peanuts"})
+    assert like == {"display": "200 g cheddar", "note": "with peanuts"}
+    book.put(recipe, like)
     assert book.panel(recipe["id"]) == {"milk": "contains", "peanuts": "contains"}
 
     recipe = book.new({"display": "250 ml milk", "note": "dairy-free may contain hazelnuts"})
@@ -448,6 +520,18 @@ def test_a_claim_that_warns_in_the_same_breath_is_asked_about(book):
     recipe = book.new({"display": "250 ml milk", "note": "vegan no longer with beef and eggs"})
     got = book.put(recipe, line("2 eggs"))
     assert got["ingredients"][0]["note"] == ""
+
+
+def test_the_old_words_are_the_example_when_nothing_better_can_be_made():
+    """A rest that warns of one thing and still weakens another."""
+    def states(text, note):
+        return {"milk": 2 if "maybe" in note else 3, "peanuts": 3 if "peanuts" in note else 0}
+
+    with pytest.raises(ingredient_rows.Unclear) as asked:
+        ingredient_rows.merge([line("250 ml milk", note="vegan maybe with peanuts")],
+                              [line("200 g cheddar")], lambda _: True, states)
+    assert '"note": "vegan maybe with peanuts"' in str(asked.value)
+    assert "left out" not in str(asked.value)
 
 
 def test_a_variety_that_claims_goes_with_a_food_nobody_knows(book):
@@ -465,6 +549,7 @@ def test_a_replaced_line_never_says_less_than_it_would_alone(app, book):
     olds = ("250 ml milk", "1 cup butter", "2 eggs", "100 g peanuts", "1 cup zorblax")
     notes = ("dairy-free", "vegan", "nut-free, chopped", "optional", "gluten-free or not",
              "suitable for vegetarians", "no eggs", "may contain nuts", "plant-based milk",
+             "vegan with peanuts", "egg-free but may contain hazelnuts",
              "free of milk and with sesame", "(vegan) melted", "egg free/dairy free")
     news = ("200 g cheddar", "3 large eggs", "50 g walnuts", "200 g flour", "2 EL Milch",
             "1 cup quux", "1 cup peanut butter", "100 g prawns")
@@ -479,8 +564,12 @@ def test_a_replaced_line_never_says_less_than_it_would_alone(app, book):
                     try:
                         got = ingredient_rows.merge(
                             rows, [line(new)], lambda _: False, panel_states)
-                    except ingredient_rows.Unclear:
+                    except ingredient_rows.Unclear as asked:
                         refused += 1
+                        like = json.loads(re.search(r"like (\{.*?\})", str(asked))[1])
+                        alone, now = panel_states(new, ""), panel_states(new, like["note"])
+                        if any(now[key] < state for key, state in alone.items()):
+                            weaker.append((old, note, new, like["note"]))
                         continue
                     kept = got.rows[0].get("note", "")
                     stayed += bool(kept)
@@ -491,7 +580,7 @@ def test_a_replaced_line_never_says_less_than_it_would_alone(app, book):
                     assert kept == note or any(note[:3] in s or "because" in s
                                                for s in got.changes["removed"])
     assert weaker == []
-    assert stayed > 50 and refused < 100
+    assert stayed > 50 and refused < 150
 
 
 def test_a_food_that_is_not_known_any_more_is_named(book):
