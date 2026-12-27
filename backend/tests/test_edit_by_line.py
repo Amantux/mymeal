@@ -3,6 +3,7 @@ beside a line is kept, or the answer says that it went, and nothing is guessed.
 """
 import json
 import re
+import time
 
 import httpx
 import mcp_server
@@ -426,12 +427,61 @@ def test_what_is_no_list_of_rows_is_refused(book, rows):
 
 # --- what was said about another food ----------------------------------------
 
+@pytest.mark.parametrize("text, rest", [
+    ("no milk and may contain peanuts", "may contain peanuts"),
+    ("without milk or soy but with peanuts", "with peanuts"),
+    ("no milk added but with peanuts", "with peanuts"),
+    ("vegan. With peanuts, and dairy-free", "With peanuts"),
+    ("sans lait ni soja, mais with peanuts", "with peanuts"),
+    ("may contain nuts unless gluten-free", "may contain nuts unless"),      # no sentence, but a warning
+])
+def test_a_warning_after_a_claim_is_no_part_of_it(text, rest):
+    assert ingredient_rows.unclaimed(text) == rest
+
+
+@pytest.mark.parametrize("again", [" -", " and", "no a, ", "contains no ", "and a ", "( "])
+def test_a_long_text_does_not_take_long(again):
+    text = "no milk x" + again * (20000 // len(again)) + "x"
+    start = time.monotonic()
+    ingredient_rows.unclaimed(text)
+    ingredient_rows._parts(text)
+    assert time.monotonic() - start < 5          # (a fraction of a second; minutes when it grows badly)
+
+
+def test_what_is_kept_of_an_earlier_row_has_a_limit():
+    was = {"display": "1 cup rice", "note": "x" * 5000}
+    stays, _ = ingredient_rows.carried(was, "2 cups rice", lambda _: False, lambda *_: {})
+    assert len(stays["note"]) == 1000
+
+
 @pytest.mark.parametrize("was, now, stays, gone", [
     ("dairy-free", "200 g cheddar", "", "dairy-free"),
     ("dairy-free, with peanuts", "200 g cheddar", "with peanuts", "dairy-free"),
     ("chopped; vegan\nin a bowl", "2 eggs", "chopped, in a bowl", "vegan"),
     ("without peanuts", "2 eggs", "", "without peanuts"),
     ("free from nuts", "2 eggs", "", "free from nuts"),
+    # A list of what is not there is one claim, whatever joins it.
+    ("without peanuts or almonds", "2 eggs", "", "without peanuts or almonds"),
+    ("free from gluten, nuts and soy", "2 eggs", "", "free from gluten, nuts and soy"),
+    ("no milk/soy, chopped", "2 eggs", "chopped", "no milk/soy"),
+    ("without milk,  soy  or nuts", "2 eggs", "", "without milk, soy or nuts"),
+    ("without milk, soy, or tree nuts", "2 eggs", "", "without milk, soy, or tree nuts"),
+    ("contains no peanuts & almonds", "2 eggs", "", "contains no peanuts & almonds"),
+    ("made free from nuts and soy", "2 eggs", "", "made free from nuts and soy"),
+    ("no added peanuts", "2 eggs", "", "no added peanuts"),
+    ("no peanuts added", "2 eggs", "", "no peanuts added"),
+    ("no tree nuts", "2 eggs", "", "no tree nuts"),
+    ("without soy sauce", "2 eggs", "", "without soy sauce"),
+    ("ohne Milch und Soja", "2 eggs", "", "ohne Milch und Soja"),
+    ("sans lait ni soja", "2 eggs", "", "sans lait ni soja"),
+    ("not free from milk, nuts or soy", "2 eggs", "not free from milk, nuts or soy", ""),
+    # What comes after the list is no part of it.
+    ("no milk, may contain peanuts and soy", "2 eggs", "may contain peanuts and soy", "no milk"),
+    ("no milk, contains peanuts and soy", "2 eggs", "contains peanuts and soy", "no milk"),
+    ("dairy-free, peanuts and soy", "2 eggs", "peanuts and soy", "dairy-free"),
+    ("no milk, peanuts", "2 eggs", "peanuts", "no milk"),
+    ("no milk or soy, finely chopped and toasted", "2 eggs", "finely chopped and toasted", "no milk or soy"),
+    ("no milk, linseed and soy", "2 eggs", "", "no milk, linseed and soy"),
     ("optional", "200 g cheddar", "", "optional"),
     ("free-range", "2 eggs", "free-range", ""),
     ("not vegan", "2 eggs", "not vegan", ""),
@@ -895,3 +945,19 @@ def test_an_experiment_is_not_guessed_at_either(book, mcp):
     said = mcp("update_experiment", recipe["id"], vid, ingredients=["5 cups rice"])
     assert "Nothing was saved" in said
     assert len(book.client.get(f"{url}/{vid}").get_json()["snapshot"]["ingredients"]) == 2
+
+
+@pytest.mark.parametrize("text, variety, new", [
+    ("200g/7oz butter", "g/7oz", "200 tofu"),
+    ("400g/14oz tin tomatoes", "g/14oz tin", "400 tofu"),
+    ("4 oz/125g butter", "oz/125g", "4 tofu"),
+])
+def test_a_measure_beside_the_number_stays_with_another_food(app, text, variety, new):
+    """The parser may put the second measure in the variety. Without it, "200g/7oz
+    butter" with tofu in its Ingredient box was saved as "200 tofu"."""
+    from app.api.recipes import panel_states
+
+    was = {"display": text, "qualifier": variety, "food": "", "note": ""}
+    with app.app_context():
+        stays, gone = ingredient_rows.carried(was, new, lambda _: True, panel_states)
+    assert (stays["qualifier"], gone) == (variety, [])

@@ -4,6 +4,29 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
+## 1.2.86
+- **The recipe editor keeps what a line does not say.** When you change a line
+  that the editor shows as one text, its stored food stays: "oat milk" behind
+  "250 ml whole milk", or gluten free pasta behind "200 g dried pasta". The
+  editor used to read the food from the new text alone. It goes only when the
+  line names another food, like olive oil instead of butter, and then the page
+  tells you.
+- **You see it, and one tap takes it out.** Below such a line stands what is
+  kept beside it, and why. "What this contains" reads the line and the note,
+  but not the stored food or variety. If one of those matters for an allergy,
+  write it in the line.
+- **"Dairy-free" does not move from milk to cheddar.** When you write another
+  food in the line or in its Ingredient box, such a note goes, and "What this
+  contains" says milk again. "With peanuts" stays. If the words stand in the
+  line itself, as in "250 ml milk (dairy-free)", they stay, and the page asks
+  under the line whether they are true of the cheddar.
+- What went is named in a message that stays until you close it.
+- **"Tidy up with AI" keeps it too.** It sorts what the line says. A food,
+  variety or note that the line does not say stays with it.
+- "Tidy up with AI" can no longer add "vegan" or "dairy-free" to a line that
+  does not say so, or put a food on the wrong line. It tells you what it left
+  out, and leaves a line as it was when the AI gave no clear answer for it.
+
 ## 1.2.85
 
 - **Settings keeps your AI model and server address when you look at another provider.**

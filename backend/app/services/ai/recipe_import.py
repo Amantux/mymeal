@@ -16,11 +16,15 @@ import ipaddress
 import json
 import re
 import socket
+import unicodedata
 from urllib.parse import urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
 
+from ..food_resolve import singularize
+from ..ingredient_rows import unclaimed
+from ..units import canonical_unit
 from .base import AIProvider
 
 _IMPORT_SYSTEM = (
@@ -523,7 +527,8 @@ _PARSE_SYSTEM = (
 _PARSE_HINT = (
     'Return JSON {"ingredients": [ {"display": string, "quantity": number, '
     '"unit": string, "food": string, "qualifier": string, "note": string} ]} '
-    "— exactly one object per input line, in the same order. `food` is the "
+    "— exactly one object per input line, in the same order. `display` is the "
+    "input line, copied exactly. `food` is the "
     'ingredient WITHOUT its variety ("cinnamon", not "Vietnamese cinnamon"); '
     "`qualifier` is that variety; `note` is preparation only."
 )
@@ -532,7 +537,9 @@ _PARSE_HINT = (
 def parse_ingredients(lines, provider: AIProvider) -> list[dict]:
     """Structure free-text ingredient lines into {display, quantity, unit, food,
     note} using the provider. On-demand (like Mealie's parser) — the caller
-    reviews before saving. Never raises for a partial/misshaped model reply."""
+    reviews before saving. Never raises for a partial/misshaped model reply.
+    ``line`` is which of the lines an answer is of, or None when that is not
+    sure: a model does not always keep the order it was given."""
     clean = [str(x).strip() for x in (lines or []) if str(x).strip()]
     if not clean:
         return []
@@ -541,13 +548,11 @@ def parse_ingredients(lines, provider: AIProvider) -> list[dict]:
     )
     parsed = _as_list(payload.get("ingredients") if isinstance(payload, dict) else payload)
     out = []
-    aligned = len(parsed) == len(clean)  # only trust positional fallback if 1:1
+    aligned = len(parsed) == len(clean)  # else its place says nothing
     for i, item in enumerate(parsed):
         if not isinstance(item, dict):
             continue
         display = _text(item.get("display"))
-        if not display and aligned:
-            display = clean[i]
         out.append({
             "display": display,
             "quantity": _to_float(item.get("quantity")),
@@ -555,8 +560,54 @@ def parse_ingredients(lines, provider: AIProvider) -> list[dict]:
             "food": _text(item.get("food")),
             "note": _text(item.get("note")),
             "qualifier": _text(item.get("qualifier"))[:120],
+            "line": None,
+            "place": i if aligned else None,
         })
+    _find_lines(clean, out)
+    for item in out:
+        del item["place"]
     return out
+
+
+def _line_words(text: str) -> list[str]:
+    """The words and numbers of a line: "200g Flour." is "200 grams flour"."""
+    words = re.findall(r"\d+|[^\W\d_]+", unicodedata.normalize("NFKC", text).casefold())
+    return [canonical_unit(word) or word for word in words]
+
+
+def _food_words(text: str) -> set[str]:
+    # (What a model adds to a food, like "vegan", does not make it another one.)
+    return {singularize(word) for word in _line_words(unclaimed(text))}
+
+
+def _find_lines(lines: list[str], items: list[dict]) -> None:
+    """Give each item the place of its line: the same text, one after the other
+    when there are several; or the same words, when only one line has them. Then
+    the line in its own place, when that is the only one left with its food."""
+    free = dict(enumerate(lines))
+    for key, one_only in ((str, False), (_line_words, True)):
+        keys = {k: key(line) for k, line in free.items()}
+        asked = [(item, key(item["display"])) for item in items
+                 if item["line"] is None and item["display"]]
+        for item, wanted in asked:
+            at = [k for k in free if keys[k] == wanted]
+            if at and not (one_only and (
+                    len(at) > 1 or [other for _, other in asked].count(wanted) > 1)):
+                item["line"] = at[0]
+                del free[at[0]]
+
+    waiting = [(item, words) for item in items
+               if item["line"] is None and (words := _food_words(item["food"]))]
+    there = {k: {singularize(word) for word in _line_words(line)} for k, line in free.items()}
+    found = True
+    while found:            # (each line that is found leaves one less to mistake)
+        found = [(item, words) for item, words in waiting
+                 if [k for k in there if words <= there[k]] == [item["place"]]
+                 and [other for _, other in waiting].count(words) == 1]
+        for item, _ in found:
+            item["line"] = item["place"]
+            del there[item["place"]]
+        waiting = [(item, words) for item, words in waiting if item["line"] is None]
 
 
 _GENERATE_SYSTEM = (

@@ -1365,8 +1365,13 @@ def parse_ingredient_lines():
     No AI: splits the leading quantity + a known unit; the remainder becomes the
     food. Fast and always available; the AI 'Structure' step refines food vs
     note. Bounded like the other ingredient inputs.
+
+    A client that has read these lines before sends the rows they were written
+    over in ``was``, one for each line. A row then says in ``stays`` what of
+    their note, variety and food may stay beside the new line, and in ``gone``
+    what may not, by the same rules as in an edit by line.
     """
-    from ..services import units
+    from ..services import ingredient_rows, units
 
     data = request.get_json(silent=True) or {}
     raw = data.get("lines")
@@ -1374,8 +1379,11 @@ def parse_ingredient_lines():
         raw = raw.splitlines()
     if not isinstance(raw, list):
         return jsonify({"error": "provide ingredient lines"}), 422
+    was = data.get("was")
+    was = was if isinstance(was, list) else []
+    is_food = is_household_food(current_group().id)
     rows = []
-    for line in [str(x)[:1000] for x in raw][:MAX_INGREDIENT_ROWS]:
+    for at, line in enumerate([str(x)[:1000] for x in raw][:MAX_INGREDIENT_ROWS]):
         display = line.strip()
         if not display:
             continue
@@ -1412,6 +1420,9 @@ def parse_ingredient_lines():
             # Also at the front of `food`; apart, for a client that keeps the line.
             "prefix": p["prefix"],
         })
+        if at < len(was) and isinstance(was[at], dict):
+            rows[-1]["stays"], rows[-1]["gone"] = ingredient_rows.carried(
+                was[at], display, is_food, panel_states)
     return jsonify({"ingredients": rows})
 
 

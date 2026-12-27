@@ -34,7 +34,7 @@ from test_pantry_lines import _LINES, _stock
 
 from app.extensions import db
 from app.models import RecipeIngredient
-from app.services import inventory, pantry_names, units
+from app.services import ingredient_rows, inventory, pantry_names, units
 
 _API = "/api/v1/recipes"
 
@@ -295,6 +295,13 @@ def _may_gain(edit, row, gained, line):
     return False
 
 
+def _claimed(row):
+    """Whether its variety or note says who may eat it, like "vegan". That goes
+    with the old food, and the page names it: see test_edit_by_line.py."""
+    return any(ingredient_rows.unclaimed(row[field] or "") != (row[field] or "").strip()
+               for field in ("qualifier", "note"))
+
+
 def _shelves(cases, renamed=None):
     return [(str((renamed, stock)), [_stock([(renamed or name, amount, unit) for name, amount, unit in stock]),
              _stock([(renamed or name, (amount or 1) * 1000, unit)
@@ -333,6 +340,8 @@ def test_an_edit_of_one_field(auth_client, app, how_stored):
             could = can
         for n, (line, _, _) in enumerate(cases):
             row, now = shown[n], first[n]["stored"]["display"]
+            if edit == "food" and _claimed(row):
+                continue
             for what in _wrong(edit, line, now, row):
                 report(what, line, now, row["food"])
             kept = " ".join(map(str, _kept(first[n]))).lower()

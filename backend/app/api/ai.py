@@ -12,7 +12,7 @@ from flask import Blueprint, request, jsonify, current_app, stream_with_context
 
 from ..extensions import db, limiter
 from ..logsafe import scrub
-from ..services import conversions, ingredient_ai, recipe_complete
+from ..services import conversions, ingredient_ai, ingredient_rows, recipe_complete
 from ..models import Recipe, MealPlanEntry
 from ..auth import login_required, owner_required, current_group
 from ..schemas.serializers import recipe_out, mealplan_entry_out
@@ -28,7 +28,7 @@ from ..services.ai.recipe_import import (
     UnsafeURLError,
     UnsupportedPasteError,
 )
-from .recipes import _apply, download_image_to_recipe
+from .recipes import _apply, download_image_to_recipe, panel_states
 
 bp = Blueprint("ai", __name__)
 _LOGGER = logging.getLogger("mymeal")
@@ -496,6 +496,21 @@ def parse_ingredients_endpoint():
         result = parse_ingredients(lines, provider)
     except ProviderError as exc:
         return jsonify({"error": str(exc)}), 502
+    sent = [line.strip() for line in lines if line.strip()]
+    for item in result:
+        # Who may eat it is for the author to say, not for the model.
+        # (Without its line, all of it is the model's own.)
+        line = "" if item["line"] is None else sent[item["line"]]
+        item["invented"] = []
+        for field in ("note", "qualifier", "food"):
+            item[field], gone = ingredient_rows.without_invented(
+                line, item[field], panel_states)
+            item["invented"] += gone
+        if line:
+            item["invented"] += [
+                claim for claim in ingredient_rows.added_claims(line, item["display"])
+                if not any(claim.casefold() in gone.casefold() for gone in item["invented"])]
+            item["display"] = line
     return jsonify({"ingredients": result})
 
 

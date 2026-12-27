@@ -40,10 +40,20 @@ _BATCHES = frozenset({"batch", "unit", "portion", "serving", "recipe"})
 _JOINS = frozenset({"and", "or", "with", "without"})
 #: Says what is NOT in a food, or for whom it is. English, with the words a
 #: German or French recipe has for the same. (The panel reads only English.)
-_CLAIM_RE = re.compile(r"""
-    \b(?:free\ (?:of|from)\ \w+
+#: Something in a list of what is not there: up to two words, but neither what
+#: goes on after the list ("without nuts but with soy") nor how it is prepared.
+_LISTED = r"""(?:(?:(?!(?:and|or|nor|but|with|may|might|can|contains?|has|is|are|if|unless
+      |except|for|from|in|on|to|as|please|und|oder|noch|aber|mit|et|ou|ni|mais|avec)\b)
+      (?!\w*(?:[^e\W]ed|ly)\b)\w+)(?:[-\ ](?=\w)|\b)){1,2}(?<![-\ ])"""
+_NEXT = r"\ ?(?:\b(?:and|or|nor|und|oder|noch|et|ou|ni)\b|[&/])\ ?"
+#: "peanuts or almonds", "gluten, nuts and soy": all of it is denied. (Counted,
+#: or a long text would take long: each "no" in it looks for the end of its list.)
+_MORE = rf"(?:(?:,\ ?{_LISTED}){{0,15}},?{_NEXT}{_LISTED}){{0,15}}"
+_CLAIM_RE = re.compile(rf"""
+    \b(?:(?:free\ (?:of|from)|(?:contains?\ (?:no|keine?)|without|ohne|sans)(?:\ added)?)\ {_LISTED}{_MORE}
+    | (?:no|keine?)\ (?:added\ )?(?:tree\ )?\w+(?:\ added)?{_MORE}
     | (?:(?!(?:not|non|nicht|pas|t)\b)\w+[-\ ])?\w*(?:free|frei(?:e[mnrs]?)?)\b
-      (?![-\ ](?:range|run)\b)
+      (?![-\ ](?:range|run|of|from)\b)
     | (?!non[-\ ](?:vegan|vegetarian|halal|kosher))
       (?:contains?\ )?(?:no|non|zero|without|ohne|keine?|sans)\b[-\ ]?\w*
     | (?:suitable\ )?(?:for\ )?(?:vegans?|vegetarians?|veggie|co?eliacs?)
@@ -52,14 +62,14 @@ _CLAIM_RE = re.compile(r"""
     | vegane[mnrs]? | vegetarisch\w* | (?:rein\ )?pflanzlich\w* | fleischlos\w* | koscher\w*
     | v[eé]gane?s? | v[eé]g[eé]ta(?:l|le|ux|lien|lienne|rien|rienne)s? | ca(?:s|c)her
     )\b""", re.IGNORECASE | re.VERBOSE)
+#: What a note is made of: between commas, but a claim is not cut in two.
+_PART_RE = re.compile(rf"(?:{_CLAIM_RE.pattern}|[^,;\n])+", re.IGNORECASE | re.VERBOSE)
 #: Ends right before a claim that is denied: "not vegan", "isn't always vegan".
 _DENIED_RE = re.compile(r"""(?:\b(?:not|non|nicht|pas) | n['’]t)
     (?:[-\s]+(?:a|always|certified|guaranteed|necessarily|really|strictly))?[-\s]+$""",
                         re.IGNORECASE | re.VERBOSE)
 #: What a claim leaves hanging when it is taken out of a text.
-_HANGING_RE = re.compile(r"""^(?:(?:but|and|or|also|aber|und|oder|mais|et|ou)\b|[\s,;:&+/.-])+
-    |(?:\b(?:but|and|or|also|aber|und|oder|mais|et|ou)|[\s,;:&+/-])+$""",
-                         re.IGNORECASE | re.VERBOSE)
+_HANGING = frozenset("but and or also aber und oder mais et ou , ; : & + / -".split())
 #: Of `states`: from here on an allergen is there, or may be.
 _THERE = 2
 
@@ -84,8 +94,9 @@ def _said(row: dict, field: str) -> str:
 
 
 def _words(text: str) -> list[str]:
+    # ("200g/7oz" says "g/7oz", which the parser may have put in the variety.)
     return [food_resolve.singularize(word)
-            for word in re.findall(r"[^\W_]+", text.casefold())]
+            for word in re.findall(r"\d+|[^\W\d_]+", text.casefold())]
 
 
 def _says(text: str, phrase: str) -> bool:
@@ -281,14 +292,30 @@ def _names_another(old: _Old, new: _New, is_food: Callable[[str], bool]) -> bool
 
 
 def _denied(text: str, claim: re.Match) -> bool:
-    return bool(_DENIED_RE.search(text[:claim.start()]))
+    before = text[max(0, claim.start() - 40):claim.start()]     # (it is right before it)
+    return bool(_DENIED_RE.search(before))
 
 
-def _unclaimed(part: str) -> str:
+def _claims(text: str) -> list[str]:
+    return [claim[0] for claim in _CLAIM_RE.finditer(text) if not _denied(text, claim)]
+
+
+def _parts(text: str) -> list[str]:
+    text = re.sub(r"[ \t]+", " ", text)
+    return [part.strip() for part in _PART_RE.findall(text) if part.strip()]
+
+
+def unclaimed(part: str) -> str:
     """`part` without its claims, and without what they leave hanging."""
     rest = _CLAIM_RE.sub(lambda claim: claim[0] if _denied(part, claim) else " ", part)
-    rest = " ".join(re.sub(r"\(\s*\)|\[\s*\]", " ", rest).split())
-    return _HANGING_RE.sub("", rest)
+    rest = re.sub(r"\( ?\)|\[ ?\]", " ", " ".join(rest.split()))
+    words = re.findall(r"\w+|\W", rest)
+    first, last = 0, len(words)
+    while first < last and (words[first].casefold() in _HANGING or words[first] in " ."):
+        first += 1
+    while first < last and (words[last - 1].casefold() in _HANGING or words[last - 1] == " "):
+        last -= 1
+    return " ".join("".join(words[first:last]).split())
 
 
 def _still_true(old: _Old, new: _New, field: str, states) -> tuple[list, list, str]:
@@ -297,13 +324,13 @@ def _still_true(old: _Old, new: _New, field: str, states) -> tuple[list, list, s
     says of the line alone. Of a part that warns too, in the same breath, the
     warning stays; such a part is the third thing returned."""
     alone, stay, gone, mixed = states(new.text, ""), [], [], ""
-    for part in filter(None, map(str.strip, re.split(r"[,;\n]+", old.row[field]))):
+    for part in _parts(old.row[field]):
         now = states(new.text, ", ".join([*stay, part]))
-        claims = [claim[0] for claim in _CLAIM_RE.finditer(part) if not _denied(part, claim)]
+        claims = _claims(part)
         if not claims and not any(now.get(key, state) < state for key, state in alone.items()):
             stay.append(part)
             continue
-        rest = _unclaimed(part)
+        rest = unclaimed(part)
         if any(state >= _THERE and state > alone.get(key, 0)
                for key, state in states(new.text, rest).items()):
             stay.append(rest)
@@ -344,6 +371,55 @@ def _of_another_food(old: _Old, new: _New, field: str, states) -> tuple[str, str
             "it should have; \"\" is nothing."
             + _left_out(left_out))
     return ", ".join(stay), ", ".join(gone)
+
+
+def _said_of(line: str) -> str:
+    """A line without the claims that it denies: those it does not say."""
+    return _CLAIM_RE.sub(lambda claim: " " if _denied(line, claim) else claim[0], line)
+
+
+def without_invented(line: str, text: str, states) -> tuple[str, list[str]]:
+    """`text`, which a model gave as a note or variety of `line`, without what
+    the line does not say of who may eat it; and what that was."""
+    alone, stay, gone = states(line, ""), [], []
+    said = _said_of(line)
+    for part in _parts(text[:_LONGEST]):
+        now = states(line, part)
+        weaker = any(now.get(key, state) < state for key, state in alone.items())
+        (stay if _says(said, part) or not (weaker or _claims(part)) else gone).append(part)
+    return ", ".join(stay), gone
+
+
+def added_claims(line: str, text: str) -> list[str]:
+    """What `text`, a model's copy of `line`, says that the line does not."""
+    said = _said_of(line)
+    return [claim for claim in _claims(text) if not _says(said, claim)]
+
+
+def carried(was: dict, text: str, is_food: Callable[[str], bool],
+            states: Callable[[str, str], dict[str, int]]) -> tuple[dict, list[str]]:
+    """What of the note, variety and food in `was` stays when somebody writes
+    `text` over its line on the page, or another food into its box, by the rules
+    of `merge`, and what went. Nothing is refused: the person is looking at it."""
+    was = {**was, **{field: str(was.get(field) or "").strip()[:_LONGEST]
+                     for field in ("note", "qualifier", "food")}}
+    stays = {field: _said(was, field) for field in ("note", "qualifier", "food")}
+    old, new = _Old(0, was), _New(0, {"display": text})
+    gone = []
+    if new.food in (old.food, _food_of(stays["food"])):
+        return stays, gone
+    if _names_another(old, new, is_food):
+        # (A harmless word that stands in the line is the person's to edit.)
+        for field in ("food", "qualifier"):
+            if stays[field] and (field == "food" or field in old.beside):
+                gone.append(stays[field])
+                stays[field] = ""
+    for field in ("note", "qualifier"):
+        left, went = _without_claims(old, new, field, states)
+        if went:
+            stays[field] = left
+            gone += went
+    return stays, gone
 
 
 def _filled(old: _Old, new: _New, is_food, states, kept: list, removed: list) -> dict:

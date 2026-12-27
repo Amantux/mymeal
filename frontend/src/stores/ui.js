@@ -58,11 +58,16 @@ export const useUI = defineStore('ui', {
       const resolved = document.documentElement.getAttribute('data-theme')
       this.setTheme(resolved === 'dark' ? 'light' : 'dark')
     },
-    toast(message, type = 'success') {
+    toast(message, type = 'success', stays = type === 'error') {
       const id = ++toastId
-      this.toasts.push({ id, message, type })
+      this.toasts.push({ id, message, type, stays })
       // Errors persist until dismissed; success/info auto-dismiss.
-      if (type !== 'error') setTimeout(() => this.dismiss(id), 3200)
+      if (!stays) setTimeout(() => this.dismiss(id), 3200)
+    },
+    // Done, and something the person has to know about it: that stays until closed.
+    done(message, ...more) {
+      const told = more.filter(Boolean).join(' ')
+      this.toast(told ? `${message}. ${told}` : message, 'success', !!told)
     },
     error(message) {
       this.toast(message, 'error')

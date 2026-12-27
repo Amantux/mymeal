@@ -203,6 +203,13 @@ function isApart(line, note) {
   return !tokensOf(note).some((t) => !SMALL_WORDS.has(t.word.toLowerCase()) && words.has(stem(t.word)))
 }
 
+// Whether a text has a word that the line does not: "fat free" beside "milk
+// (3.5% fat)". What the line says itself is edited with it.
+export function saysMoreThan(line, text) {
+  const words = new Set(tokensOf(said(line)).map((t) => stem(t.word)))
+  return tokensOf(said(text)).some((t) => !SMALL_WORDS.has(t.word.toLowerCase()) && !words.has(stem(t.word)))
+}
+
 // --- writing a line ----------------------------------------------------------
 
 function glue(before, after) {
@@ -275,14 +282,20 @@ function compose(r) {
 }
 
 // What the boxes of an `asWritten` row would hold, for its notice.
-export const readingOf = (r) => (said(r.food)
-  ? [r.quantity, r.unit, r.qualifier, r.food].map(said).filter(Boolean).join(' ') : '')
+export const readingOf = (r) => (held(r, 'food')
+  ? [r.quantity, r.unit, held(r, 'qualifier'), held(r, 'food')].map(said).filter(Boolean).join(' ') : '')
 // Whether that row's line has been edited, so that the reading is out of date.
 export const isRewritten = (r) => !!r.asWritten && said(r.display) !== r.loaded?.line
-// What such a row says beside its line, a variety or a note: nothing on the
-// screen but the notice holds it.
-export const besideLine = (r) => ['qualifier', 'note']
-  .filter((f) => r.loaded?.apart.includes(f)).map((f) => said(r[f])).join(', ')
+// What such a row holds beside its line: a food ("oat milk" for a line that
+// says "milk"), a variety or a note. Nothing on the screen but the notice shows
+// it, and it may be what decides who can eat it. So it stays when the line is
+// edited, until somebody takes it out there (`out`) or names another food.
+export const besideLine = (r) => ['food', 'qualifier', 'note']
+  .filter((f) => r.loaded?.beside.includes(f))
+  .map((field) => ({ field, text: said(r[field]), out: isOut(r, field) }))
+const isOut = (r, field) => !!r.out?.includes(field)
+const held = (r, field) => (isOut(r, field) ? '' : said(r[field]))
+const kept = (r, field) => (r.loaded?.beside.includes(field) ? held(r, field) : '')
 
 // --- building a row ----------------------------------------------------------
 
@@ -317,7 +330,8 @@ export function ingredientToRow(i) {
   const fields = Object.fromEntries(FIELDS.map((f) => [f, said(row[f])]))
   const split = row.food && (refRecipeId || !statesAmount(row.food)) ? splitLine(line, fields, quantity, !!refRecipeId) : null
   const loaded = { line, fields, quantity: quantity || 0,
-    apart: ['qualifier', 'note'].filter((f) => fields[f] && isApart(line, fields[f])) }
+    beside: ['food', 'qualifier', 'note'].filter((f) => saysMoreThan(line, fields[f])
+      && !(f === 'food' && refRecipeId)) }
   if (!split) return { ...row, asWritten: true, display: line, loaded }
   // The stored number, unless the line opens with more than that ("2 dozen",
   // "2-3", "three"): then what it opens with. A stepper can only show a number.
@@ -352,23 +366,29 @@ function foodOf(p, line) {
   return /^x\b/i.test(food) || statesAmount(food) || (!p.unit && /\sof\s/i.test(food)) ? '' : food
 }
 
-const varietyApart = (r) => (r.loaded?.apart.includes('qualifier') ? r.qualifier : '')
-
 // Rows for lines the parser has just read: a paste, a draft.
 export const parsedRows = (parsed) => parsed.map((p) => parsedRow(p, said(p.display), {}))
 
-// A row as the parser read its line. `was` is what the row held before.
+// A row as the parser read its line. `was` is what the row held before. What of
+// that stays beside another line, the server says.
 function parsedRow(p, line, was) {
-  const kept = was.note && (!was.loaded || was.loaded.apart.includes('note')
-    || line.toLowerCase().includes(was.note.toLowerCase())) ? was.note : ''
-  const lifted = p.note && !kept.includes(p.note) ? p.note : ''
-  return ingredientToRow({
-    ...p, food: foodOf(p, line), display: line, section: was.section,
-    qualifier: p.qualifier || varietyApart(was),
-    note: [kept, lifted].filter(Boolean).join(', '),
+  const own = (field) => (p.stays ? said(p.stays[field]) : kept(was, field))
+  const note = own('note') || (was.note && !kept(was, 'note') && (!was.loaded
+    || line.toLowerCase().includes(was.note.toLowerCase())) ? was.note : '')
+  const lifted = p.note && !note.includes(p.note) ? p.note : ''
+  const row = ingredientToRow({
+    ...p, food: own('food') || foodOf(p, line), display: line, section: was.section,
+    qualifier: own('qualifier') || p.qualifier || '',
+    note: [note, lifted].filter(Boolean).join(', '),
     refRecipe: was.refRecipeId ? { id: was.refRecipeId, name: was.refRecipeName } : undefined,
   })
+  return p.gone?.length ? { ...row, dropped: p.gone } : row
 }
+
+// What went when the rows were settled, in words.
+export const droppedFrom = (rows) => rows.filter((r) => r.dropped?.length).map(
+  (r) => `${r.dropped.map((t) => `“${t}”`).join(' and ')} went, because the line now says “${rowToDisplay(r)}”.`)
+  .join(' ')
 
 // Rows for a whole recipe. A line with no food is one an importer could not
 // structure, so `parse` (lines -> rows of /recipes/parse) reads it first; when
@@ -379,9 +399,33 @@ export function readRows(ingredients, parse) {
 }
 
 // The same rows, ready to send: a line that was edited as text says something
-// else now, so its amount, unit and food are read from it again.
-export function settleRows(rows, parse) {
-  return reread(rows, parse, isRewritten)
+// else now, so its amount, unit and food are read from it again. So is one whose
+// food was taken out: the line's own takes its place.
+export async function settleRows(rows, parse) {
+  return keepWhatIsTrue(await reread(rows, parse, (r) => isRewritten(r) || isOut(r, 'food')), parse)
+}
+
+// A row whose food was changed in its box: "dairy-free" was said of the milk,
+// not of the cheddar. What was edited along with the food is about the new one.
+const notEdited = (r, field) => (said(r[field]) === r.loaded.fields[field] ? said(r[field]) : '')
+const hasAnotherFood = (r) => !!r.loaded && !r.refRecipeId
+  && !notEdited(r, 'food') && !!(notEdited(r, 'note') || notEdited(r, 'qualifier'))
+
+async function keepWhatIsTrue(rows, parse) {
+  const asked = rows.filter(hasAnotherFood)
+  if (!asked.length) return rows
+  const was = asked.map((r) => ({
+    display: r.loaded.line, qualifier: notEdited(r, 'qualifier'), note: notEdited(r, 'note') }))
+  try {
+    // (The line without them, or it would say them itself.)
+    const parsed = await parse(asked.map((r) => rowToDisplay({ ...r, note: '', qualifier: '' })), was)
+    const settled = new Map(asked.map((r, n) => [r, parsed[n]?.gone?.length ? {
+      ...r, dropped: parsed[n].gone,
+      ...(was[n].note && { note: parsed[n].stays.note }),
+      ...(was[n].qualifier && { qualifier: parsed[n].stays.qualifier }),
+    } : r]))
+    return rows.map((r) => settled.get(r) || r)
+  } catch { return rows /* as in reread */ }
 }
 
 async function reread(rows, parse, which) {
@@ -389,7 +433,9 @@ async function reread(rows, parse, which) {
   if (!at.length) return rows
   const out = rows.slice()
   try {
-    const parsed = await parse(at.map((k) => said(rows[k].display)))
+    const parsed = await parse(at.map((k) => said(rows[k].display)), at.map((k) => (
+      { display: rows[k].loaded?.line || '', food: kept(rows[k], 'food'),
+        qualifier: kept(rows[k], 'qualifier'), note: kept(rows[k], 'note') })))
     parsed.forEach((p, n) => {
       if (at[n] !== undefined) out[at[n]] = parsedRow(p, said(rows[at[n]].display), rows[at[n]])
     })
@@ -397,14 +443,61 @@ async function reread(rows, parse, which) {
   return out
 }
 
+// The rows after "Tidy up with AI", and what to tell the person about it. `ask`
+// sends lines to the model, and says for each answer which `line` it is of. A
+// line that got no sure answer stays as it was. Free text and linked recipes are
+// held out: to restructure them is what their author opted out of.
+export async function tidiedRows(rows, ask) {
+  const at = rows.map((r, k) => (!r.freeText && !r.refRecipeId && rowToDisplay(r) ? k : -1)).filter((k) => k >= 0)
+  if (!at.length) return null
+  const out = rows.map(({ dropped, ...r }) => r)      // (it has been told)
+  const invented = []
+  const answered = new Set()
+  let count = 0
+  for (const proposed of await ask(at.map((k) => rowToDisplay(rows[k])))) {
+    const k = at[proposed.line]
+    const claims = proposed.invented || []
+    if (k === undefined || !(said(proposed.food) || claims.length)) continue
+    answered.add(k)
+    invented.push(...claims.map((t) => `“${t}” for “${rowToDisplay(rows[k])}”`))
+    if (!said(proposed.food)) continue        // (what is left says no food)
+    out[k] = tidiedRow(rows[k], proposed)
+    count += 1
+  }
+  const left = at.length - answered.size
+  return { rows: out, count, said: [
+    invented.length && `The AI added ${invented.join(' and ')}. The line doesn't say that, so it was left out.`,
+    left && `${left === 1 ? '1 line was' : `${left} lines were`} left as before, because the AI gave no clear answer for ${left === 1 ? 'it' : 'them'}.`,
+  ].filter(Boolean).join(' ') }
+}
+
+// Of a row whose food was changed in its box: what its line still says of who may
+// eat it, outside the boxes ("250 ml milk (dairy-free)"). It is the person's own
+// text and may be true of the new food, so it is asked and not taken out. The
+// words are the common ones of `_CLAIM_RE` in the backend's ingredient_rows.py.
+const CLAIM = new RegExp([
+  /(?<!\b(?:not|non|nicht|pas)[- ])\b(?:(?:contains? )?(?:no|without|ohne|keine?|sans)|free (?:of|from)) [^,;()[\]]+/,
+  /(?<!\b(?:not|non|nicht|pas)[- ])\b(?:[\p{L}]+[- ]free(?![- ](?:range|run|of|from)\b)|\p{L}+frei(?:e[mnrs]?)?|non-?dairy|plant[- ]based)(?!\p{L})/,
+  /(?<!\b(?:not|non|nicht|pas)[- ])\b(?:vegan|vegetarian|halal|kosher)(?!\p{L})/,
+].map((r) => r.source).join('|'), 'iu')
+export function claimInLine(r) {
+  if (!r.loaded || r.asWritten || r.freeText || r.refRecipeId || !said(r.food) || notEdited(r, 'food')) return ''
+  return said(rowToDisplay({ ...r, food: '', qualifier: '', note: '' }).match(CLAIM)?.[0])
+}
+
 // A row whose fields an AI has filled in. The line stays the author's.
 export function tidiedRow(was, proposed) {
   if (!said(proposed.food)) return was
   const line = rowToDisplay(was)
-  const kept = was.note && isApart(line, was.note) ? was.note : ''
+  // It was shown the line alone, so what the row says beyond it is not in there.
+  const own = (field) => (saysMoreThan(line, was[field]) ? held(was, field) : '')
+  const [food, qualifier, note] = ['food', 'qualifier', 'note'].map(own)
   return ingredientToRow({
     ...proposed, display: line, section: was.section, freeText: false,
-    note: [proposed.note, kept].filter(Boolean).join(', '),
+    food: food || proposed.food,
+    // (A variety is one of its food: "whole" of the milk, not of the oat milk.)
+    qualifier: qualifier || (food ? '' : proposed.qualifier),
+    note: [proposed.note, said(proposed.note).includes(note) ? '' : note].filter(Boolean).join(', '),
   })
 }
 
@@ -440,14 +533,16 @@ export function rowToPayload(r, position) {
   // Blanked for a free-text row rather than merely ignored server-side: a row
   // toggled INTO the lane still carries whatever food/unit it had before, and
   // the catalog must not grow from a field the author has stopped looking at.
-  // Blanked too for a line rewritten as text that nothing has read since.
+  // Blanked too for a line rewritten as text that nothing has read since, but
+  // for what the line never said.
   const lineOnly = freeText || isRewritten(r)
+  const field = (f) => (isRewritten(r) ? kept(r, f) : held(r, f))
   return {
     display: rowToDisplay(r),
     quantity: lineOnly ? 0 : quantityOf(r),
-    unit: lineOnly ? '' : r.unit || '', food: lineOnly ? '' : r.food || '',
-    note: r.note || '',
-    qualifier: isRewritten(r) ? varietyApart(r) : r.qualifier || '', section: r.section || '', position,
+    unit: lineOnly ? '' : r.unit || '', food: freeText ? '' : field('food'),
+    note: held(r, 'note'),
+    qualifier: field('qualifier'), section: r.section || '', position,
     freeText,
     refRecipeId: r.refRecipeId || null,   // said, also when there is none: that unlinks
   }
