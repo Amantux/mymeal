@@ -165,9 +165,8 @@ def _refuse(olds: list[_Old], news: list[_New], fields: list[str], is_food, stat
         if _names_another(olds[0], first, is_food):
             only = {field: text for field, text in only.items() if field == "note"}
         for field in [f for f in ("note", "qualifier") if f in only and f in fields]:
-            stay, claims, _ = _still_true(olds[0], first, field, states)
-            only[field] = _example(olds[0], first, field, stay, states)
-            gone += claims if only[field] != olds[0].row[field] else []
+            only[field], claims = _without_claims(olds[0], first, field, states)
+            gone += claims
     like = json.dumps({"display": asked[0].text,
                        **{field: only.get(field, "") for field in fields}},
                       ensure_ascii=False)
@@ -300,7 +299,7 @@ def _still_true(old: _Old, new: _New, field: str, states) -> tuple[list, list, s
     """What of a note or variety may stand beside a line about another food, and
     what may not: a claim, and whatever would let the panel say less than it
     says of the line alone. Of a part that warns too, in the same breath, the
-    warning stays; the first of those is the third thing returned."""
+    warning stays; such a part is the third thing returned."""
     alone, stay, gone, mixed = states(new.text, ""), [], [], ""
     for part in filter(None, map(str.strip, re.split(r"[,;\n]+", old.row[field]))):
         now = states(new.text, ", ".join([*stay, part]))
@@ -313,19 +312,22 @@ def _still_true(old: _Old, new: _New, field: str, states) -> tuple[list, list, s
                for key, state in states(new.text, rest).items()):
             stay.append(rest)
             gone += claims
-            mixed = mixed or part
+            mixed = part
         else:
             gone.append(part)
     return stay, gone, mixed
 
 
-def _example(old: _Old, new: _New, field: str, stay: list, states) -> str:
-    """What a refusal shows for `field`: copied as it stands, it says no less
-    than the line alone. The old words, when nothing better can be made."""
+def _without_claims(old: _Old, new: _New, field: str, states) -> tuple[str, list]:
+    """What a refusal shows for `field`, and what it leaves out: copied as it
+    stands, it says no less than the line alone. The old words, when nothing
+    better can be made."""
+    stay, gone, _ = _still_true(old, new, field, states)
     text, alone = ", ".join(stay), states(new.text, "")
     now = states(new.text, text)
-    return old.row[field] if any(now.get(key, state) < state
-                                 for key, state in alone.items()) else text
+    if any(now.get(key, state) < state for key, state in alone.items()):
+        return old.row[field], []
+    return text, gone
 
 
 def _left_out(gone: list) -> str:
@@ -337,14 +339,14 @@ def _of_another_food(old: _Old, new: _New, field: str, states) -> tuple[str, str
     """`_still_true` as text, but a part that claims and warns is refused."""
     stay, gone, mixed = _still_true(old, new, field, states)
     if mixed:
-        text = _example(old, new, field, stay, states)
+        text, left_out = _without_claims(old, new, field, states)
         like = json.dumps({"display": new.text, field: text}, ensure_ascii=False)
         raise Unclear(
             f"Nothing was saved: '{new.text}' is another food than '{old.text}', "
             f"and myMeal cannot tell what of its {field} \"{mixed}\" is still "
             f"true. Write this line as an object, like {like}, with the {field} "
             "it should have; \"\" is nothing."
-            + _left_out(gone if text != old.row[field] else []))
+            + _left_out(left_out))
     return ", ".join(stay), ", ".join(gone)
 
 
