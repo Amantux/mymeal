@@ -94,8 +94,9 @@ def _said(row: dict, field: str) -> str:
 
 
 def _words(text: str) -> list[str]:
+    # ("200g/7oz" says "g/7oz", which the parser may have put in the variety.)
     return [food_resolve.singularize(word)
-            for word in re.findall(r"[^\W_]+", text.casefold())]
+            for word in re.findall(r"\d+|[^\W\d_]+", text.casefold())]
 
 
 def _says(text: str, phrase: str) -> bool:
