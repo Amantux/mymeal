@@ -210,6 +210,15 @@ def test_the_parse_answers_only_what_it_is_asked(book):
         assert len(parse(lines=["2 tbsp olive oil"], was=odd)) == 1
 
 
+@pytest.mark.parametrize("note, stays, gone", [
+    ("chopped; cold", "chopped; cold", []), ("chopped\nvegan", "chopped", ["vegan"])])
+def test_the_parse_reads_a_note_part_by_part(book, note, stays, gone):
+    (row,) = book.client.post("/api/v1/recipes/parse", json={
+        "lines": ["200 g cheddar"], "was": [{"display": "250 ml milk", "note": note}],
+    }).get_json()["ingredients"]
+    assert (row["stays"]["note"], row["gone"]) == (stays, gone)
+
+
 def test_a_food_is_known_from_the_own_household_only(app, book):
     was = {"display": "1 cup butter", "food": "butter"}
     ask = {"lines": ["2 cups zorblax"], "was": [was]}
