@@ -440,17 +440,15 @@ def is_household_food(gid: str):
         Food.group_id == gid, db.func.lower(Food.name) == name.lower()).first() is not None
 
 
-#: How much a state warns, for ``ingredient_rows``. A diet stays below all that
-#: an allergen can say: eggs beside a vegan line are nothing to ask about.
+#: How much a state warns, for ``ingredient_rows``.
 _WARNS = {"no_known_ingredient_identified": 0, "unknown": 1, "may_contain": 2,
           "contains": 3}
-_DIET_WARNS = {"no_conflict_identified": 0, "unknown": 0.1, "uncertain": 0.2,
-               "incompatible": 0.3}
 
 
 def panel_states(line: str, note: str) -> dict[str, int]:
-    """What "What this contains" says of one line with a note, for
-    ``ingredient_rows``: read as `_safety_lines` reads a stored row."""
+    """What the allergen panel says of one line with a note, for
+    ``ingredient_rows``: read as `_safety_lines` reads a stored row. (A diet
+    follows from the allergens and the line.)"""
     from ..services import food_reference
 
     row = SimpleNamespace(display=line, note=note)
@@ -459,11 +457,7 @@ def panel_states(line: str, note: str) -> dict[str, int]:
             _safety_lines(SimpleNamespace(id="", ingredients=[row])))
     except (food_reference.NothingToScreen, food_reference.ScreeningUnavailable):
         return {}
-    return {
-        **{f"allergen {v.allergen}": _WARNS[v.state.value]
-           for v in found.allergens.verdicts},
-        **{f"diet {v.diet}": _DIET_WARNS[v.state.value]
-           for v in found.diets.verdicts}}
+    return {v.allergen: _WARNS[v.state.value] for v in found.allergens.verdicts}
 
 
 def no_rows(data: dict):

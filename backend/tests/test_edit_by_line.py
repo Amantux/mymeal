@@ -361,6 +361,16 @@ def test_a_claim_about_the_old_food_does_not_move_to_another(book, was, now, sta
         [f"note '{stays}' on '{now}'"] if stays else [])
 
 
+def test_without_the_panel_the_wording_decides(book, monkeypatch):
+    from app.services import food_reference
+
+    def down(_):
+        raise food_reference.ScreeningUnavailable("down")
+    monkeypatch.setattr(food_reference, "screen_lines", down)
+    recipe = book.new({"display": "250 ml milk", "note": "dairy-free, with peanuts"})
+    assert book.put(recipe, line("200 g cheddar"))["ingredients"][0]["note"] == "with peanuts"
+
+
 def test_a_claim_stays_with_the_food_it_was_about(book):
     recipe = book.new({**OAT, "note": "dairy-free"}, {**RICE, "note": "gluten-free"})
     milk, rice = (r["id"] for r in book.rows(recipe["id"]))

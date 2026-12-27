@@ -370,7 +370,7 @@ def merge(old: list, new, is_food: Callable[[str], bool],
     """`new` as it can be stored. `old` are the rows it replaces, in the shape
     of a version snapshot, with an `id` and a `refRecipeName` if there is one.
     `states` gives what the allergen panel says of a line and a note, by key, as
-    a number: the higher, the more it warns. Only an allergen reaches `_THERE`."""
+    a number: the higher, the more it warns, from `_THERE` on for a reason."""
     if not isinstance(new, list) or not all(isinstance(row, dict) for row in new):
         return Merged(new, None)
     olds = [_Old(at, row) for at, row in enumerate(
