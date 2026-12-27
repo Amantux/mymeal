@@ -102,7 +102,11 @@ test('a typed key goes with the address on screen', async () => {
   await key().setValue('k-new')
   await button('List models').trigger('click')
   expect(post.mock.calls.at(-1)).toEqual(['/ai/models', { provider: 'openai', baseUrl: LAN, apiKey: 'k-new' }])
-  expect(await save()).toEqual(['/ai/settings', { provider: 'openai', baseUrl: LAN, apiKey: 'k-new' }])
+  expect(await save()).toEqual(['/ai/settings',
+    { provider: 'openai', baseUrl: LAN, model: 'my-model', apiKey: 'k-new' }])
+  await reopen(own({ model: 'gpt-4o-mini', modelSaved: false }))      // a default stays out
+  await key().setValue('k-new')
+  expect((await save())[1]).toEqual({ provider: 'openai', baseUrl: LAN, apiKey: 'k-new' })
 })
 
 test('a saved key goes with the saved address, not with the one an old page shows', async () => {

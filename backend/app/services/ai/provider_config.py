@@ -270,15 +270,19 @@ def probe_config(base, gid, provider=None, base_url=None, api_key=None):
     p = (provider or effective_settings(base, gid).AI_PROVIDER or "").strip()
     eff = effective_settings(base, gid, provider=p)
     eff.AI_PROVIDER = p
+    # An emptied address means the default server, as it does on Save, so a typed key goes
+    # there. Without one it stays the saved server: its key must not go to the default.
+    given = base_url or (api_key and base_url is not None)
     if p in ("ollama", "ollama_cloud"):
-        if base_url:
-            eff.OLLAMA_HOST = base_url.strip()
+        if given:
+            eff.OLLAMA_HOST = base_url.strip() or (
+                OLLAMA_CLOUD_HOST if p == "ollama_cloud" else base.OLLAMA_HOST)
         # Ollama Cloud needs the key to list models; use the form value if given.
         if api_key:
             eff.OLLAMA_API_KEY = api_key
     elif p == "openai":
-        if base_url:
-            eff.OPENAI_BASE_URL = base_url.strip()
+        if given:
+            eff.OPENAI_BASE_URL = base_url.strip() or base.OPENAI_BASE_URL
         if api_key:
             eff.OPENAI_API_KEY = api_key
     return eff

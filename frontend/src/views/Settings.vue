@@ -63,7 +63,8 @@ function showSaved() {
 // The server may have moved since this page was opened (another tab, another person). A
 // typed key goes with the address it was typed under; a saved key with the saved address.
 const moved = () => form.baseUrl !== (shown.value.baseUrl || '')
-const address = () => (form.apiKey || moved() ? { baseUrl: form.baseUrl } : {})
+const sendsAddress = () => !!form.apiKey || moved()
+const address = () => (sendsAddress() ? { baseUrl: form.baseUrl } : {})
 const probeBody = () => ({ provider: form.provider, ...address(), apiKey: form.apiKey || undefined })
 // Re-probe (debounced) as the host is typed, so the available models appear
 // without hunting for a button — the whole point of the Ollama setup.
@@ -395,10 +396,10 @@ async function save() {
   saving.value = true
   try {
     const payload = { provider: form.provider, ...address() }
-    // Only what was chosen, or a default would be saved as this person's choice. A new
-    // server takes a chosen model along; a default depends on the server.
+    // Only what was chosen, or a default would be saved as this person's choice. An address
+    // that is sent takes a chosen model along; a default depends on the server.
     if (form.model !== (shown.value.model || '')
-        || (moved() && (shown.value.modelSaved || modelTyped.value))) payload.model = form.model
+        || (sendsAddress() && (shown.value.modelSaved || modelTyped.value))) payload.model = form.model
     if (form.apiKey) payload.apiKey = form.apiKey   // only send when changing it
     // The page goes on from this answer: a reload that failed would leave the old one.
     savedAi.value = await api.put('/ai/settings', payload)
