@@ -82,6 +82,17 @@ def test_a_claim_about_the_old_food_goes_here_too(book, note, stays):
 
     (after,) = save(book, book.new({**RICE, "note": note}), edit={"text": "rice, 2 cups"})
     assert after["note"] == note
+    # The line says now what the food was all along.
+    (after,) = save(book, book.new({**OAT, "note": note}), edit={"text": "300 ml oat milk"})
+    assert after["note"] == note
+
+
+@pytest.mark.parametrize("variety, text, stays", [
+    ("salted", "zorblax, 1 cup", "salted"), ("vegan", "zorblax, 1 cup", ""),
+    ("salted", "peanut butter, 1 cup", ""), ("salted", "butter, 2 cups", "salted")])
+def test_a_variety_goes_with_its_food_and_a_claim_before_that(book, variety, text, stays):
+    (after,) = save(book, book.new({**BUTTER, "qualifier": variety}), edit={"text": text})
+    assert after["qualifier"] == stays
 
 
 def test_what_is_taken_out_is_gone_and_the_panel_knows(book):

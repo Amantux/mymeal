@@ -196,6 +196,16 @@ describe('what a line does not say', () => {
     expect(sent()).toMatchObject([{ display: '2 tbsp olive oil', food: 'olive oil' }])
   })
 
+  test('a kept variety says that the allergen list does not read it', async () => {
+    const get = api.get.getMockImplementation()
+    api.get.mockImplementation(async (path) => (path === '/recipes/r1'
+      ? { ...RECIPE, ingredients: [forReading({ ...oat, food: { name: 'whole milk' }, qualifier: 'lactose-free' })] } : get(path)))
+    const w = await open(RecipeDetail)
+    await press(w, 'Edit')
+    expect(w.get('.kept').text()).toContain('lactose-free is kept as its variety')
+    expect(w.get('.kept').text()).toContain('The allergen list does not read it')
+  })
+
   test('a kept note is not said to go with the food', async () => {
     const get = api.get.getMockImplementation()
     api.get.mockImplementation(async (path) => (path === '/recipes/r1'
@@ -234,6 +244,20 @@ describe('what a line does not say', () => {
     expect(api.post).toHaveBeenCalledWith('/recipes/parse',
       { lines: ['olive oil, a splash'], was: [{ display: 'eggs, three', food: 'duck egg', qualifier: '', note: '' }] })
     expect(toasts().at(-1)).toContain('“duck egg” went, because')
+  })
+
+  test('an experiment says what went, too', async () => {
+    const get = api.get.getMockImplementation(), post = api.post.getMockImplementation()
+    api.get.mockImplementation(async (path) => (path === '/recipes/r1/versions/v1'
+      ? { ...EXPERIMENT, snapshot: { ...RECIPE, ingredients: [{ ...flat(oat), unit: 'ml' }] } } : get(path)))
+    api.post.mockImplementation(async (path, body) => (path === '/recipes/parse'
+      ? { ingredients: body.lines.map((display) => ({ display, quantity: 2, unit: 'tbsp', food: 'olive oil', note: '', ...went('oat milk') })) }
+      : post(path, body)))
+    const w = await open(RecipeDetail)
+    await press(w, '✎ Edit')
+    await w.get('.ftxt').setValue('2 tbsp olive oil')
+    await press(w, 'Save')
+    expect(toasts().at(-1)).toContain('Experiment saved. “oat milk” went')
   })
 
   test('goes into the line when it becomes free text', async () => {
