@@ -4,6 +4,18 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
+## 1.2.86
+
+- **Settings keeps your AI model and server address when you look at another provider.**
+  If you chose another provider under Settings → AI provider and then went back, the
+  Model and address boxes were empty, and **Save** deleted what was saved. An API key for your
+  own server could then be sent to OpenAI. The boxes now show what is saved for the provider
+  you choose. If your AI stopped working after such a Save, enter the model and the address again.
+- **If your own server's address was lost that way, replace that server's API key.** myMeal may
+  have sent the key to OpenAI in the meantime.
+- **Save** stores only what you changed there, so a default model is no longer kept as if you
+  had chosen it. **Find Ollama** picks a model that the server has.
+
 ## 1.2.81
 
 - **OpenAI shuts down `gpt-4o-mini` on 14 January 2027, so myMeal now uses `gpt-6-luna`.**

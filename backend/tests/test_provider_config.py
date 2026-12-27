@@ -5,6 +5,10 @@ are write-only.
 """
 import json
 
+import pytest
+
+from app.extensions import db
+
 
 def _put(client, body):
     return client.put("/api/v1/ai/settings", json=body)
@@ -357,3 +361,56 @@ def test_the_curated_message_is_what_a_real_request_actually_raises(noauth_app, 
     msg = str(ei.value)
     assert "API key" in msg
     assert "HTTPStatusError" not in msg and "/api/chat" not in msg
+
+
+def test_every_provider_shows_its_own_saved_values(noauth_app):
+    """The form fills its boxes from these when a provider is chosen (#120)."""
+    c = noauth_app.test_client()
+    _put(c, {"provider": "ollama", "baseUrl": "http://192.168.1.9:11434", "model": "qwen3"})
+    _put(c, {"provider": "openai", "model": "gpt-4o-mini", "apiKey": "sk-must-not-leak-123"})
+    body = _put(c, {"provider": "claude"}).get_json()
+    seen = body["connections"]
+    assert set(seen) == {"claude", "openai", "ollama", "ollama_cloud"}
+    assert seen["claude"] == {k: body[k] for k in ("baseUrl", "model", "modelSaved", "apiKeySet", "modelNotice")}
+    assert seen["ollama"] == {"baseUrl": "http://192.168.1.9:11434", "model": "qwen3",
+                              "modelSaved": True, "apiKeySet": False, "modelNotice": None}
+    assert (seen["claude"]["modelSaved"], seen["ollama_cloud"]["modelSaved"]) == (False, False)
+    assert (seen["openai"]["model"], seen["openai"]["apiKeySet"]) == ("gpt-4o-mini", True)
+    assert seen["openai"]["modelNotice"]["use"] == "gpt-6-luna"
+    assert "sk-must-not-leak-123" not in json.dumps(body)
+
+
+def test_choosing_a_provider_alone_changes_nothing_of_it(noauth_app):
+    c = noauth_app.test_client()
+    saved = _put(c, {"provider": "openai", "baseUrl": "http://192.168.1.20:4000/v1",
+                     "model": "my-model"}).get_json()
+    for other in ("claude", ""):
+        _put(c, {"provider": other})
+        assert _put(c, {"provider": "openai"}).get_json() == saved
+
+
+@pytest.mark.parametrize("provider,default", [
+    ("openai", "http://env-gateway/v1"), ("openai", ""),
+    ("ollama", "http://envhost:11434"), ("ollama_cloud", "https://ollama.com")])
+def test_an_emptied_address_never_brings_a_key_to_the_wrong_server(noauth_app, provider, default):
+    """In the model list, before Save. A key and its address stay together."""
+    from app.models import Group
+    from app.services.ai.provider_config import probe_config
+    host, key = (("OPENAI_BASE_URL", "OPENAI_API_KEY") if provider == "openai"
+                 else ("OLLAMA_HOST", "OLLAMA_API_KEY"))
+    saved = "http://192.168.1.20:4000"
+    if provider != "ollama_cloud":
+        noauth_app.config["SETTINGS"].values[host] = default
+    _put(noauth_app.test_client(), {"provider": provider, "baseUrl": saved, "apiKey": "k-saved"})
+    with noauth_app.app_context():
+        base, gid = noauth_app.config["SETTINGS"], db.session.query(Group).first().id
+
+        def asks(**form):
+            eff = probe_config(base, gid, provider=provider, **form)
+            return getattr(eff, host), getattr(eff, key)
+        assert asks(base_url="", api_key="k-typed") == (default, "k-typed")
+        assert asks(base_url="") == (saved, "k-saved")
+        assert asks() == (saved, "k-saved")
+        assert asks(api_key="k-typed") == (saved, "k-typed")
+        assert asks(base_url="http://192.168.1.30", api_key="k-typed") == (
+            "http://192.168.1.30", "k-typed")
