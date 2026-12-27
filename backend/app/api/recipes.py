@@ -457,7 +457,7 @@ def panel_states(line: str, note: str) -> dict[str, int]:
     row = SimpleNamespace(display=line, note=note)
     try:
         found = food_reference.screen_lines(
-            _safety_lines(SimpleNamespace(id="", ingredients=[row])))
+            _safety_lines(_safety_rows(SimpleNamespace(id="", ingredients=[row]))))
     except (food_reference.NothingToScreen, food_reference.ScreeningUnavailable):
         return {}
     return {v.allergen: _WARNS[v.state.value] for v in found.allergens.verdicts}
