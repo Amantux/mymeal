@@ -945,3 +945,19 @@ def test_an_experiment_is_not_guessed_at_either(book, mcp):
     said = mcp("update_experiment", recipe["id"], vid, ingredients=["5 cups rice"])
     assert "Nothing was saved" in said
     assert len(book.client.get(f"{url}/{vid}").get_json()["snapshot"]["ingredients"]) == 2
+
+
+@pytest.mark.parametrize("text, variety, new", [
+    ("200g/7oz butter", "g/7oz", "200 tofu"),
+    ("400g/14oz tin tomatoes", "g/14oz tin", "400 tofu"),
+    ("4 oz/125g butter", "oz/125g", "4 tofu"),
+])
+def test_a_measure_beside_the_number_stays_with_another_food(app, text, variety, new):
+    """The parser may put the second measure in the variety. Without it, "200g/7oz
+    butter" with tofu in its Ingredient box was saved as "200 tofu"."""
+    from app.api.recipes import panel_states
+
+    was = {"display": text, "qualifier": variety, "food": "", "note": ""}
+    with app.app_context():
+        stays, gone = ingredient_rows.carried(was, new, lambda _: True, panel_states)
+    assert (stays["qualifier"], gone) == (variety, [])
