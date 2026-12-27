@@ -449,6 +449,6 @@ export function rowToPayload(r, position) {
     note: r.note || '',
     qualifier: isRewritten(r) ? varietyApart(r) : r.qualifier || '', section: r.section || '', position,
     freeText,
-    refRecipeId: r.refRecipeId || undefined,
+    refRecipeId: r.refRecipeId || null,   // said, also when there is none: that unlinks
   }
 }
