@@ -382,8 +382,8 @@ def carried(was: dict, text: str, is_food: Callable[[str], bool],
     for field in ("note", "qualifier"):
         if not stays[field]:
             continue
-        stay, went, _ = _still_true(old, new, field, states)
-        if went and (left := _example(old, new, field, stay, states)) != stays[field]:
+        left, went = _without_claims(old, new, field, states)
+        if went:
             stays[field] = left
             gone += went
     return stays, gone
