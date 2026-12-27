@@ -24,6 +24,39 @@ whether to hit Update — not for developers reading a diff.
 - When a recipe gives a weight beside a cup, "1 cup (110 g) oats", that weight is
   what counts.
 
+## 1.2.83
+- **Changing a recipe through an assistant or Home Assistant no longer loses
+  what stood beside a line.** Every ingredient used to be saved again from its
+  text alone, also the ones nobody touched. A note like "with peanuts", a linked
+  recipe or "oat milk" behind a line that says "milk" was gone, and "What this
+  contains" could go from "contains peanuts" to nothing found. Now it is kept,
+  and the answer says what was kept and what was removed.
+- What was said about one food does not move to another. "Dairy-free" on milk
+  goes when the line becomes cheddar; "with peanuts" stays. The answer names both.
+- When a line cannot be matched with certainty to the one it replaces, nothing
+  is saved, and the answer says what to send instead. Home Assistant's "Update
+  recipe" can send that too: write a line as an object, like
+  `{"display": "1 cup rice", "note": "with peanuts"}`.
+- **If you have changed ingredients that way, please look at those recipes.**
+  Each one keeps its last 20 edits under its version history. Restoring the
+  version from before the change brings the notes and links back.
+
+## 1.2.82
+
+- **The allergen and diet filter on the Recipes page is much faster after its
+  first use.** myMeal remembers what it found for each recipe and checks again
+  only what changed: a line, a note, a linked recipe or its own rules. The first
+  use after a start still takes a while with many recipes, and the filter then
+  says "Checking your recipes…".
+- That first check no longer blocks the rest of the app when the page is
+  reloaded or open twice.
+- With the filter open, a recipe changed in the chat or on another device gets
+  its new answer without a reload. That now includes a change to nothing but its
+  ingredients.
+- If that check fails, the filter you chose stays on. A line above the list says
+  that it may be out of date, with "Try again", and recipes that are new or
+  changed since say "not checked".
+
 ## 1.2.81
 
 - **OpenAI shuts down `gpt-4o-mini` on 14 January 2027, so myMeal now uses `gpt-6-luna`.**
