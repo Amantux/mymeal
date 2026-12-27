@@ -45,9 +45,10 @@ _JOINS = frozenset({"and", "or", "with", "without"})
 _LISTED = r"""(?:(?:(?!(?:and|or|nor|but|with|may|might|can|contains?|has|is|are|if|unless
       |except|for|from|in|on|to|as|please|und|oder|noch|aber|mit|et|ou|ni|mais|avec)\b)
       (?!\w*(?:[^e\W]ed|ly)\b)\w+)(?:[-\ ](?=\w)|\b)){1,2}(?<![-\ ])"""
-_NEXT = r"\ *(?:\b(?:and|or|nor|und|oder|noch|et|ou|ni)\b|[&/])\ *"
-#: "peanuts or almonds", "gluten, nuts and soy": all of it is denied.
-_MORE = rf"(?:(?:,\ *{_LISTED})*,?{_NEXT}{_LISTED})*"
+_NEXT = r"\ ?(?:\b(?:and|or|nor|und|oder|noch|et|ou|ni)\b|[&/])\ ?"
+#: "peanuts or almonds", "gluten, nuts and soy": all of it is denied. (Counted,
+#: or a long text would take long: each "no" in it looks for the end of its list.)
+_MORE = rf"(?:(?:,\ ?{_LISTED}){{0,15}},?{_NEXT}{_LISTED}){{0,15}}"
 _CLAIM_RE = re.compile(rf"""
     \b(?:(?:free\ (?:of|from)|(?:contains?\ (?:no|keine?)|without|ohne|sans)(?:\ added)?)\ {_LISTED}{_MORE}
     | (?:no|keine?)\ (?:added\ )?(?:tree\ )?\w+(?:\ added)?{_MORE}
@@ -68,9 +69,7 @@ _DENIED_RE = re.compile(r"""(?:\b(?:not|non|nicht|pas) | n['’]t)
     (?:[-\s]+(?:a|always|certified|guaranteed|necessarily|really|strictly))?[-\s]+$""",
                         re.IGNORECASE | re.VERBOSE)
 #: What a claim leaves hanging when it is taken out of a text.
-_HANGING_RE = re.compile(r"""^(?:(?:but|and|or|also|aber|und|oder|mais|et|ou)\b|[\s,;:&+/.-])+
-    |(?:\b(?:but|and|or|also|aber|und|oder|mais|et|ou)|[\s,;:&+/-])+$""",
-                         re.IGNORECASE | re.VERBOSE)
+_HANGING = frozenset("but and or also aber und oder mais et ou , ; : & + / -".split())
 #: Of `states`: from here on an allergen is there, or may be.
 _THERE = 2
 
@@ -292,7 +291,8 @@ def _names_another(old: _Old, new: _New, is_food: Callable[[str], bool]) -> bool
 
 
 def _denied(text: str, claim: re.Match) -> bool:
-    return bool(_DENIED_RE.search(text[:claim.start()]))
+    before = text[max(0, claim.start() - 40):claim.start()]     # (it is right before it)
+    return bool(_DENIED_RE.search(before))
 
 
 def _claims(text: str) -> list[str]:
@@ -300,14 +300,21 @@ def _claims(text: str) -> list[str]:
 
 
 def _parts(text: str) -> list[str]:
+    text = re.sub(r"[ \t]+", " ", text)
     return [part.strip() for part in _PART_RE.findall(text) if part.strip()]
 
 
 def unclaimed(part: str) -> str:
     """`part` without its claims, and without what they leave hanging."""
     rest = _CLAIM_RE.sub(lambda claim: claim[0] if _denied(part, claim) else " ", part)
-    rest = " ".join(re.sub(r"\(\s*\)|\[\s*\]", " ", rest).split())
-    return _HANGING_RE.sub("", rest)
+    rest = re.sub(r"\( ?\)|\[ ?\]", " ", " ".join(rest.split()))
+    words = re.findall(r"\w+|\W", rest)
+    first, last = 0, len(words)
+    while first < last and (words[first].casefold() in _HANGING or words[first] in " ."):
+        first += 1
+    while first < last and (words[last - 1].casefold() in _HANGING or words[last - 1] == " "):
+        last -= 1
+    return " ".join("".join(words[first:last]).split())
 
 
 def _still_true(old: _Old, new: _New, field: str, states) -> tuple[list, list, str]:
@@ -375,7 +382,7 @@ def without_invented(line: str, text: str, states) -> tuple[str, list[str]]:
     the line does not say of who may eat it; and what that was."""
     alone, stay, gone = states(line, ""), [], []
     said = _said_of(line)
-    for part in _parts(text):
+    for part in _parts(text[:_LONGEST]):
         now = states(line, part)
         weaker = any(now.get(key, state) < state for key, state in alone.items())
         (stay if _says(said, part) or not (weaker or _claims(part)) else gone).append(part)
@@ -393,8 +400,10 @@ def carried(was: dict, text: str, is_food: Callable[[str], bool],
     """What of the note, variety and food in `was` stays when somebody writes
     `text` over its line on the page, or another food into its box, by the rules
     of `merge`, and what went. Nothing is refused: the person is looking at it."""
+    was = {**was, **{field: str(was.get(field) or "").strip()[:_LONGEST]
+                     for field in ("note", "qualifier", "food")}}
     stays = {field: _said(was, field) for field in ("note", "qualifier", "food")}
-    old, new = _Old(0, {**was, **{field: str(was.get(field) or "").strip() for field in stays}}), _New(0, {"display": text})
+    old, new = _Old(0, was), _New(0, {"display": text})
     gone = []
     if new.food in (old.food, _food_of(stays["food"])):
         return stays, gone
