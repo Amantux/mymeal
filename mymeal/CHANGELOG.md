@@ -10,7 +10,11 @@ whether to hit Update — not for developers reading a diff.
   assistant, Home Assistant or another device changed in the first 12 seconds
   stayed invisible until something else changed or you loaded the page again.
 - Renaming, merging or deleting a food now refreshes the pages that are open
-  elsewhere, so a recipe there gets its new allergen and diet answer.
+  elsewhere, so a recipe there gets its new allergen and diet answer. An open
+  recipe follows changes from elsewhere too, unless you are editing it: then it
+  waits until you are done.
+- **A search shows only what you searched for.** When the list was being
+  refreshed as you typed, all recipes could appear under your search.
 
 ## 1.2.81
 

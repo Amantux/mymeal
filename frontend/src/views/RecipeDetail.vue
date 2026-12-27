@@ -540,6 +540,35 @@ onMounted(async () => {
   try { allCategories.value = (await api.get('/categories')) || [] } catch { /* optional */ }
 })
 
+// What was changed elsewhere, a renamed food too, shows here without the page
+// being loaded again, and the servings and weights the reader chose stay. Never
+// under an open editor: then it waits until that is closed. The recipe and what
+// it contains come together, so that neither stands beside the other's old one.
+let asked = 0
+let missed = false
+const busy = () => editing.value || loading.value
+async function refresh() {
+  missed = busy()
+  if (missed || !recipe.value) return
+  const mine = ++asked
+  const was = recipe.value
+  const path = `/recipes/${was.id}`
+  const panel = api.get(`${path}/safety`)
+  try {
+    const [got] = await Promise.all([api.get(path), panel.catch(() => {})])
+    // Not the answer to an old question, nor over what was saved or read since.
+    if (mine !== asked || recipe.value !== was) return
+    missed = busy()
+    if (missed) return
+    recipe.value = got
+    if (viewServings.value === (was.servings || null)) viewServings.value = got.servings || null
+    await Promise.all([loadSafety(panel), refreshView(),
+      componentsExpanded.value && loadComponentIngredients()])
+  } catch { /* what is on the page stays, as in useLoader */ }
+}
+watch(() => ui.dataVersion, refresh)
+watch(busy, (is) => { if (!is && missed) refresh() })
+
 async function createCategory() {
   const name = newCategoryName.value.trim()
   if (!name) return
@@ -646,17 +675,25 @@ const safetyLoading = ref(true)
 // clean result, which is the one outcome this feature exists to prevent.
 const safetyError = ref('')
 
-async function loadSafety() {
-  safetyLoading.value = true
-  safetyError.value = ''
+// `answer` is one that was asked for already: the panel then changes at once.
+let screenings = 0
+async function loadSafety(answer) {
+  const mine = ++screenings
+  if (!answer) {
+    safetyLoading.value = true
+    safetyError.value = ''
+  }
   try {
-    safety.value = await api.get(`/recipes/${recipe.value.id}/safety`)
+    const got = await (answer || api.get(`/recipes/${recipe.value.id}/safety`))
+    if (mine !== screenings) return
+    safety.value = got
+    safetyError.value = ''
   } catch (e) {
+    if (mine !== screenings) return
     safety.value = null
     safetyError.value = e.message || 'Screening could not be loaded.'
-  } finally {
-    safetyLoading.value = false
   }
+  safetyLoading.value = false
 }
 
 // Severity first. `unknown` sits ABOVE the two quiet states on purpose — an
@@ -1579,7 +1616,7 @@ const imageSrc = computed(() =>
           {{ safetyError }}
           <!-- On its own line: inline, it broke the sentence's line box and
                left a ragged gap above itself at 390px. -->
-          <button class="secondary sm sf-retry" @click="loadSafety">
+          <button class="secondary sm sf-retry" @click="loadSafety()">
             Try again
           </button>
         </div>
