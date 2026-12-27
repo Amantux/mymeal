@@ -277,6 +277,16 @@ def test_two_links_that_could_be_meant(book):
     assert got["ingredients"][0]["refRecipe"]["name"] == "Mix"
 
 
+def test_only_what_is_still_open_is_asked(book):
+    sauce = book.new(line("100 g peanuts"), name="Peanut sauce")
+    linked = line("1 cup rice", refRecipeId=sauce["id"])
+    recipe = book.new({**linked, "note": "with peanuts"}, {**linked, "display": "2 cups rice"})
+    said = book.put(recipe, line("5 cups rice", note=""), line("7 cups rice"),
+                    line("6 cups rice"), status=422)["error"]
+    assert "the old lines '7 cups rice' and '6 cups rice' stands for" in said
+    assert "\"with peanuts\"" in said and "Peanut sauce" not in said
+
+
 def test_neighbours_that_were_both_replaced_need_no_partner(book):
     recipe = book.new(SALT, BUTTER, PEANUTS)
     got = book.put(recipe, line("1 tsp salt"), line("2 eggs"), line("1 lemon"))
@@ -307,7 +317,7 @@ def test_a_field_that_does_not_exist_is_named(book, field):
     book.put(recipe, {**row, "food": "butter", "unit": "cup"})   # as the API answers it
 
 
-@pytest.mark.parametrize("rows", ["1 cup rice", ["1 cup rice"], [line("2 eggs"), None], {"a": 1}])
+@pytest.mark.parametrize("rows", ["1 cup rice", ["1 cup rice"], [line("2 eggs"), None], {"a": 1}, 5])
 def test_what_is_no_list_of_rows_is_refused(book, rows):
     recipe = book.new(PEANUTS)
     url = f"{_API}/{recipe['id']}"
@@ -332,6 +342,10 @@ def test_what_is_no_list_of_rows_is_refused(book, rows):
     ("not vegan", "2 eggs", "not vegan", ""),
     ("with peanuts", "2 eggs", "with peanuts", ""),
     ("ohne Milch", "2 eggs", "", "ohne Milch"),
+    ("laktosefrei", "2 eggs", "", "laktosefrei"),
+    ("Halal", "2 eggs", "", "Halal"),
+    # (Nobody knows Acme, which is no warning to ask about.)
+    ("vegan by Acme", "200 g flour", "", "vegan by Acme"),
     # Not a food myMeal knows: it may be another one.
     ("nut-free", "2 EL Erdnussbutter", "", "nut-free"),
     # The same food: still true.
@@ -343,7 +357,23 @@ def test_a_claim_about_the_old_food_does_not_move_to_another(book, was, now, sta
     assert got["ingredients"][0]["note"] == stays
     changes = got["ingredientChanges"]
     assert any(f"note '{gone}' of '250 ml milk'" in said for said in changes["removed"]) == bool(gone)
-    assert any(said.startswith("note '") for said in changes["kept"]) == bool(stays)
+    assert [said for said in changes["kept"] if said.startswith("note")] == (
+        [f"note '{stays}' on '{now}'"] if stays else [])
+
+
+def test_a_claim_stays_with_the_food_it_was_about(book):
+    recipe = book.new({**OAT, "note": "dairy-free"}, {**RICE, "note": "gluten-free"})
+    milk, rice = (r["id"] for r in book.rows(recipe["id"]))
+    got = book.put(recipe, line("300 ml oat milk", id=milk), {"id": rice})
+    assert [r["note"] for r in got["ingredients"]] == ["dairy-free", "gluten-free"]
+    # The new line says it itself.
+    recipe = book.new({"display": "250 ml milk, vegan", "food": "milk", "note": "vegan"})
+    got = book.put(recipe, line("200 g cheddar, vegan"))
+    assert got["ingredients"][0]["note"] == "vegan"
+    # A food is no claim: it is kept whole, or it goes.
+    got = ingredient_rows.merge([line("1 cup spread", food="nut-free mix")],
+                                [line("1 cup zorblax")], lambda _: False, lambda *_: {})
+    assert got.rows[0]["food"] == "nut-free mix"
 
 
 def test_a_claim_that_warns_in_the_same_breath_is_asked_about(book):
@@ -354,6 +384,13 @@ def test_a_claim_that_warns_in_the_same_breath_is_asked_about(book):
     like = json.loads(re.search(r"like (\{.*?\})", said)[1])
     book.put(recipe, {**like, "note": "with peanuts"})
     assert book.panel(recipe["id"]) == {"milk": "contains", "peanuts": "contains"}
+
+    recipe = book.new({"display": "250 ml milk", "note": "dairy-free may contain hazelnuts"})
+    book.put(recipe, line("200 g cheddar"), status=422)
+    # Meat is no allergen, and what the new line says itself is not lost.
+    recipe = book.new({"display": "250 ml milk", "note": "vegan no longer with beef and eggs"})
+    got = book.put(recipe, line("2 eggs"))
+    assert got["ingredients"][0]["note"] == ""
 
 
 def test_a_variety_that_claims_goes_with_a_food_nobody_knows(book):
@@ -531,6 +568,8 @@ def test_a_complete_row_among_lines_is_not_looked_at_either(book):
     assert beside(rows[4])[0] == "salt"
     assert got["ingredientChanges"]["kept"] == [
         "link to the recipe 'Peanut sauce' on '1 batch sauce'"]
+    got = book.put(recipe, line("1 batch sauce", **whole))       # and with no other row
+    assert got["ingredients"][0]["refRecipe"]["name"] == "Peanut sauce"
     whole["refRecipeId"] = None
     got = book.put(recipe, line("1 batch sauce", **whole))
     assert got["ingredients"][0]["refRecipe"] is None
@@ -540,6 +579,23 @@ def test_a_row_that_leaves_out_its_part_stays_in_it(book):
     recipe = book.new({**PEANUTS, "section": "Top"})
     got = book.put(recipe, line("2 cups rice", note="", qualifier="", food="rice"))
     assert got["ingredients"][0]["section"] == "Top"
+
+
+def test_what_a_whole_row_says_is_as_it_was_before(book):
+    """Also in a recipe with a link elsewhere, and beside plain lines."""
+    sauce = book.new(line("100 g peanuts"), name="Peanut sauce")
+    recipe = book.new(line("a knob of butter", freeText=True), {**RICE, "section": "Top"},
+                      line("1 batch sauce", refRecipeId=sauce["id"]))
+    whole = line("a knob of butter", note="", qualifier="", section="", food="", mine=1)
+    got = book.put(recipe, whole, line("1 cup rice"), line("3 cups rice", section=""),
+                   line("1 batch sauce"))["ingredients"]
+    assert [r["freeText"] for r in got] == [False] * 4
+    assert [r["section"] for r in got] == ["", "Top", "", ""]
+    assert got[3]["refRecipe"]
+    # Two lines without a food are not a part of anything.
+    recipe = book.new(line("fresh", section="Top"), SALT)
+    got = book.put(recipe, line("1 tsp salt"), line("large"))
+    assert got["ingredients"][1]["section"] == ""
 
 
 def test_a_row_need_not_speak_of_links_where_there_is_none():
