@@ -4,6 +4,94 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
+## 1.2.88
+
+Build-only republish; no user-visible change.
+
+## 1.2.87
+
+- **A change made elsewhere right after you open myMeal now shows up.** What the
+  assistant, Home Assistant or another device changed in the first 12 seconds
+  stayed invisible until something else changed or you loaded the page again.
+- Renaming, merging or deleting a food now refreshes the pages that are open
+  elsewhere, so a recipe there gets its new allergen and diet answer. An open
+  recipe follows changes from elsewhere too, unless you are editing it: then it
+  waits until you are done.
+- **A search shows only what you searched for.** When the list was being
+  refreshed as you typed, all recipes could appear under your search.
+
+## 1.2.86
+- **The recipe editor keeps what a line does not say.** When you change a line
+  that the editor shows as one text, its stored food stays: "oat milk" behind
+  "250 ml whole milk", or gluten free pasta behind "200 g dried pasta". The
+  editor used to read the food from the new text alone. It goes only when the
+  line names another food, like olive oil instead of butter, and then the page
+  tells you.
+- **You see it, and one tap takes it out.** Below such a line stands what is
+  kept beside it, and why. "What this contains" reads the line and the note,
+  but not the stored food or variety. If one of those matters for an allergy,
+  write it in the line.
+- **"Dairy-free" does not move from milk to cheddar.** When you write another
+  food in the line or in its Ingredient box, such a note goes, and "What this
+  contains" says milk again. "With peanuts" stays. If the words stand in the
+  line itself, as in "250 ml milk (dairy-free)", they stay, and the page asks
+  under the line whether they are true of the cheddar.
+- What went is named in a message that stays until you close it.
+- **"Tidy up with AI" keeps it too.** It sorts what the line says. A food,
+  variety or note that the line does not say stays with it.
+- "Tidy up with AI" can no longer add "vegan" or "dairy-free" to a line that
+  does not say so, or put a food on the wrong line. It tells you what it left
+  out, and leaves a line as it was when the AI gave no clear answer for it.
+
+## 1.2.85
+
+- **Settings keeps your AI model and server address when you look at another provider.**
+  If you chose another provider under Settings → AI provider and then went back, the
+  Model and address boxes were empty, and **Save** deleted what was saved. An API key for your
+  own server could then be sent to OpenAI. The boxes now show what is saved for the provider
+  you choose. If your AI stopped working after such a Save, enter the model and the address again.
+- **If your own server's address was lost that way, replace that server's API key.** myMeal may
+  have sent the key to OpenAI in the meantime.
+- **Save** stores only what you changed there, so a default model is no longer kept as if you
+  had chosen it. **Find Ollama** picks a model that the server has.
+
+## 1.2.84
+
+- **"What can I cook" reads more of the ways recipes write amounts**, so more
+  recipes count as something you can make:
+  - an amount given twice: "200g/7oz chocolate", "1 cup (90 g/3 oz) oats", "2 x
+    400g/14oz tins". If the two are not the same amount, myMeal says that it
+    cannot tell;
+  - pounds and ounces: "1 lb 2 oz chicken";
+  - a weight beside a number: "2 carrots, about 200g";
+  - a percentage of fat: "beef mince (5% fat)". If what you have says another
+    percentage, or "fat-free", myMeal says that it cannot tell;
+  - more words about preparation: "melted and slightly cooled", "washed and
+    dried", "tails left on".
+- When an amount is given twice, a full pack by either measure is enough: "1 lb
+  (450 g)", "8 oz (227 g)". If the two are further apart than a rounding, the
+  larger one has to be there: 125 g for "4 oz/125g butter". With only the
+  smaller one, myMeal says that it cannot tell.
+- When a recipe gives a weight beside a cup, "1 cup (110 g) oats", that weight is
+  what counts.
+
+## 1.2.83
+- **Changing a recipe through an assistant or Home Assistant no longer loses
+  what stood beside a line.** Every ingredient used to be saved again from its
+  text alone, also the ones nobody touched. A note like "with peanuts", a linked
+  recipe or "oat milk" behind a line that says "milk" was gone, and "What this
+  contains" could go from "contains peanuts" to nothing found. Now it is kept,
+  and the answer says what was kept and what was removed.
+- What was said about one food does not move to another. "Dairy-free" on milk
+  goes when the line becomes cheddar; "with peanuts" stays. The answer names both.
+- When a line cannot be matched with certainty to the one it replaces, nothing
+  is saved, and the answer says what to send instead. Home Assistant's "Update
+  recipe" can send that too: write a line as an object, like
+  `{"display": "1 cup rice", "note": "with peanuts"}`.
+- **If you have changed ingredients that way, please look at those recipes.**
+  Each one keeps its last 20 edits under its version history. Restoring the
+  version from before the change brings the notes and links back.
+
 ## 1.2.82
 
 - **The allergen and diet filter on the Recipes page is much faster after its

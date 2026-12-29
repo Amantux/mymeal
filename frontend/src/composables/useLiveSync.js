@@ -1,4 +1,4 @@
-import { onMounted, onUnmounted } from 'vue'
+import { onMounted, onUnmounted, watch } from 'vue'
 import { api } from '../api'
 import { useUI } from '../stores/ui'
 import { useAuth } from '../stores/auth'
@@ -23,7 +23,9 @@ export function useLiveSync() {
   let timer = null
 
   async function check() {
-    if (document.hidden || !auth.isAuthed) return
+    // The starting value is asked for in a hidden tab too: the page loads its
+    // data there, and what changes before the tab is looked at has to show.
+    if (!auth.isAuthed || (document.hidden && last !== null)) return
     try {
       const { v } = await api.get('/ha/version')
       // First successful read only sets the baseline — the view already loaded
@@ -31,7 +33,9 @@ export function useLiveSync() {
       if (last !== null && v !== last) ui.dataChanged()
       last = v
     } catch {
-      // Best-effort: a transient failure just means no signal this tick.
+      // Best-effort: a transient failure just means no signal this tick. Without
+      // a starting value the next answer counts as a change.
+      last ??= ''
     }
   }
 
@@ -39,6 +43,10 @@ export function useLiveSync() {
   const onVisible = () => {
     if (!document.hidden) check()
   }
+
+  // As soon as somebody is signed in, which is before the first page loads its
+  // data. The app itself is mounted earlier than that.
+  watch(() => auth.isAuthed, (is) => is && check(), { flush: 'sync' })
 
   onMounted(() => {
     check()

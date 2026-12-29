@@ -1,7 +1,7 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import {
-  amountOf, besideLine, ingredientToRow, isFilled, isRewritten, parsedRows, readRows,
-  readingOf, rowToDisplay, rowToPayload, settleRows, tidiedRow,
+  amountOf, besideLine, claimInLine, droppedFrom, ingredientToRow, isFilled, isRewritten, parsedRows, readRows,
+  readingOf, rowToDisplay, rowToPayload, settleRows, tidiedRow, tidiedRows,
 } from '../ingredientEdit'
 
 // Regression guard for the edit round-trip. The editor rebuilds every
@@ -259,7 +259,7 @@ describe('a line that cannot be split', () => {
   const parse = async (lines) => lines.map((display) => ({ display, quantity: 3, unit: '', food: 'spring onions', note: '' }))
 
   it('is read again once its text is edited', async () => {
-    const row = { ...ingredientToRow(onions), display: '3 spring onions' }
+    const row = { ...ingredientToRow({ ...onions, display: 'onions, 2 large', food: 'onion' }), display: '3 spring onions' }
     expect(isRewritten(row)).toBe(true)
     const [settled] = await settleRows([row], parse)
     expect(rowToPayload(settled, 0)).toMatchObject(
@@ -267,7 +267,7 @@ describe('a line that cannot be split', () => {
   })
 
   it('never sends the old amount or food beside new text', async () => {
-    const row = { ...ingredientToRow(onions), display: '3 leeks' }
+    const row = { ...ingredientToRow({ ...onions, display: 'onions, 2 large', food: 'onion' }), display: '3 leeks' }
     const [kept] = await settleRows([row], async () => { throw new Error('offline') })
     expect(rowToPayload(kept, 0)).toMatchObject({ display: '3 leeks', quantity: 0, unit: '', food: '' })
   })
@@ -275,12 +275,153 @@ describe('a line that cannot be split', () => {
   it('keeps the variety and note its text does not say', async () => {
     const row = ingredientToRow({ display: '200 g cheddar', quantity: 200, unit: 'g',
                                   food: 'cheddar', qualifier: 'vegan', note: 'grated' })
-    expect(besideLine(row)).toBe('vegan, grated')
+    expect(besideLine(row).map((b) => b.text)).toEqual(['vegan', 'grated'])
     const rewritten = { ...row, display: '250 g cheddar' }
     expect(rowToPayload(rewritten, 0)).toMatchObject({ qualifier: 'vegan', note: 'grated' })
     const [settled] = await settleRows([rewritten], async (lines) => lines.map(
       (display) => ({ display, quantity: 250, unit: 'g', food: 'cheddar', note: '' })))
     expect(rowToPayload(settled, 0)).toMatchObject({ quantity: 250, qualifier: 'vegan', note: 'grated' })
+  })
+
+  // --- what the line does not say (#137) ---
+  const oat = { display: '250 ml whole milk', quantity: 250, unit: 'ml', food: 'oat milk', note: 'with almonds' }
+  const reads = (food, more) => async (lines) => lines.map(
+    (display) => ({ display, quantity: 300, unit: 'ml', food, note: '', ...more }))
+
+  it.each([
+    ['a food', oat, '300 ml whole milk', reads('whole milk'), { food: 'oat milk', note: 'with almonds' }],
+    ['a food that nobody could judge', oat, '300 ml skimmed milk', async () => { throw new Error('offline') },
+      { food: 'oat milk', note: 'with almonds' }],
+    ['a variety with a word in common', { display: '250 ml milk (3.5% fat)', quantity: 250, unit: 'ml', food: 'milk', qualifier: 'fat free' },
+      '300 ml milk (3.5% fat)', reads('milk (3.5% fat)'), { food: 'milk', qualifier: 'fat free' }],
+    ['a note with a word in common', { display: '1 cup rice and rice', quantity: 1, unit: 'cup', food: 'rice', note: 'with rice and peanuts' },
+      '2 cups rice and rice', reads('rice and rice'), { note: 'with rice and peanuts' }],
+  ])('keeps %s when the line is edited', async (_, ing, display, parse, expected) => {
+    const [settled] = await settleRows([{ ...ingredientToRow(ing), display }], parse)
+    expect(rowToPayload(settled, 0)).toMatchObject({ display, ...expected })
+    expect(droppedFrom([settled])).toBe('')
+  })
+
+  it('asks about the food with the line and food from before', async () => {
+    const parse = vi.fn(reads('whole milk'))
+    await settleRows([{ ...ingredientToRow(oat), display: '300 ml whole milk' }], parse)
+    expect(parse).toHaveBeenCalledWith(['300 ml whole milk'], [{ display: '250 ml whole milk', food: 'oat milk', qualifier: '', note: 'with almonds' }])
+  })
+
+  it('lets the food and variety go when the line names another food, and says so', async () => {
+    const row = { ...ingredientToRow({ ...oat, qualifier: 'barista' }), display: '2 tbsp olive oil' }
+    const [settled] = await settleRows([row], reads('olive oil', {
+      stays: { food: '', qualifier: '', note: 'with almonds' }, gone: ['oat milk', 'barista'] }))
+    expect(rowToPayload(settled, 0)).toMatchObject({ food: 'olive oil', qualifier: '', note: 'with almonds' })
+    expect(droppedFrom([settled])).toBe('“oat milk” and “barista” went, because the line now says “2 tbsp olive oil”.')
+  })
+
+  it('asks about a changed food only when something was said of the old one, and keeps the rows if that fails', async () => {
+    const milk = ingredientToRow({ display: '250 ml milk', quantity: 250, unit: 'ml', food: 'milk', note: 'dairy-free' })
+    const plain = ingredientToRow({ display: '1 cup rice', quantity: 1, unit: 'cup', food: 'rice' })
+    const rows = [{ ...milk, food: 'cheddar' }, { ...plain, food: 'oats' }]
+    const asked = []
+    expect(await settleRows(rows, async (lines) => { asked.push(...lines); throw new Error('offline') })).toEqual(rows)
+    expect(asked).toEqual(['250 ml cheddar'])
+  })
+
+  it('tidies only rows with a line of their own, and leaves what got no food', async () => {
+    const eggs = ingredientToRow({ display: '2 eggs', quantity: 2, food: 'egg' })
+    const prose = ingredientToRow({ display: 'a knob of butter', freeText: true })
+    const linked = ingredientToRow({ display: '1 batch sauce', quantity: 1, unit: 'batch', refRecipe: { id: 's', name: 'sauce' } })
+    const blank = { ...eggs, loaded: null, quantity: '', food: '' }
+    const told = { ...ingredientToRow({ display: '1 lemon', quantity: 1, food: 'lemon' }), dropped: ['lime'] }
+    const asked = []
+    const { rows, count, said } = await tidiedRows([prose, linked, blank, eggs, told], async (lines) => {
+      asked.push(...lines)
+      return [{ line: 0, food: 'hen egg', quantity: 2 }, { line: 1, food: ' ' }]
+    })
+    expect(asked).toEqual(['2 eggs', '1 lemon'])
+    expect(rows.map((r) => r.food || r.display)).toEqual(['a knob of butter', 'sauce', '', 'hen egg', 'lemon'])
+    expect([count, droppedFrom(rows)]).toEqual([1, ''])
+    expect(said).toContain('1 line was left as before')
+    expect(await tidiedRows([prose], () => { throw new Error('nothing to ask') })).toBe(null)
+  })
+
+  it('names a claim in a food that it left out, and does not call it no clear answer', async () => {
+    const eggs = ingredientToRow({ display: '2 eggs', quantity: 2, food: 'egg' })
+    const { rows, count, said } = await tidiedRows([eggs],
+      async () => [{ line: 0, food: '', invented: ['vegan egg'] }])
+    expect([rows[0].food, count]).toEqual(['egg', 0])
+    expect(said).toBe('The AI added “vegan egg” for “2 eggs”. The line doesn\'t say that, so it was left out.')
+  })
+
+  it.each([
+    ['250 ml milk (dairy-free)', 'milk', 'cheddar', 'dairy-free'],
+    ['250 ml milk, without nuts or soy, warm', 'milk', 'cheddar', 'without nuts or soy'],
+    ['250 ml milk (vegan)', 'milk', 'milk', ''],                 // the same food
+    ['250 ml milk (vegan)', 'milk', '', ''],
+    ['250 ml milk', 'milk', 'vegan cheddar', ''],                // said of the new one
+    ['250 ml milk (not vegan)', 'milk', 'cheddar', ''],
+    ['2 eggs (organic free-range)', 'eggs', 'duck eggs', ''],
+  ])('knows what “%s” still claims when “%s” becomes “%s”', (display, food, now, claim) => {
+    const row = ingredientToRow({ display, quantity: parseFloat(display), unit: display.includes('ml') ? 'ml' : '', food })
+    expect(row.asWritten).toBeFalsy()
+    expect(claimInLine({ ...row, food: now })).toBe(claim)
+  })
+
+  it('does not ask about a note that goes by itself, or about a line kept as text', () => {
+    const row = ingredientToRow({ display: '250 ml milk, dairy-free', quantity: 250, unit: 'ml', food: 'milk', note: 'dairy-free' })
+    expect(claimInLine({ ...row, food: 'cheddar' })).toBe('')
+    expect(claimInLine({ ...row, asWritten: true, display: 'vegan', food: 'x' })).toBe('')
+  })
+
+  it('does not put back what went because the new line looks like it', async () => {
+    const row = { ...ingredientToRow({ ...oat, note: 'dairy-free' }), display: '200 g cheddar (dairy-free)' }
+    const [settled] = await settleRows([row], reads('cheddar', {
+      stays: { food: '', qualifier: '', note: '' }, gone: ['oat milk', 'dairy-free'] }))
+    expect(settled.note).toBe('')
+  })
+
+  it('takes out what somebody took out, and nothing else', async () => {
+    const row = ingredientToRow({ ...oat, qualifier: 'barista' })
+    expect(besideLine({ ...row, out: ['food'] })).toEqual([
+      { field: 'food', text: 'oat milk', out: true }, { field: 'qualifier', text: 'barista', out: false },
+      { field: 'note', text: 'with almonds', out: false }])
+    // Its food is the line's own then.
+    const [plain] = await settleRows([{ ...row, out: ['food'] }], reads('whole milk'))
+    expect(rowToPayload(plain, 0)).toMatchObject({ food: 'whole milk', qualifier: 'barista', note: 'with almonds' })
+    const asked = () => { throw new Error('not asked') }
+    const [bare] = await settleRows([{ ...row, out: ['qualifier', 'note'] }], asked)
+    expect(rowToPayload(bare, 0)).toMatchObject({ quantity: 250, food: 'oat milk', qualifier: '', note: '' })
+    const [both] = await settleRows([{ ...row, display: '1 l whole milk', out: ['qualifier', 'note'] }], reads('whole milk'))
+    expect(rowToPayload(both, 0)).toMatchObject({ food: 'oat milk', qualifier: '', note: '' })
+    const offline = await settleRows([{ ...row, out: ['food'] }], async () => { throw new Error('offline') })
+    expect(rowToPayload(offline[0], 0)).toMatchObject({ food: '', qualifier: 'barista' })
+    expect(readingOf({ ...row, out: ['food', 'qualifier'] })).toBe('')
+    expect(readingOf({ ...row, out: ['qualifier'] })).toBe('250 ml oat milk')
+  })
+
+  it('shows only what adds a word that says something', () => {
+    const row = ingredientToRow({ display: 'butter, 1 cup', quantity: 1, unit: 'cup', food: 'the butter', note: 'vegan' })
+    expect(besideLine(row).map((b) => b.text)).toEqual(['vegan'])
+  })
+
+  it('never calls a linked recipe the food its line does not say', () => {
+    const row = ingredientToRow({ display: 'some sauce for it', refRecipe: { id: 's', name: 'Peanut mix' } })
+    expect(besideLine(row)).toEqual([])
+  })
+
+  it('keeps through Tidy what the model was not shown', () => {
+    const tidied = (ing, proposed) => rowToPayload(tidiedRow(ingredientToRow(ing), proposed), 0)
+    const milk = { quantity: 2, unit: 'cup', food: 'milk', note: '', qualifier: 'whole' }
+    expect(tidied({ display: '2 cups milk', quantity: 2, unit: 'cup', food: 'oat milk' }, milk))
+      .toMatchObject({ display: '2 cups milk', food: 'oat milk', qualifier: '' })
+    expect(tidied({ display: '1 cup butter', quantity: 1, unit: 'cup', food: 'butter', qualifier: 'vegan' },
+      { quantity: 1, unit: 'cup', food: 'butter', qualifier: '', note: '' }))
+      .toMatchObject({ food: 'butter', qualifier: 'vegan' })
+    // (Not twice, when the model guessed the same.)
+    expect(tidied({ display: '1 cup butter', quantity: 1, unit: 'cup', food: 'butter', note: 'cold' },
+      { quantity: 1, unit: 'cup', food: 'butter', note: 'cold, cubed' })).toMatchObject({ note: 'cold, cubed' })
+    // What the line says is the model's to sort.
+    expect(tidied({ display: '2 cups whole milk', quantity: 2, unit: 'cup', food: 'whole milk' }, milk))
+      .toMatchObject({ food: 'milk', qualifier: 'whole' })
+    expect(tidiedRow({ ...ingredientToRow(oat), out: ['food', 'note'] }, milk)).toMatchObject({ food: 'milk', note: '' })
   })
 
   it('leaves the rows nobody rewrote alone', async () => {

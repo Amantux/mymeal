@@ -777,6 +777,17 @@ def test_json_nested_too_deep_to_parse_is_not_an_edibl_endpoint(
     assert suggest.get_json()["ediblAvailable"] is False
 
 
+def test_json_nested_past_the_client_bound_is_not_an_edibl_endpoint(edibl):
+    """A body the decoder ACCEPTS but Edibl would never send is refused by the
+    client's own bound; the verdict must not depend on the interpreter's
+    recursion limit."""
+    edibl(raw=b'{"items":' + b"[" * 500 + b"]" * 500 + b"}")
+
+    got = EdiblClient("http://edibl:8080", "t").get_stock()
+
+    assert (got["ok"], got["reachable"], got["items"]) == (False, False, [])
+
+
 @pytest.mark.parametrize("body", [b"null", b"{}", b'{"total": 0}',
                                   b'{"items": []}', b"[]", b"0", b'""'])
 def test_an_empty_body_is_an_empty_pantry_as_it_always_was(edibl, body):

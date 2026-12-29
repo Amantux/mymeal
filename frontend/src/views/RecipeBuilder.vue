@@ -13,7 +13,7 @@ import { useUI } from '../stores/ui'
 // drifted — it dropped `qualifier` and `section` — which is the drift the
 // module exists to prevent.
 import {
-  isFilled, parsedRows, rowToDisplay, rowToPayload, settleRows, tidiedRow,
+  droppedFrom, isFilled, parsedRows, rowToPayload, settleRows, tidiedRows,
 } from '../utils/ingredientEdit'
 import IngredientRows from '../components/IngredientRows.vue'
 import StepRows from '../components/StepRows.vue'
@@ -52,7 +52,7 @@ const structuring = ref(false)
 const saving = ref(false)
 
 const filledRows = () => ingredients.value.filter(isFilled)
-const parseLines = async (lines) => (await api.post('/recipes/parse', { lines })).ingredients
+const parseLines = async (lines, was) => (await api.post('/recipes/parse', { lines, was })).ingredients
 
 async function draft() {
   if (!idea.value.trim() || drafting.value) return
@@ -82,29 +82,16 @@ async function draft() {
 }
 
 async function structure() {
-  // Free-text rows are held out and spliced back untouched: restructuring them
-  // is exactly what their author opted out of, and this replaces the whole list.
-  // Component rows are held out for a harder reason: the rebuilt row carries no
-  // refRecipeId, so passing one through here UNLINKS the sub-recipe and turns it
-  // into a plain food. That predates this change, but it is the same bug class
-  // and these are the lines that decide it.
-  const src = filledRows()
-  const pairs = src
-    .map((r, idx) => ({ r, idx, line: rowToDisplay(r) }))
-    .filter((p) => !p.r.freeText && !p.r.refRecipeId && p.line)
-  if (!pairs.length || structuring.value) return
+  if (structuring.value) return
   structuring.value = true
   try {
-    const res = await api.post('/ai/parse-ingredients', { lines: pairs.map((p) => p.line) })
-    const out = src.slice()
-    res.ingredients.forEach((r, k) => {
-      // See the note in RecipeDetail.tidyIngredients: the reply is not
-      // guaranteed to be 1:1 with the lines we sent.
-      if (!pairs[k]) return
-      out[pairs[k].idx] = tidiedRow(pairs[k].r, r)
-    })
-    ingredients.value = out
-    ui.toast(`Structured ${res.ingredients.length} ingredient${res.ingredients.length === 1 ? '' : 's'}`)
+    // Settled first: a line edited into another food must not get its old one back.
+    const src = await settleRows(filledRows(), parseLines)
+    const tidy = await tidiedRows(src, async (lines) => (
+      await api.post('/ai/parse-ingredients', { lines })).ingredients)
+    if (!tidy) return
+    ingredients.value = tidy.rows
+    ui.done(`Structured ${tidy.count} ingredient${tidy.count === 1 ? '' : 's'}`, droppedFrom(src), tidy.said)
   } catch (e) {
     ui.error(e.message)
   } finally {
@@ -134,7 +121,7 @@ async function save() {
         .map((s, position) => ({ ...s, position })),
       tags: form.value.tags.split(',').map((t) => t.trim()).filter(Boolean),
     })
-    ui.toast('Recipe created')
+    ui.done('Recipe created', droppedFrom(rows))
     router.push(`/recipes/${r.id}`)
   } catch (e) {
     ui.error(e.message)

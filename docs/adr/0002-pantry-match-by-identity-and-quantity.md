@@ -84,8 +84,14 @@ everything for all of it, and both flatter:
 | the same, each with its FoodCore food | 8 | 0 | 12 |
 | named by brand, `brand` left blank, no food chosen | 0 | 0 | **0** |
 
+- *Twelve more* (75 lines, `tests/fixtures/pantry_recipes_measures.py`), written
+  the way American sites and British magazines do and committed before the rules
+  for two measures, fat and preparation. They went from 1 to **10**, in all of
+  the first four kitchens. The list of preparation clauses was written with
+  these lines in sight, so that figure flatters too.
+
 With any one line's lot cut below what the line needs, its recipe
-is makeable in none of the first four kitchens: 101 and 186 cuts, 0 wrong. One line nobody
+is makeable in none of the first four kitchens: 101, 186 and 75 cuts, 0 wrong. One line nobody
 can read withholds a whole recipe, so this is the number to watch, not a rate
 per line. A test pins all of it.
 
@@ -106,7 +112,18 @@ gets. Here both sides go through one function that drops words of strength,
 grade and plain colour, from closed lists kept *per food*: white sugar is sugar,
 white chocolate is not chocolate. Sweetened, smoked, vegan, reduced-fat and
 flavoured are on none of them. Milk's fat content is dropped only until a line
-names one: "whole milk" is not proved by skimmed.
+names one: "whole milk" is not proved by skimmed. A percentage of fat is dropped
+from the line too, and a lot that gives another percentage is not judged;
+"fat-free" is 0%. Nor is a lot with any other figure on it: "20% beef mince"
+may mean its fat. A line that gives none is not proved by a lot that says "fat"
+either, but for milk: any milk is milk, 3% or more is whole milk, and 1.5 to 2%
+is semi-skimmed.
+
+**What is done to the food may take several words** ("rinsed until the water runs
+clear"). Those are whole clauses from a closed list, between commas, brackets or
+"and", and every word of each is written there. So nothing can hide in one:
+"mixed with 2 tbsp cream" is not on it, and neither is any word that decides who
+may eat something. A test puts thirteen such words in every place of ten lines.
 
 **The brand comes off, and nothing else that looks like one.** Exactly the
 product's own `brand`, as whole words, once. Not when nothing would be left
@@ -205,15 +222,27 @@ dusting) 1 g flour".
 
 What follows from it:
 
-- *One amount.* A line with a second one ("1 lb 4 oz", "3 eggs, plus 1 for egg
-  wash") is `unknown`; they are never added up. A bracket or an "or" that says
+- *One amount.* A line with a second one ("1 cup plus 2 tbsp", "3 eggs, plus 1
+  for egg wash") is `unknown`; they are never added up, except pounds and ounces
+  ("1 lb 4 oz"). A bracket or an "or" that says
   the first amount again is not a second one: "1 cup butter (2 sticks)", "1 lb
   beef, or 450 g". Where the two can be compared they must agree to within 15%
   (the rounding conversions are printed with), or, a weight beside a volume, be
-  a density some food could have. **The leading amount is always the one
-  compared**; the restatement is only ever checked against it, never used. "1 lb
-  beef (450 g)" needs 454 g. Behind a bare number a bracket is a pack size or
-  more of the food ("1 (dozen) eggs") and is not allowed.
+  a density some food could have. **Up to 6% apart, the smaller is compared**:
+  that is only how conversions are printed, and a full pack by either measure
+  has to do for "8 oz (227 g)", "1 oz (30 g)" and "1 cup (250 ml)". **Further
+  apart, a lot has to cover the larger to be enough**: 125 g for "4 oz/125g
+  butter". One that covers only the smaller is `unknown`, not short: the 25 g
+  pack for "25 g/1 oz" is what that line means. (A pint
+  is 473 ml or 568; the millilitres beside it may say either.)
+- *A weight beside a cup is what that cook's cup weighs*, and is used instead of
+  FoodCore's: "1 cup (110 g) oats" needs 110 g. It has to be between 0.85 and 1.3
+  times FoodCore's, where there is one, or the line is `unknown`. (Usual weights
+  of a cup of 26 such foods ran from 0.87 to 1.11 of it.) A spoonful of a
+  seasoning keeps the bound below: kosher salt weighs half of table salt.
+- *A weight beside a bare number* ("2 carrots, about 200g") is a pack size, as in
+  the next point. Anything else in brackets there ("1 (dozen) eggs") is not
+  allowed.
 - *The size of a pack is the amount.* A can has no size of its own, so a weight
   or volume beside one is not the amount again, it is the only amount there is.
   "1 (28 oz) can tomatoes" asks for 28 oz, "2 x 400g tins" for 800 g, and a lot

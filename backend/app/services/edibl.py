@@ -42,13 +42,13 @@ _STOCK_MAX_ROWS = 5000
 #: Edibl's own column is 255 wide; anything longer is not a brand.
 _BRAND_LEN = 255
 _STOCK_MAX_BYTES = 32 * 1024 * 1024
-#: How deep a parsed body may nest and still be Edibl's. Its own bodies nest a
-#: handful of levels (root -> items -> row -> product -> its fields); this is
-#: an order of magnitude past the deepest one Edibl sends. Past it the body is
-#: not Edibl's — the verdict a RecursionError gives on interpreters whose json
-#: scanner counts nesting against the recursion limit, stated here so the
-#: verdict does not depend on which interpreter runs the app.
-_MAX_JSON_DEPTH = 64
+#: The deepest a body may nest and still be Edibl's answer. A real response is
+#: a handful of levels (``{"items": [{"product": {...}}]}``); one nested
+#: thousands deep is a decoder bomb, not a stock list. Whether the
+#: interpreter's ``json`` module happens to raise on it is not something the
+#: answer may depend on — CPython's C scanner parses 5,000 levels happily, so
+#: the client sets its own bound and refuses past it.
+_MAX_NESTING = 64
 
 #: The quantity kinds Edibl defines (its ADR-0002). Anything else is not one.
 _QUANTITY_KINDS = frozenset({"exact", "estimated", "approximate", "presence",
@@ -80,27 +80,25 @@ def _unusable(reason: str) -> dict:
             "unusable": True, "error": reason}
 
 
-def _nests_too_deep(value) -> bool:
-    """True when a parsed body nests past ``_MAX_JSON_DEPTH``.
+def _not_edibl() -> dict:
+    """A 200 whose body is not an Edibl answer — not JSON, or JSON nested past
+    anything Edibl sends. Classified "unreachable": the URL points at something
+    that isn't Edibl, which is not Edibl telling us anything."""
+    return {"ok": False, "configured": True, "reachable": False,
+            "error": "not an Edibl endpoint (non-JSON response)"}
 
-    Measured with an explicit stack, not recursion: a recursive walk would
-    raise RecursionError on the very bodies this rejects (recipe_parse's
-    block flattener made that mistake and was rewritten the same way). Only
-    containers are pushed, and the walk stops at the first level past the cap.
-    """
+
+def _nests_deeper_than(value, limit: int) -> bool:
+    """Does `value` nest more than `limit` levels? Walked with an explicit
+    stack, never recursion: the body that gets here is one that is too deep."""
     stack = [(value, 1)]
     while stack:
         node, depth = stack.pop()
-        if depth > _MAX_JSON_DEPTH:
+        if depth > limit:
             return True
-        if isinstance(node, dict):
-            children = node.values()
-        elif isinstance(node, list):
-            children = node
-        else:
-            continue
-        stack.extend((child, depth + 1) for child in children
-                     if isinstance(child, (dict, list)))
+        children = (node.values() if isinstance(node, dict)
+                    else node if isinstance(node, list) else ())
+        stack.extend((child, depth + 1) for child in children)
     return False
 
 
@@ -212,18 +210,16 @@ class EdiblClient:
                 # raise at the caller. JSON nested past the interpreter's
                 # recursion limit is not something Edibl sends either.
                 logger.warning("edibl returned non-JSON from %s", r.request.url)
-                return {"ok": False, "configured": True, "reachable": False,
-                        "error": "not an Edibl endpoint (non-JSON response)"}
-            if _nests_too_deep(data):
-                # Parsed, but nested past anything Edibl sends: not Edibl's
-                # either. On an interpreter whose json scanner counts nesting
-                # against the recursion limit this same body raised
-                # RecursionError above; the verdict is the same, and no longer
-                # depends on which interpreter runs the app.
-                logger.warning("edibl returned a body nested too deep to be "
-                               "its own from %s", r.request.url)
-                return {"ok": False, "configured": True, "reachable": False,
-                        "error": "not an Edibl endpoint (non-JSON response)"}
+                return _not_edibl()
+            if _nests_deeper_than(data, _MAX_NESTING):
+                # JSON, but nested past anything Edibl sends — and whether the
+                # decoder raises on such a body is a property of the interpreter
+                # (CPython 3.12 parses 5,000 levels of arrays without complaint).
+                # Refuse on this client's own bound so the classification does
+                # not depend on which build is running.
+                logger.warning("edibl returned a body nested too deeply from %s",
+                               r.request.url)
+                return _not_edibl()
             return {"ok": True, "configured": True, "reachable": True, "data": data}
         except httpx.HTTPStatusError as exc:
             logger.warning("edibl request -> HTTP %s", exc.response.status_code)
