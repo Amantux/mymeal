@@ -18,7 +18,6 @@ Precedence (per field): non-empty DB override  >  env / add-on default.
 """
 from __future__ import annotations
 
-import hashlib
 import logging
 import os
 from types import SimpleNamespace
@@ -101,19 +100,20 @@ def withheld_text(key_server: str, server: str) -> str:
 
 
 def _mark(key: str) -> str:
-    return hashlib.sha256(key.encode()).hexdigest()[:16]
+    """Enough to tell that a key was replaced. It is kept in the same table as the key."""
+    return key[-6:]
 
 
 def _save_key(gid, name: str, key: str, eff) -> None:
     _set(gid, name, key)
     _set(gid, f"{name}_server",
-         f"{_mark(key)} {server_of(eff) or UNKNOWN_SERVER}" if key else "")
+         f"{server_of(eff) or UNKNOWN_SERVER}\n{_mark(key)}" if key else "")
 
 
 def _key_server(over: dict, name: str) -> str:
     """The server a saved key is for, or "" when that is not known: also for a key that an
     earlier version (after a downgrade) put in the place of the one we noted it for."""
-    mark, _, server = over.get(f"{name}_server", "").partition(" ")
+    server, _, mark = over.get(f"{name}_server", "").partition("\n")
     return server if mark == _mark(over.get(name, "")) else ""
 
 

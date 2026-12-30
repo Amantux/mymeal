@@ -59,7 +59,10 @@ def discover_ollama_endpoint():
 
 
 def _no_provider(exc) -> str:
-    return str(exc) if isinstance(exc, KeyElsewhere) else "no AI provider is configured"
+    if isinstance(exc, KeyElsewhere):
+        return ("the saved AI key is for another server; enter this server's key in "
+                "Settings → AI provider")
+    return "no AI provider is configured"
 
 
 @bp.get("/ai/providers")

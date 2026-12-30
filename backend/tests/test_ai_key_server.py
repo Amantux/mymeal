@@ -219,7 +219,7 @@ def test_the_app_says_why_ai_stopped(auth_client, ctx, gid):
     assert auth_client.get("/api/v1/ai/status").get_json() == {
         "enabled": False, "provider": "openai", "keyElsewhere": True}
     r = auth_client.post("/api/v1/ai/generate", json={"prompt": "soup"})
-    assert r.status_code == 503 and "is for https://api.openai.com" in r.get_json()["error"]
+    assert r.status_code == 503 and "for another server" in r.get_json()["error"]
     pc.set_overrides(gid, provider="")
     assert auth_client.get("/api/v1/ai/status").get_json()["keyElsewhere"] is False
 
@@ -238,10 +238,10 @@ def test_ollama_does_not_call_an_unsent_key_rejected(ctx, gid):
 def test_settings_says_which_server_a_key_is_for_and_never_the_key(auth_client, ctx):
     url = "http://me:hidden@192.168.1.20:4000/v1"
     auth_client.put("/api/v1/ai/settings", json={
-        "provider": "openai", "baseUrl": url, "apiKey": "k-secret"})
+        "provider": "openai", "baseUrl": url, "apiKey": "k-secret with a space"})
     r = auth_client.put("/api/v1/ai/settings", json={"provider": "openai", "baseUrl": B})
     got = r.get_json()["connections"]["openai"]
-    assert got["keyServers"] == ["http://192.168.1.20:4000"]
+    assert got["keyServers"] == ["http://192.168.1.20:4000"] and " space" not in r.text
     assert got["defaultServer"] == OPENAI
     assert got["apiKeySet"] is True         # still saved, and can be cleared
     assert "k-secret" not in r.text and "hidden" not in r.text
