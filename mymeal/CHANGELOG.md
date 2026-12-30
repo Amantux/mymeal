@@ -11,13 +11,17 @@ whether to hit Update — not for developers reading a diff.
   recipe states itself is used before one worked out by myMeal.
 - **Spices show their weight too**, and so do varieties of a food myMeal already
   knows, like Ceylon cinnamon and dark molasses. Small weights have a decimal.
-  Kosher, coarse and flaky salt stay without one: it depends on the brand. So
-  does a line that names a weight myMeal can't read for certain.
-- **A weight nobody knows is looked up when you turn on Weights.** myMeal asks
-  Edibl, which searches the web with the AI provider you set up there; that can
-  cost a little. Each find is shown with the page it came from, and is used once
-  you press "Use it". What Edibl can't find or isn't sure of is left out, and isn't searched for again
-  for a month unless you press "Search again".
+  A line that names a weight myMeal can't read for certain gets none.
+- **AI looks up the weights nobody knows, and shows its source.** With Claude or
+  OpenAI as your AI provider, turning on Weights searches the web for each food
+  without one: eggs, garlic cloves and kosher salt too. Without them it asks
+  Edibl. Searches can cost a little.
+- **You approve or reject each find.** It comes with a link to its page.
+  Approved, it is your standard weight for that food in every recipe, and the
+  link stays beside it. Rejected, it isn't used or suggested again. A food
+  without an answer is searched for again after a month, or when you press
+  "Search again". Settings, Learned weights lists them all.
+  Weights found while importing a recipe now wait for your approval too.
 
 ## 1.2.88
 

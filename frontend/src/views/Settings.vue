@@ -186,16 +186,20 @@ async function loadConversions() {
 }
 onMounted(loadConversions)
 
-async function confirmConversion(row) {
+const measureOf = (c) => (c.unit === 'item' ? `1 ${c.foodTerm}` : `1 ${c.unit} of ${c.foodTerm}`)
+
+async function decideConversion(row, status) {
   conversionsBusy.value = row.id
   try {
-    Object.assign(row, await api.put(`/conversions/${row.id}`, { status: 'confirmed' }))
-    ui.toast(`Using ${row.gramsPerUnit} g per ${row.unit} of ${row.foodTerm}`)
+    Object.assign(row, await api.put(`/conversions/${row.id}`, { status }))
+    await loadConversions()     // a cup rejected takes the spoon with it
+    ui.toast(status === 'confirmed' ? `Every recipe now uses ${row.gramsPerUnit} g for ${measureOf(row)}`
+      : `Rejected. ${measureOf(row)} has no weight now`)
   } catch (e) { ui.error(e.message) } finally { conversionsBusy.value = '' }
 }
 
 async function forgetConversion(row) {
-  if (!confirm(`Forget "1 ${row.unit} of ${row.foodTerm} = ${row.gramsPerUnit} g"? `
+  if (!confirm(`Forget "${measureOf(row)} = ${row.gramsPerUnit} g"? `
     + 'Weights using it stop showing, and the next import that needs it looks it up again.')) return
   conversionsBusy.value = row.id
   try {
@@ -820,16 +824,18 @@ async function findOllama() {
     </p>
     <ul v-else class="conv">
       <li v-for="c in conversions" :key="c.id" :class="{ pending: c.status === 'pending' }">
-        <span class="what">1 {{ c.unit }} of {{ c.foodTerm }}</span>
+        <span class="what">{{ measureOf(c) }}</span>
         <span class="tnum weight">{{ c.gramsPerUnit }} g</span>
         <span class="prov">
           <a v-if="c.sourceUrl" :href="c.sourceUrl" target="_blank" rel="noopener noreferrer">found on the web ↗</a>
           <span v-else class="muted">{{ c.source === 'user' ? 'you set this' : c.source === 'edibl' ? 'from Edibl' : 'found on the web' }}</span>
-          <span v-if="c.status === 'pending'" class="badge">not used yet</span>
+          <span v-if="c.status !== 'confirmed'" class="badge">{{ c.status === 'rejected' ? 'rejected' : 'not used yet' }}</span>
         </span>
         <span class="acts">
-          <button v-if="c.status === 'pending'" type="button" class="secondary"
-            :disabled="conversionsBusy === c.id" @click="confirmConversion(c)">Use it</button>
+          <button v-if="c.status !== 'confirmed'" type="button" class="secondary"
+            :disabled="conversionsBusy === c.id" @click="decideConversion(c, 'confirmed')">Approve</button>
+          <button v-if="c.status !== 'rejected'" type="button" class="secondary"
+            :disabled="conversionsBusy === c.id" @click="decideConversion(c, 'rejected')">Reject</button>
           <button type="button" class="secondary" :disabled="conversionsBusy === c.id"
             @click="forgetConversion(c)">Forget</button>
         </span>

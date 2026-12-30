@@ -194,6 +194,7 @@ function splitOne(ing) {
   const extra = {
     alt: first && ing.altText === ing.weightText ? '' : ing.altText || '',
     optional: !!ing.optional,
+    source: (first && ing.weightSource) || '',
     amount: first ? ing.weightText : ing.unmeasured ? '—' : amountOf(ing),
   }
   if (first && ing.weightMeasure) weight = `(${ing.weightMeasure})`
@@ -316,35 +317,36 @@ watch(viewServings, refreshView)
 const finding = ref('')       // the food being looked up now
 const findNote = ref('')      // why some are still missing
 const using = ref('')
-const nowhere = ref([])       // looked for, and nobody knows
+const nowhere = ref([])       // {id, name} of lines looked for, and nobody knows
 let left = false
 onBeforeUnmount(() => { left = true })
 const FIND_NOTES = {
-  no_search: 'Some weights are missing, and myMeal can’t search for them. Connect Edibl in '
-    + 'Settings, with an AI provider set up in Edibl.',
+  no_search: 'Some weights are missing, and myMeal can’t search for them. In Settings, choose '
+    + 'Claude or OpenAI as the AI provider, or connect Edibl.',
   busy: 'Edibl is busy with other lookups. Turn Weights off and on in a minute to go on.',
-  failed: 'Edibl couldn’t search. Check its connection in Settings and the AI provider in Edibl, '
-    + 'then turn Weights off and on.',
+  failed: 'The search didn’t work. Check the AI provider in Settings, then turn Weights off '
+    + 'and on.',
 }
 const foundWeights = computed(() => !useWeight.value ? [] : [...new Map(
   plainIngredients.value.filter((i) => i.weightFound)
     .map((i) => [i.weightFound.id, i.weightFound])).values()])
 const siteOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, '') } catch { return '' } }
 
-async function findWeights(again = false) {
+async function findWeights(only = null) {
   if (finding.value) return
   findNote.value = ''
-  nowhere.value = []
+  nowhere.value = only ? nowhere.value.filter((n) => n.id !== only) : []
   const id = recipe.value?.id
   const here = () => !left && useWeight.value && recipe.value?.id === id && !editing.value
-  const missing = (scaled.value || []).filter((i) => i.weightMissing && !i.weightFound)
+  const missing = (scaled.value || []).filter((i) => i.weightMissing && !i.weightFound
+    && (!only || i.id === only))
   try {
     for (const ing of missing) {
       if (!here()) return
       finding.value = ing.restText || ing.display
-      const got = await api.post(`/recipes/${id}/weights`, { ingredientId: ing.id, ...(again && { again }) })
+      const got = await api.post(`/recipes/${id}/weights`, { ingredientId: ing.id, ...(only && { again: true }) })
       if (got.found) { if (here()) await refreshView() }
-      else if (got.reason === 'not_found') nowhere.value.push(finding.value)
+      else if (got.reason === 'not_found') nowhere.value.push({ id: ing.id, name: finding.value })
       else { findNote.value = FIND_NOTES[got.reason] || FIND_NOTES.failed; return }
     }
   } catch {
@@ -360,13 +362,19 @@ watch(useWeight, async (on) => {
   if (on) await findWeights()
 })
 
-async function useFound(row) {
+// Approved, it is this household's weight for the food in every recipe. Rejected, it is
+// not used and not suggested again unless somebody presses "Search again".
+async function decide(row, status) {
   using.value = row.id
+  const lines = plainIngredients.value.filter((i) => i.weightFound?.id === row.id)
   try {
-    await api.put(`/conversions/${row.id}`, { status: 'confirmed' })
+    await api.put(`/conversions/${row.id}`, { status })
     await refreshView()
+    if (status === 'confirmed') ui.toast(`Approved. Every recipe now uses ${row.grams} g for ${measureOf(row)}.`)
+    else nowhere.value.push(...lines.map((i) => ({ id: i.id, name: i.restText || i.display })))
   } catch (e) { ui.error(e.message) } finally { using.value = '' }
 }
+const measureOf = (w) => (w.unit === 'item' ? `1 ${w.food}` : `1 ${w.unit} of ${w.food}`)
 
 // --- Serving controls -------------------------------------------------------
 //
@@ -1522,6 +1530,8 @@ const imageSrc = computed(() =>
                 }}<span v-if="row.alt" class="ing-alt">or {{ row.alt }}</span
                 ><span v-if="row.optional" class="ing-alt">· optional</span
                 ><span v-if="row.weight" class="ing-weight">{{ ` ${row.weight}` }}</span
+                ><a v-if="siteOf(row.source)" class="ing-weight" :href="row.source" target="_blank"
+                  rel="noopener noreferrer" :title="`This weight is from ${siteOf(row.source)}`">source ↗</a
                 ><span v-if="row.note" class="ing-note">· {{ row.note }}</span
                 ><span v-if="row.was" class="ing-was">· was {{ row.was }}</span></span>
             </li>
@@ -1530,18 +1540,23 @@ const imageSrc = computed(() =>
         <p v-else-if="!componentIngredients.length" class="muted">No ingredients listed.</p>
         <div v-if="useWeight" class="found-weights">
           <p role="status" class="muted">{{ finding ? `Looking up the weight of ${finding}…` : findNote }}</p>
-          <p v-if="nowhere.length && !finding" class="muted">
-            No weight found for {{ nowhere.join(', ') }}.
-            <button type="button" class="secondary sm" @click="findWeights(true)">Search again</button>
+          <p v-for="n in nowhere" :key="n.id" class="muted">
+            No weight yet for {{ n.name }}.
+            <button type="button" class="secondary sm" :disabled="!!finding"
+              :aria-label="`Search again for the weight of ${n.name}`"
+              @click="findWeights(n.id)">Search again</button>
           </p>
           <p v-for="w in foundWeights" :key="w.id">
-            1 {{ w.unit }} of {{ w.food }} ≈ {{ w.grams }} g
+            {{ measureOf(w) }} ≈ {{ w.grams }} g
             <a v-if="siteOf(w.sourceUrl)" :href="w.sourceUrl" target="_blank"
-               rel="noopener noreferrer">{{ siteOf(w.sourceUrl) }} ↗</a>
+               rel="noopener noreferrer">Source: {{ siteOf(w.sourceUrl) }} ↗</a>
             <span v-else class="muted">from Edibl</span>
             <button type="button" class="secondary sm" :disabled="!!using"
-              :aria-label="`Use ${w.grams} g for 1 ${w.unit} of ${w.food}`"
-              @click="useFound(w)">{{ using === w.id ? 'Saving…' : 'Use it' }}</button>
+              :aria-label="`Approve ${w.grams} g for ${measureOf(w)}`"
+              @click="decide(w, 'confirmed')">Approve</button>
+            <button type="button" class="secondary sm" :disabled="!!using"
+              :aria-label="`Reject ${w.grams} g for ${measureOf(w)}`"
+              @click="decide(w, 'rejected')">Reject</button>
           </p>
         </div>
 

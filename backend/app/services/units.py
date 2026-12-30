@@ -1126,6 +1126,9 @@ _SAME_WEIGHT = {
         "dark", "light", "mild", "robust", "fancy", "unsulphured", "unsulfured"})),
 }
 
+# Stands for "one of them" where a weight is kept: a line like "2 large eggs" has no unit.
+ITEM = "item"
+
 # How much of these fits in a spoon depends on the brand, by a factor of two, so
 # table salt's figure is not shown for them.
 _LOOSE_SALTS = frozenset({"kosher", "flaky", "flake", "flakes", "coarse", "rock",
@@ -1255,12 +1258,40 @@ def annotate_weight(text: str, learned=None) -> str:
     parsed = parse_line(text)
     if dimension(parsed["unit"]) == "weight":
         return text
-    if _states_weight(parsed) or _is_loose_salt(parsed["rest"]):
+    if _states_weight(parsed):
         return text
-    grams = to_grams(text, learned=learned)
+    grams = _shown_grams(text, learned)
     if grams is None:
         return text
     return f"{text.strip()} ({_format_grams(grams)})"
+
+
+# "1 inch ginger", "2 bags spinach": the count is of a length or a pack, which the
+# parser leaves in front of the food.
+_NOT_COUNTED = frozenset(
+    "inch inches cm piece pieces bag bags box boxes container containers carton cartons "
+    "pack packs punnet punnets strip strips cube cubes knob block blocks sheet sheets loaf "
+    "loaves bowl bowls dozen pint pints quart quarts plus and or".split())
+
+
+def _counts_one_food(rest: str) -> bool:
+    """Is a count in front of ``rest`` a count of that one food?"""
+    return (not re.search(r"[\d&+/]", rest)
+            and _NOT_COUNTED.isdisjoint(re.findall(r"[a-z]+", rest.lower())))
+
+
+def _shown_grams(text: str, learned=None) -> float | None:
+    """``to_grams`` for a page that shows a weight. Two kinds of line have only what a
+    person approved: a count ("2 large eggs"), and a salt whose brand decides."""
+    p = parse_line(text)
+    if p["qty"] is None:
+        return None
+    if p["unit"] and not _is_loose_salt(p["rest"]):
+        return to_grams(text, learned=learned)
+    if dimension(p["unit"]) == "weight" or not p["unit"] and not _counts_one_food(p["rest"]):
+        return None
+    grams = learned(p["unit"] or ITEM, p["rest"]) if learned else None
+    return p["qty"] * grams if grams else None
 
 
 _GRAMS = r"(\d+(?:\.\d+)?)\s*(?:g|grams?)\b"
@@ -1268,13 +1299,16 @@ _GRAMS = r"(\d+(?:\.\d+)?)\s*(?:g|grams?)\b"
 # flour", "1/2 cup or 100 g butter" in front of the food; "sugar (150 g), sifted" behind.
 _WRITTEN_BEFORE = re.compile(rf"^(?:\(\s*{_GRAMS}\s*\)|(?:/|or\s)\s*{_GRAMS})\s*", re.I)
 _WRITTEN_AFTER = re.compile(rf"\s*\(\s*{_GRAMS}\s*\)\s*(?=,|$)", re.I)
+_SECOND_AMOUNT = re.compile(r"(?:\bplus\b|\band\b|&|\+)\s*(?:\d|[¼-¾⅐-⅞]|an?\b)", re.I)
 _ANY_WEIGHT = re.compile(r"\d\s*(?:g|grams?|kg|oz|ounces?|lbs?|pounds?)\b", re.I)
 
 
 def _states_weight(parsed: dict) -> bool:
     """Does the line name a weight beside its amount, in whatever way? Then ours would
-    contradict it, or belong to another food ("1 cup sugar or 100 g honey")."""
-    return bool(_ANY_WEIGHT.search(f"{parsed['rest']} | {parsed['alt'] or ''}"))
+    contradict it, or belong to another food ("1 cup sugar or 100 g honey"). A second
+    amount ("1 cup flour plus 2 tbsp") would be left out of ours."""
+    return bool(_ANY_WEIGHT.search(f"{parsed['rest']} | {parsed['alt'] or ''}")
+                or _SECOND_AMOUNT.search(parsed["rest"]))
 
 
 def _written_grams(parsed: dict) -> tuple[float, str] | None:
@@ -1298,8 +1332,7 @@ def weight_first(text: str, factor: float = 1.0, learned=None) -> tuple[str, str
     multiplied here and not read from the scaled line, which keeps a bracket as it was
     and turns less than 1/8 tsp into "About 1/8 tsp"."""
     parsed = parse_line(text)
-    if (parsed["qty"] is None or parsed["prefix"] or dimension(parsed["unit"]) == "weight"
-            or _is_loose_salt(parsed["rest"])):
+    if parsed["qty"] is None or parsed["prefix"] or dimension(parsed["unit"]) == "weight":
         return None
     line = scale_line(text, factor)
     scaled = parse_line(line)
@@ -1307,17 +1340,22 @@ def weight_first(text: str, factor: float = 1.0, learned=None) -> tuple[str, str
     if amount and scaled["range_hi"]:
         amount += f"\u2013{format_qty_for_unit(scaled['range_hi'], scaled['unit'])}"
         unit = pluralize_unit(scaled["unit"], scaled["range_hi"])
-    measure = f"{amount} {unit}".strip()
+    if not amount:              # "About 1/8 tsp salt": split_amount leaves it whole
+        amount = f"{scaled['prefix'].lower()} {format_qty_for_unit(scaled['qty'], scaled['unit'])}"
+        unit = pluralize_unit(scaled["unit"], scaled["qty"])
+    # What the recipe says always stays beside the weight. A bare "(2)" reads as a
+    # footnote, so a count is "(\u00d72)".
+    measure = f"{amount} {unit}".strip() if parsed["unit"] else f"\u00d7{amount}"
 
     if written := _written_grams(parsed):
         return _format_grams(written[0] * factor), written[1], measure
     if _states_weight(parsed):
         return None
     if dimension(parsed["unit"]) == "volume":
-        grams = to_grams(text, learned=learned)
+        grams = _shown_grams(text, learned)
         grams = grams and grams * factor
     else:                       # a count: as many as the line says after rounding
-        grams = to_grams(line, learned=learned)
+        grams = _shown_grams(line, learned)
     if not grams:
         return None
     weight = _format_grams(grams)
@@ -1327,16 +1365,22 @@ def weight_first(text: str, factor: float = 1.0, learned=None) -> tuple[str, str
     return weight, parsed["rest"], measure
 
 
+# Counted things that have a usual weight. Not a pinch, and not a can: those come in sizes.
+_WEIGHABLE = frozenset({"clove", "stick", "slice", "head", "bunch", "sprig"})
+
+
 def weight_to_find(text: str, learned=None) -> tuple[str, str] | None:
     """``(unit, food)`` when this line has a measure but no weight, and looking one
     up could help. None otherwise."""
     parsed = parse_line(text)
-    # Volumes only: Edibl's search has no answer for a clove or a stick.
-    if (parsed["qty"] is None or dimension(parsed["unit"]) != "volume" or not parsed["rest"]
-            or _states_weight(parsed) or _is_loose_salt(parsed["rest"])
-            or to_grams(text, learned=learned) is not None):
+    unit, rest = parsed["unit"], parsed["rest"]
+    if (parsed["qty"] is None or not rest or _states_weight(parsed)
+            or _shown_grams(text, learned) is not None):
         return None
-    return parsed["unit"], parsed["rest"]
+    if unit is None:
+        # Only a food the catalog knows is counted: in "2 dl cream" the unit is unread.
+        return (ITEM, rest) if _counts_one_food(rest) and _count_tier(None, rest) else None
+    return (unit, rest) if dimension(unit) == "volume" or unit in _WEIGHABLE else None
 
 
 # --------------------------------------------------------------------------

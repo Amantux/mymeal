@@ -68,21 +68,22 @@ test('only what is missing is looked up, and what is found waits for a person', 
   await flushPromises()
   expect(post.mock.calls).toEqual([['/recipes/r1/weights', { ingredientId: 'i2' }]])
   expect(page.find('.found-weights').text()).toContain('1 cup of zorblax ≈ 80 g')
-  expect(page.find('.found-weights a').text()).toBe('example.com ↗')
+  expect(page.find('.found-weights a').text()).toBe('Source: example.com ↗')
   expect(put).not.toHaveBeenCalled()
 
-  put.mockImplementation(() => { odd = { ...ODD, weightText: '80 g', weightFood: 'zorblax', weightMeasure: '1 cup' }; return Promise.resolve({}) })
-  await button('Use it').trigger('click')
+  put.mockImplementation(() => { odd = { ...ODD, weightText: '80 g', weightFood: 'zorblax', weightMeasure: '1 cup', weightSource: FOUND.sourceUrl }; return Promise.resolve({}) })
+  await button('Approve').trigger('click')
   await flushPromises()
   expect(put).toHaveBeenCalledWith('/conversions/c1', { status: 'confirmed' })
-  expect(rows()[1]).toEqual(['80 g', 'zorblax (1 cup)'])
+  expect(rows()[1]).toEqual(['80 g', 'zorblax (1 cup)source ↗'])
+  expect(page.find('.ing-list a').attributes('href')).toBe(FOUND.sourceUrl)
 })
 
 test.each([
-  ['not_found', 'No weight found for zorblax.'],
-  ['no_search', 'Connect Edibl'],
+  ['not_found', 'No weight yet for zorblax.'],
+  ['no_search', 'Claude or OpenAI'],
   ['busy', 'Edibl is busy'],
-  ['failed', 'Edibl couldn’t search'],
+  ['failed', 'The search didn’t work'],
 ])('says why a weight is still missing: %s', async (reason, said) => {
   post.mockResolvedValue({ found: false, reason })
   await open()
@@ -119,4 +120,18 @@ test.each(['leaving the page', 'turning Weights off'])('%s stops the searches', 
   answer({ found: false, reason: 'not_found' })
   await flushPromises()
   expect(post).toHaveBeenCalledTimes(1)
+})
+
+test('a rejected find goes away and is not looked up again by itself', async () => {
+  odd = { ...odd, weightFound: FOUND }
+  await open()
+  await button('Weights').trigger('click')
+  await flushPromises()
+  put.mockImplementation(() => { odd = { ...ODD, weightMissing: true }; return Promise.resolve({}) })
+  await button('Reject').trigger('click')
+  await flushPromises()
+  expect(put).toHaveBeenCalledWith('/conversions/c1', { status: 'rejected' })
+  expect(post).not.toHaveBeenCalled()
+  expect(page.find('.found-weights').text()).toContain('No weight yet for zorblax. Search again')
+  expect(rows()[1]).toEqual(['1 cup', 'zorblax'])
 })

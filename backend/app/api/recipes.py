@@ -1115,15 +1115,19 @@ def _add_weight(ing: dict, original: str, factor: float, learned, group_id):
     ``weightFood`` and ``weightMeasure``: the amount column, the food beside it and
     the cup or spoon behind that. ``weightMissing``: the
     line has a measure and no weight. ``weightFound``: one was looked up and waits
-    for somebody to accept it."""
+    for somebody to approve it. ``weightSource``: the page an approved one is from."""
     from ..services import conversions, units
 
     shown = units.weight_first(original, factor, learned)
     if shown:
         ing["weightText"], ing["weightFood"], ing["weightMeasure"] = shown
+        # Without the approved weights this line would have none: so it uses one.
+        if pair := units.weight_to_find(original):
+            row = conversions.known(*pair, group_id, status="confirmed")
+            ing["weightSource"] = row.source_url if row else ""
     elif pair := units.weight_to_find(original, learned):
         ing["weightMissing"] = True
-        if row := conversions.known(*pair, group_id):
+        if row := conversions.known(*pair, group_id, status="pending"):
             ing["weightFound"] = {
                 "id": row.id, "unit": row.unit, "food": row.food_term,
                 "grams": row.grams_per_unit, "sourceUrl": row.source_url}
