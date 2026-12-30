@@ -173,31 +173,33 @@ def test_a_lookup_happens_once_and_the_second_call_hits_the_cache(ctx, patched):
     assert db.session.query(UnitConversion).count() == 1
 
 
-def test_three_independent_hosts_agreeing_is_enough_to_use_without_asking(ctx, patched):
+def test_even_three_agreeing_hosts_wait_for_a_person(ctx, patched):
     patched(Search([hit(113), hit(115, "https://kingarthurbaking.com/b"),
                     hit(113, "https://bbcgoodfood.com/c")]))
 
     row = conversions.learn("stick", "butter", None)
 
-    assert row.status == "confirmed"
+    assert (row.status, row.confidence) == ("pending", 0.95)
     assert row.source == "web"
     assert row.source_url == "https://example.com/a", "provenance must be recorded"
 
 
 def test_three_pages_from_two_sites_are_two_sources_not_three(ctx, patched):
     """Syndications of a single article are not corroboration, and letting them
-    auto-confirm was the weakest link in this gate. Three distinct URLs, two
-    distinct hosts — counted per URL this would confirm."""
+    count was the weakest link in this gate. Three distinct URLs, two distinct
+    hosts."""
     patched(Search([hit(113), hit(113, "https://example.com/also-this"),
                     hit(113, "https://bbcgoodfood.com/c")]))
 
-    assert conversions.learn("stick", "butter", None).status == "pending"
+    row = conversions.learn("stick", "butter", None)
+    assert (row.status, row.confidence) == ("pending", 0.7)
 
 
-def test_two_distinct_hosts_earn_review_not_automatic_trust(ctx, patched):
+def test_two_distinct_hosts_count_for_less_than_three(ctx, patched):
     patched(Search([hit(113), hit(113, "https://kingarthurbaking.com/b")]))
 
-    assert conversions.learn("stick", "butter", None).status == "pending"
+    row = conversions.learn("stick", "butter", None)
+    assert (row.status, row.confidence) == ("pending", 0.7)
 
 
 def test_a_source_url_that_is_not_a_web_address_is_not_stored(ctx, patched):

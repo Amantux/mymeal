@@ -10,9 +10,10 @@ from __future__ import annotations
 import json
 import os
 
-from .base import AIProvider, ChatResult, ProviderError, ToolCall
+from .base import SEARCH_SECONDS, AIProvider, ChatResult, ProviderError, ToolCall
 from .openai_models import (
     DEFAULT_MODEL, asks_openai, chat_params, default_model, image_params, is_shut_down,
+    search_params,
 )
 
 
@@ -87,6 +88,30 @@ class OpenAIProvider(AIProvider):
         except Exception as exc:   # normalise every SDK failure
             self._call_failed(exc)
         return resp.choices[0].message.content or ""
+
+    def can_search(self) -> bool:
+        # Another server that speaks the protocol may ignore the tool, and an answer
+        # without a search would look like one with.
+        return self.available() and asks_openai(self.base_url)
+
+    def search_web(self, system, prompt):
+        """https://developers.openai.com/api/docs/guides/tools-web-search"""
+        client = self._get_client()
+        try:
+            resp = client.with_options(timeout=SEARCH_SECONDS, max_retries=0).responses.create(
+                model=self.model, instructions=system, input=prompt,
+                tools=[{"type": "web_search", "search_context_size": "low"}],
+                tool_choice="required", max_tool_calls=2, max_output_tokens=4096,
+                store=False, **search_params(self.model),
+            )
+        except Exception as exc:   # normalise every SDK failure
+            self._call_failed(exc)
+        if resp.status != "completed":
+            raise ProviderError("OpenAI's web search did not finish.")
+        parts = [c for item in resp.output if item.type == "message"
+                 for c in item.content if c.type == "output_text"]
+        return "\n".join(c.text for c in parts), [
+            (a.url, None) for c in parts for a in c.annotations if a.type == "url_citation"]
 
     def chat(self, messages, system="", tools=None, max_tokens=2048) -> ChatResult:
         client = self._get_client()

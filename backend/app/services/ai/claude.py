@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 
-from .base import AIProvider, ChatResult, ProviderError, ToolCall
+from .base import SEARCH_SECONDS, AIProvider, ChatResult, ProviderError, ToolCall
 
 
 class ClaudeProvider(AIProvider):
@@ -70,6 +70,31 @@ class ClaudeProvider(AIProvider):
         except Exception as exc:   # normalise every SDK failure
             self._failed("Claude", exc)
         return "".join(b.text for b in resp.content if b.type == "text")
+
+    def can_search(self) -> bool:
+        return self.available()
+
+    def search_web(self, system, prompt):
+        """The basic tool on purpose: later ones let the model run code on the pages.
+        https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool"""
+        client = self._get_client()
+        try:
+            resp = client.with_options(timeout=SEARCH_SECONDS, max_retries=0).messages.create(
+                model=self.model, max_tokens=4096, system=system,
+                messages=[{"role": "user", "content": prompt}],
+                tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 2}],
+            )
+        except Exception as exc:   # normalise every SDK failure
+            self._failed("Claude", exc)
+        results = [b.content for b in resp.content if b.type == "web_search_tool_result"]
+        # One error object stands where the list of pages would.
+        if resp.stop_reason in ("pause_turn", "max_tokens") or (
+                results and not any(isinstance(r, list) for r in results)):
+            raise ProviderError("Claude's web search did not finish.")
+        blocks = [b for b in resp.content if b.type == "text"]
+        return "".join(b.text for b in blocks), [
+            (c.url, c.cited_text) for b in blocks for c in (b.citations or [])
+            if c.type == "web_search_result_location"]
 
     def chat(self, messages, system="", tools=None, max_tokens=2048) -> ChatResult:
         client = self._get_client()

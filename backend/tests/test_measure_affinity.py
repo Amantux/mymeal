@@ -198,11 +198,7 @@ def test_a_line_already_measured_by_weight_is_not_annotated_again():
 
 
 @pytest.mark.parametrize("line", ["1 tsp cinnamon", "1 tbsp paprika"])
-def test_a_spice_line_is_not_annotated_with_an_unusable_gram_figure(line):
-    """The annotation defers to measures_for rather than re-deciding.
-
-    Two places answering "is weight the better instrument for this food" is
-    how they come to disagree, so this asserts the deferral and not just the
-    outcome.
-    """
-    assert units.annotate_weight(line) == line
+def test_a_spice_line_shows_its_weight_too(line):
+    """Left out until 2026-12-30, as too small for a kitchen scale. Somebody cooking
+    by weight read the gap as a weight the app did not know."""
+    assert units.annotate_weight(line).startswith(f"{line} (")
