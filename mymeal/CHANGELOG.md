@@ -4,6 +4,12 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
+## 1.2.91
+
+- **Text with very long gaps no longer slows myMeal down.** A pasted recipe or a
+  list line with thousands of spaces in a row could keep it busy for minutes.
+  Recipes are read exactly as before.
+
 ## 1.2.90
 
 - **🔑 A saved AI key goes only to the server it was entered for.** Change the

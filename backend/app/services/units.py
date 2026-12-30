@@ -386,10 +386,12 @@ def _match_unit(rest: str):
 # `display` stays the single source of truth; scale_line rewrites it whole,
 # alternative included, and DROPS a restatement that has gone stale (keeping
 # "(1 g)" beside a scaled "3 g" would be actively wrong).
-_OPTIONAL_PAREN_RE = re.compile(r"\s*\(\s*optional\s*\)\s*", re.IGNORECASE)
-_OPTIONAL_TAIL_RE = re.compile(r"(?:\s*[,;]\s*|\s+)optional\s*$", re.IGNORECASE)
-_TRAILING_PAREN_RE = re.compile(r"\s*\(([^()]*)\)\s*$")
-_OR_RE = re.compile(r"\s+or\s+", re.IGNORECASE)
+# (?<!\s) starts a match only where a run of spaces starts. Without it each space in a
+# long run is tried as a start, which takes time squared.
+_OPTIONAL_PAREN_RE = re.compile(r"(?:(?<!\s)\s+)?\(\s*optional\s*\)\s*", re.IGNORECASE)
+_OPTIONAL_TAIL_RE = re.compile(r"(?<!\s)(?:\s*[,;]\s*|\s+)optional\s*$", re.IGNORECASE)
+_TRAILING_PAREN_RE = re.compile(r"(?<!\s)\s*\(([^()]*)\)\s*$")
+_OR_RE = re.compile(r"(?<!\s)\s+or\s+", re.IGNORECASE)
 
 
 def _base_amount(qty: float | None, unit: str | None):
@@ -1298,7 +1300,7 @@ _GRAMS = r"(\d+(?:\.\d+)?)\s*(?:g|grams?)\b"
 # A weight the author put beside a volume: "3/4 cup (150 g) sugar", "1 cup / 120 g
 # flour", "1/2 cup or 100 g butter" in front of the food; "sugar (150 g), sifted" behind.
 _WRITTEN_BEFORE = re.compile(rf"^(?:\(\s*{_GRAMS}\s*\)|(?:/|or\s)\s*{_GRAMS})\s*", re.I)
-_WRITTEN_AFTER = re.compile(rf"\s*\(\s*{_GRAMS}\s*\)\s*(?=,|$)", re.I)
+_WRITTEN_AFTER = re.compile(rf"(?<!\s)\s*\(\s*{_GRAMS}\s*\)\s*(?=,|$)", re.I)
 _SECOND_AMOUNT = re.compile(r"(?:\bplus\b|\band\b|&|\+)\s*(?:\d|[¼-¾⅐-⅞]|an?\b)", re.I)
 _ANY_WEIGHT = re.compile(r"\d\s*(?:g|grams?|kg|oz|ounces?|lbs?|pounds?)\b", re.I)
 

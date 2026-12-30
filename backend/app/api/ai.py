@@ -481,6 +481,7 @@ def generate_recipe_endpoint():
             preferences=preferences_text(current_group().id),
         )
     except ProviderError as exc:
+        # Our own sentence: providers never put upstream text in a ProviderError.
         return jsonify({"error": str(exc)}), 502
     return jsonify(payload)
 
@@ -507,6 +508,7 @@ def parse_ingredients_endpoint():
     try:
         result = parse_ingredients(lines, provider)
     except ProviderError as exc:
+        # Our own sentence: providers never put upstream text in a ProviderError.
         return jsonify({"error": str(exc)}), 502
     sent = [line.strip() for line in lines if line.strip()]
     for item in result:
@@ -551,6 +553,7 @@ def estimate_nutrition_endpoint(recipe_id):
     try:
         nutrition = nutrition_for_recipe(lines, recipe.servings, provider)
     except ProviderError as exc:
+        # Our own sentence: providers never put upstream text in a ProviderError.
         return jsonify({"error": str(exc)}), 502
     if not nutrition and provider is None:
         return jsonify({"error": "no AI provider is configured, and the food "
@@ -646,7 +649,9 @@ def photo_to_recipe_endpoint():
         # A provider without vision is a configuration mismatch (422), not an
         # upstream failure (502) — tell the user to pick a vision-capable model.
         if "does not support image" in str(exc):
+            # Our own sentence: providers never put upstream text in a ProviderError.
             return jsonify({"error": str(exc)}), 422
+        # Our own sentence: providers never put upstream text in a ProviderError.
         return jsonify({"error": str(exc)}), 502
     if not payload.get("ingredients"):
         return jsonify({"error": "could not find a recipe in that image"}), 422
@@ -788,6 +793,7 @@ def plan_week():
     try:
         provider = get_provider()
     except ProviderError as exc:
+        # Our own sentence: providers never put upstream text in a ProviderError.
         return jsonify({"error": str(exc)}), 503
 
     start = _parse_date(data.get("start")) or date.today()
@@ -862,6 +868,7 @@ def plan_week():
     try:
         result = provider.complete_json(prompt, system=system, max_tokens=4096)
     except ProviderError as exc:
+        # Our own sentence: providers never put upstream text in a ProviderError.
         return jsonify({"error": str(exc)}), 502
 
     valid_ids = {r.id for r in recipes}

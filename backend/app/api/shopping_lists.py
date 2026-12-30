@@ -239,10 +239,10 @@ def _parse_bulk_item_line(line: str) -> dict:
     # Fallback: simple leading-number+unit split
     # Try to extract a number at the start
     import re
-    match = re.match(r'^(\d+(?:\.\d+)?(?:\s+\d+/\d+)?)\s*(.*)$', line, re.IGNORECASE)
+    match = re.match(r'^(\d+(?:\.\d+)?(?:\s+\d+/\d+)?)\s*(\S.*)?$', line, re.IGNORECASE)
     if match:
         qty_str = match.group(1)
-        rest = match.group(2).strip()
+        rest = (match.group(2) or "").strip()
         # Try to parse the quantity
         try:
             qty = float(qty_str)

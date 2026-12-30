@@ -1586,6 +1586,7 @@ def add_media(recipe_id):
             try:
                 item.kind = videos.normalize_kind(raw_kind)
             except videos.VideoError as exc:
+                # Its own message, written for the person.
                 return jsonify({"error": str(exc)}), 422
             ext = videos.upload_ext(item.kind, name)
             if not ext:
@@ -1626,6 +1627,7 @@ def add_media(recipe_id):
                 videos.validate(item)
             item.url = videos.normalize_url(body.get("url", ""))
         except videos.VideoError as exc:
+            # Its own message, written for the person.
             return jsonify({"error": str(exc)}), 422
         if not item.title:
             item.title = "Video"
@@ -1633,6 +1635,7 @@ def add_media(recipe_id):
     try:
         videos.validate(item)
     except videos.VideoError as exc:
+        # Its own message, written for the person.
         return jsonify({"error": str(exc)}), 422
 
     # Write the file only once the row is known-good, so a REJECTED request
