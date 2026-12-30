@@ -74,3 +74,10 @@ test('a task on a provider whose own key is for elsewhere, without an address', 
   saved.connections.openai.baseUrl = ''
   expect(notes().at(-1)).toContain('is not sent to http://box-c.')
 })
+
+test('a Claude task has no address box, as Claude has no address of its own', async () => {
+  await open({ provider: 'claude' })
+  const boxes = () => w.findAll('.job-row').filter((r) => r.find('input[type="password"]').exists())
+  expect(boxes()).toHaveLength(1)
+  expect(boxes()[0].findAll('input')).toHaveLength(1)
+})

@@ -783,7 +783,7 @@ async function findOllama() {
         :notice="jobSaved[area.k].modelNotice" :saved="jobSaved[area.k].model" />
       <!-- Its own server + key. Blank = the same one chat uses. -->
       <div v-if="jobAi[area.k].provider" class="row job-row" style="gap:8px;margin-top:6px">
-        <input v-model="jobAi[area.k].baseUrl" style="flex:2"
+        <input v-if="jobAi[area.k].provider !== 'claude'" v-model="jobAi[area.k].baseUrl" style="flex:2"
                placeholder="server, e.g. http://192.168.1.50:11434 (blank = same as chat)" />
         <input v-model="jobAi[area.k].apiKey" type="password" style="flex:1"
                :placeholder="jobAi[area.k].apiKeySet
