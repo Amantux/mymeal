@@ -295,6 +295,13 @@ class EdiblClient:
                 # not with usable data, so a bad token is diagnosable.
                 "detail": probe.get("data") if probe.get("ok") else probe.get("error")}
 
+    def look_up_food(self, name: str) -> dict:
+        """Ask Edibl what is known about a food, a web search included. Edibl's
+        docs/food-lookup.md has the answer's shape; it can take 90 seconds, and the
+        search can cost the household money."""
+        self.timeout = max(self.timeout, 95.0)
+        return self._post("/api/v1/products/lookup", {"name": name, "web": True})
+
     def push_plan(self, items: list[dict], meal: str = "", source: str = "mymeal") -> dict:
         """Send planned ingredients to Edibl. Matches Edibl's documented body:
         {meal?, source?, items:[{name, quantity?, unit?, neededBy?, sourceRef?}]}."""

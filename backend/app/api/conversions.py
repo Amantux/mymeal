@@ -9,6 +9,7 @@ from flask import Blueprint, request, jsonify, abort
 from ..auth import login_required, current_group
 from ..extensions import db
 from ..models.unit_conversion import UnitConversion
+from ..services.conversions import remember_miss
 
 bp = Blueprint("conversions", __name__)
 
@@ -87,7 +88,10 @@ def update_conversion(conversion_id):
 @bp.delete("/conversions/<conversion_id>")
 @login_required
 def delete_conversion(conversion_id):
-    """Forget a conversion. The next import that needs it looks it up again."""
-    db.session.delete(_get(conversion_id))
+    """Forget a conversion. The next import that needs it looks it up again; a recipe
+    that is only opened does not, or a wrong find would come straight back."""
+    row = _get(conversion_id)
+    remember_miss(row.group_id, row.unit, row.food_term)
+    db.session.delete(row)
     db.session.commit()
     return "", 204

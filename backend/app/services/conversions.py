@@ -19,15 +19,21 @@ The rules, in priority order:
    the UI say "≈113 g (from the web)" rather than presenting a number the app
    found on the internet as though it shipped with one.
 4. **The lookup never runs on a read path.** ``resolver()`` — used by rendering —
-   only reads the cache. ``learn()`` is called explicitly, during import.
+   only reads the cache. ``learn()`` is called explicitly, during import, and
+   ``find()`` when somebody asks a recipe for its weights.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
+from datetime import date, timedelta
 from urllib.parse import urlparse
 
+from sqlalchemy.exc import IntegrityError
+
 from ..extensions import db
+from ..models import Setting
 from ..models.unit_conversion import UnitConversion
 from . import food_resolve, units, websearch
 
@@ -87,6 +93,35 @@ def food_term(text: str) -> str:
     return food_resolve.match_key(head)[:MAX_TERM_CHARS]
 
 
+# What was done to a food changes what fits in a cup, though not what food it is.
+# food_term leaves these out, so "dried basil" and "fresh basil" shared one weight.
+_FORMS = frozenset(
+    "ground powdered crushed chopped diced minced sliced slivered flaked shredded grated "
+    "crumbled mashed pureed whole fresh dried frozen cooked raw toasted popped puffed "
+    "melted packed sifted".split())
+
+
+def weight_term(unit: str, food: str) -> str:
+    """The key a weight is kept under: the food, and for a volume its form too."""
+    term = food_term(food)
+    if not term or units.dimension(unit) != "volume":
+        return term
+    has = set(term.split())
+    forms = {w for w in re.findall(r"[a-z]+", str(food).lower()) if w in _FORMS}
+    return " ".join([*sorted(forms - has), term])[:MAX_TERM_CHARS]
+
+
+def _kept(group_id, unit: str, term: str, **only) -> UnitConversion | None:
+    """The row for this pair. For a volume a row in another volume unit will do."""
+    same = db.session.query(UnitConversion).filter_by(
+        group_id=group_id, food_term=term, **only)
+    row = same.filter_by(unit=unit).first()
+    if row is None and unit in units._VOLUME_ML:
+        row = (same.filter(UnitConversion.unit.in_(list(units._VOLUME_ML)))
+               .order_by(UnitConversion.unit).first())
+    return row
+
+
 def _threshold() -> float:
     from flask import current_app
     return float(current_app.config.get("AI_CONFIDENCE_THRESHOLD", 0.8))
@@ -104,16 +139,15 @@ def resolver(group_id: str | None):
     def lookup(unit: str | None, food: str) -> float | None:
         if not unit:
             return None
-        key = (unit, food_term(food))
+        key = (unit, weight_term(unit, food))
         if not key[1]:
             return None
         if key in cache:
             return cache[key]
-        row = db.session.query(UnitConversion).filter_by(
-            group_id=group_id, unit=key[0], food_term=key[1],
-            status="confirmed",
-        ).first()
+        row = _kept(group_id, *key, status="confirmed")
         cache[key] = row.grams_per_unit if row else None
+        if row and row.unit != unit:
+            cache[key] *= units._VOLUME_ML[unit] / units._VOLUME_ML[row.unit]
         return cache[key]
 
     return lookup
@@ -159,8 +193,8 @@ def learn(unit: str, food: str, group_id: str | None, *, settings=None) -> UnitC
     carries on without a weight for that line, which is exactly today's
     behaviour.
     """
-    term = food_term(food)
     canonical = units.canonical_unit(unit)
+    term = weight_term(canonical, food)
     if not canonical or not term:
         return None
 
@@ -219,6 +253,129 @@ def learn(unit: str, food: str, group_id: str | None, *, settings=None) -> UnitC
     return row
 
 
+# --- Finding one for a recipe that is open ------------------------------------
+
+_MISSES = "weight_misses"       # Setting key: {"unit|food": the day it was not found}
+_ASK_AGAIN = timedelta(days=30)
+_MISSES_KEPT = 200
+
+
+def _number(value) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if MIN_GRAMS <= value <= MAX_GRAMS else None     # not NaN either
+
+
+def _from_edibl(unit: str, name: str) -> tuple[tuple[float, str] | None, str]:
+    """``((grams for one volume unit, source url) or None, why not)`` from Edibl's
+    lookup. ``why``: "not_found" when it looked, "busy", "no_search" when no Edibl is
+    connected, else "failed"."""
+    from .edibl import EdiblClient
+
+    client = EdiblClient.from_settings()
+    if not client.configured:
+        return None, "no_search"
+    got = client.look_up_food(name)
+    if not got.get("ok"):
+        return None, "busy" if got.get("status") == 429 else "failed"
+    data = got.get("data")
+    if not isinstance(data, dict):
+        return None, "failed"
+
+    def rows(key):
+        found = data.get(key)
+        return [r for r in found if isinstance(r, dict)] if isinstance(found, list) else []
+
+    answers = []
+    for r in rows("measures"):
+        size = units._VOLUME_ML.get(str(r.get("unit")))
+        amount, grams = r.get("amount"), _number(r.get("grams"))
+        # A figure Edibl has a doubt about is for its own form, which shows the doubt
+        # and the sentence. There is no room for either here, so it is left out.
+        if (size and grams and not r.get("caution") and isinstance(amount, (int, float))
+                and 0 < amount <= 1000):
+            grams = _number(grams / (amount * size) * units._VOLUME_ML[unit])
+            if grams:       # the same measure first: a cup from a spoon is rougher
+                answers.append((r.get("unit") != unit, grams, r))
+    if answers:
+        _, grams, row = min(answers, key=lambda a: a[0])
+        ids = row.get("sources") if isinstance(row.get("sources"), list) else []
+        url = next((s.get("url") for s in rows("sources") if s.get("id") in ids[:1]), "")
+        return (round(grams, 2), _safe_source_url(url)), ""
+    status = data.get("status") if isinstance(data.get("status"), dict) else {}
+    web = status.get("web") if isinstance(status.get("web"), dict) else {}
+    # "empty" and "partial" looked; "skipped" and "failed" never got an answer.
+    return None, "not_found" if web.get("status") in ("ok", "empty", "partial") else "failed"
+
+
+def _misses(group_id) -> tuple[Setting | None, dict]:
+    row = db.session.query(Setting).filter_by(group_id=group_id, key=_MISSES).first()
+    try:
+        kept = json.loads(row.value) if row else {}
+    except ValueError:
+        kept = {}
+    return row, kept if isinstance(kept, dict) else {}
+
+
+def remember_miss(group_id, unit: str, term: str) -> None:
+    """Do not search for this pair by itself for a month."""
+    key = f"{unit}|{term}"
+    row, kept = _misses(group_id)
+    kept.pop(key, None)
+    kept[key] = date.today().isoformat()
+    value = json.dumps(dict(list(kept.items())[-_MISSES_KEPT:]))
+    if row:
+        row.value = value
+    else:
+        db.session.add(Setting(group_id=group_id, key=_MISSES, value=value))
+
+
+def known(unit: str, food: str, group_id) -> UnitConversion | None:
+    """What was found before for this pair, whether it is in use yet or not."""
+    return _kept(group_id, unit, weight_term(unit, food))
+
+
+def find(unit: str, food: str, group_id, *, again=False) -> tuple[UnitConversion | None, str]:
+    """Look one weight up: Edibl first, which searches with the household's own AI
+    provider, then this app's web search. Commits. ``(row or None, why not)``.
+
+    What it finds waits for a person, like every number off the web. A pair nobody
+    had an answer for is not asked again for a month: each search can cost money."""
+    term = weight_term(unit, food)
+    if not term:
+        return None, "not_found"
+    if row := known(unit, food, group_id):
+        return row, ""
+    since = (date.today() - _ASK_AGAIN).isoformat()
+    if not again and str(_misses(group_id)[1].get(f"{unit}|{term}", "")) > since:
+        return None, "not_found"
+
+    db.session.commit()         # nothing held open while others are asked
+    answer, why = _from_edibl(unit, term)
+    looked = why == "not_found"
+    try:
+        if answer:
+            row = UnitConversion(
+                unit=unit, food_term=term, grams_per_unit=answer[0],
+                source="web" if answer[1] else "edibl", source_url=answer[1],
+                confidence=0.7, status="pending", group_id=group_id)
+            db.session.add(row)
+        elif websearch.enabled():
+            row = learn(unit, food, group_id)
+            if row:         # agreeing pages or not, a person decides
+                row.status = "pending"
+            # Its search answers a failure and an empty page alike, so only Edibl's
+            # "nothing" is remembered.
+            why = "not_found"
+        if row is None and looked:
+            remember_miss(group_id, unit, term)
+        db.session.commit()
+    except IntegrityError:      # the same pair, asked twice at once
+        db.session.rollback()
+        row = known(unit, food, group_id)
+    return row, "" if row else why
+
+
 def learn_for_lines(displays: list[str], group_id: str | None, *, settings=None) -> int:
     """Look up conversions for the unit+food pairs these lines actually use.
 
@@ -235,7 +392,7 @@ def learn_for_lines(displays: list[str], group_id: str | None, *, settings=None)
         # A pair the shipped tables already answer needs no lookup.
         if units.to_grams(display) is not None:
             continue
-        term = food_term(parsed["rest"])
+        term = weight_term(parsed["unit"], parsed["rest"])
         key = (parsed["unit"], term)
         if not term or key in seen:
             continue

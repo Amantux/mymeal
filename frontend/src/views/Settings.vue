@@ -816,7 +816,7 @@ async function findOllama() {
       of anything on this list.
     </p>
     <p v-if="!conversions.length" class="muted" style="font-size:.85rem">
-      Nothing learned yet. This fills in on its own as you import recipes.
+      Nothing learned yet. This fills in as you import recipes or turn on Weights in one.
     </p>
     <ul v-else class="conv">
       <li v-for="c in conversions" :key="c.id" :class="{ pending: c.status === 'pending' }">
@@ -824,7 +824,7 @@ async function findOllama() {
         <span class="tnum weight">{{ c.gramsPerUnit }} g</span>
         <span class="prov">
           <a v-if="c.sourceUrl" :href="c.sourceUrl" target="_blank" rel="noopener noreferrer">found on the web ↗</a>
-          <span v-else class="muted">{{ c.source === 'user' ? 'you set this' : 'found on the web' }}</span>
+          <span v-else class="muted">{{ c.source === 'user' ? 'you set this' : c.source === 'edibl' ? 'from Edibl' : 'found on the web' }}</span>
           <span v-if="c.status === 'pending'" class="badge">not used yet</span>
         </span>
         <span class="acts">

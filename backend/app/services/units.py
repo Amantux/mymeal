@@ -1114,6 +1114,46 @@ def _density_for(text: str) -> float | None:
     return None
 
 
+# Words that name a grade or an origin and leave the weight of a spoonful alone:
+# "Ceylon" cinnamon is ground cinnamon to a scale. Per food and written out, never
+# "ignore any unknown word": that rule weighed puffed rice as rice.
+# head -> (the name the reference data knows, words that may stand beside it)
+_SAME_WEIGHT = {
+    "cinnamon": ("ground cinnamon", frozenset({
+        "ground", "powdered", "ceylon", "cassia", "saigon", "vietnamese",
+        "indonesian", "korintje"})),
+    "molasses": ("molasses", frozenset({
+        "dark", "light", "mild", "robust", "fancy", "unsulphured", "unsulfured"})),
+}
+
+# How much of these fits in a spoon depends on the brand, by a factor of two, so
+# table salt's figure is not shown for them.
+_LOOSE_SALTS = frozenset({"kosher", "flaky", "flake", "flakes", "coarse", "rock",
+                          "maldon", "diamond", "morton"})
+
+
+def _name_words(food_text: str) -> list[str]:
+    """The words of the food's name: no brackets, nothing after a comma."""
+    head = re.sub(r"\([^()]*\)", " ", food_text or "").split(",")[0]
+    return re.findall(r"[^\W\d_]+", head.lower())
+
+
+def _weighs_as(food_text: str) -> str | None:
+    """The reference name for a variety that weighs the same, or None. For volume
+    units only: what is measured by the spoon is ground, whether it says so or not."""
+    words = _name_words(food_text)
+    for head, (name, beside) in _SAME_WEIGHT.items():
+        if words and words[-1] == head and beside.issuperset(words[:-1]):
+            return name
+    return None
+
+
+def _is_loose_salt(food_text: str) -> bool:
+    # The whole text: "salt (kosher)" and "salt, preferably kosher" say it too.
+    return ("salt" in _name_words(food_text) and not _LOOSE_SALTS.isdisjoint(
+        re.findall(r"[^\W\d_]+", (food_text or "").lower())))
+
+
 def _reference_grams(unit: str, food_text: str) -> float | None:
     """Grams for ONE `unit` of this food from the shared foodcore dataset.
 
@@ -1164,6 +1204,10 @@ def to_grams(text: str, learned=None) -> float | None:
         density = _density_for(p["rest"])
         if density:
             return p["qty"] * _VOLUME_ML[p["unit"]] * density
+        same = _weighs_as(p["rest"])
+        reference = _reference_grams(p["unit"], same) if same else None
+        if reference:
+            return p["qty"] * reference
         # A volume unit with an unknown density can still fall through to a
         # learned value ("1 cup of pitted dates"), so no early return here.
     if learned:
@@ -1177,7 +1221,8 @@ def to_grams(text: str, learned=None) -> float | None:
 
 
 def _format_grams(grams: float) -> str:
-    return f"{round(grams)} g" if grams >= 1 else f"{round(grams, 1)} g"
+    # A tenth matters below 10 g: 1/4 tsp salt is 1.5 g, and "2 g" is a third more.
+    return f"{round(grams)} g" if grams >= 9.95 else f"{max(round(grams, 1), 0.1):g} g"
 
 
 def to_weight_line(text: str, learned=None) -> str:
@@ -1210,18 +1255,88 @@ def annotate_weight(text: str, learned=None) -> str:
     parsed = parse_line(text)
     if dimension(parsed["unit"]) == "weight":
         return text
-    # Spices and herbs are exempt for the same reason measures_for defaults
-    # them to a spoon: "1 tsp oregano (1 g)" is a number no cook can use and
-    # no domestic scale can hit. Deferring to the SAME policy rather than
-    # re-deciding it here is the point -- two places answering "is weight
-    # better for this food" is how they end up disagreeing.
-    affinity = measures_for(parsed["rest"])
-    if affinity is not None and affinity.dimension == "small_volume":
+    if _states_weight(parsed) or _is_loose_salt(parsed["rest"]):
         return text
     grams = to_grams(text, learned=learned)
     if grams is None:
         return text
     return f"{text.strip()} ({_format_grams(grams)})"
+
+
+_GRAMS = r"(\d+(?:\.\d+)?)\s*(?:g|grams?)\b"
+# A weight the author put beside a volume: "3/4 cup (150 g) sugar", "1 cup / 120 g
+# flour", "1/2 cup or 100 g butter" in front of the food; "sugar (150 g), sifted" behind.
+_WRITTEN_BEFORE = re.compile(rf"^(?:\(\s*{_GRAMS}\s*\)|(?:/|or\s)\s*{_GRAMS})\s*", re.I)
+_WRITTEN_AFTER = re.compile(rf"\s*\(\s*{_GRAMS}\s*\)\s*(?=,|$)", re.I)
+_ANY_WEIGHT = re.compile(r"\d\s*(?:g|grams?|kg|oz|ounces?|lbs?|pounds?)\b", re.I)
+
+
+def _states_weight(parsed: dict) -> bool:
+    """Does the line name a weight beside its amount, in whatever way? Then ours would
+    contradict it, or belong to another food ("1 cup sugar or 100 g honey")."""
+    return bool(_ANY_WEIGHT.search(f"{parsed['rest']} | {parsed['alt'] or ''}"))
+
+
+def _written_grams(parsed: dict) -> tuple[float, str] | None:
+    """``(grams, food)`` when a line by volume states ONE weight plainly."""
+    if dimension(parsed["unit"]) != "volume" or parsed["range_hi"]:
+        return None
+    rest = parsed["rest"]
+    for found, left in ((_WRITTEN_BEFORE.search(rest), _WRITTEN_BEFORE.sub("", rest)),
+                        (_WRITTEN_AFTER.search(rest), _WRITTEN_AFTER.sub("", rest, count=1)),
+                        (re.fullmatch(_GRAMS, parsed["alt"] or "", re.I), rest)):
+        if found and not _ANY_WEIGHT.search(left):
+            return float(next(filter(None, found.groups()))), left
+    return None
+
+
+def weight_first(text: str, factor: float = 1.0, learned=None) -> tuple[str, str, str] | None:
+    """``(weight, food, measure)`` for showing a line with its weight in the amount
+    column, or None when it has none to show or is written by weight already.
+
+    ``text`` is the recipe's own line and ``factor`` the serving scale. The weight is
+    multiplied here and not read from the scaled line, which keeps a bracket as it was
+    and turns less than 1/8 tsp into "About 1/8 tsp"."""
+    parsed = parse_line(text)
+    if (parsed["qty"] is None or parsed["prefix"] or dimension(parsed["unit"]) == "weight"
+            or _is_loose_salt(parsed["rest"])):
+        return None
+    line = scale_line(text, factor)
+    scaled = parse_line(line)
+    amount, unit, _ = split_amount(line)
+    if amount and scaled["range_hi"]:
+        amount += f"\u2013{format_qty_for_unit(scaled['range_hi'], scaled['unit'])}"
+        unit = pluralize_unit(scaled["unit"], scaled["range_hi"])
+    measure = f"{amount} {unit}".strip()
+
+    if written := _written_grams(parsed):
+        return _format_grams(written[0] * factor), written[1], measure
+    if _states_weight(parsed):
+        return None
+    if dimension(parsed["unit"]) == "volume":
+        grams = to_grams(text, learned=learned)
+        grams = grams and grams * factor
+    else:                       # a count: as many as the line says after rounding
+        grams = to_grams(line, learned=learned)
+    if not grams:
+        return None
+    weight = _format_grams(grams)
+    if parsed["range_hi"] and parsed["qty"]:
+        most = _format_grams(grams * parsed["range_hi"] / parsed["qty"])
+        weight = f"{weight.removesuffix(' g')}\u2013{most}"
+    return weight, parsed["rest"], measure
+
+
+def weight_to_find(text: str, learned=None) -> tuple[str, str] | None:
+    """``(unit, food)`` when this line has a measure but no weight, and looking one
+    up could help. None otherwise."""
+    parsed = parse_line(text)
+    # Volumes only: Edibl's search has no answer for a clove or a stick.
+    if (parsed["qty"] is None or dimension(parsed["unit"]) != "volume" or not parsed["rest"]
+            or _states_weight(parsed) or _is_loose_salt(parsed["rest"])
+            or to_grams(text, learned=learned) is not None):
+        return None
+    return parsed["unit"], parsed["rest"]
 
 
 # --------------------------------------------------------------------------

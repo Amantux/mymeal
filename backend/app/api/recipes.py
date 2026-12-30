@@ -14,7 +14,7 @@ from sqlalchemy.orm import selectinload
 
 from werkzeug.utils import safe_join
 
-from ..extensions import db
+from ..extensions import db, limiter
 from ..services import videos
 from ..models.base import utcnow
 from ..models import RecipeVideo, Recipe, RecipeIngredient, RecipeStep, Category, Tag, Unit, Food
@@ -1110,6 +1110,25 @@ def _expand_components(out: dict, recipe: Recipe, args) -> None:
         out["expandedComponents"] = groups
 
 
+def _add_weight(ing: dict, original: str, factor: float, learned, group_id):
+    """What a page that puts the weight first needs. ``weightText``,
+    ``weightFood`` and ``weightMeasure``: the amount column, the food beside it and
+    the cup or spoon behind that. ``weightMissing``: the
+    line has a measure and no weight. ``weightFound``: one was looked up and waits
+    for somebody to accept it."""
+    from ..services import conversions, units
+
+    shown = units.weight_first(original, factor, learned)
+    if shown:
+        ing["weightText"], ing["weightFood"], ing["weightMeasure"] = shown
+    elif pair := units.weight_to_find(original, learned):
+        ing["weightMissing"] = True
+        if row := conversions.known(*pair, group_id):
+            ing["weightFound"] = {
+                "id": row.id, "unit": row.unit, "food": row.food_term,
+                "grams": row.grams_per_unit, "sourceUrl": row.source_url}
+
+
 def _apply_view(out: dict, recipe: Recipe, args):
     """Optional read-only transforms driven by query params:
     ?servings=N          → scale ingredient quantities to N servings
@@ -1165,6 +1184,7 @@ def _apply_view(out: dict, recipe: Recipe, args):
         if factor != 1.0:
             ing["scaled"] = line != original
         if to_weight:
+            _add_weight(ing, original, factor, learned, recipe.group_id)
             # Keep the original measure, append the weight in parentheses.
             line = units.annotate_weight(line, learned=learned)
         ing["display"] = line
@@ -1191,6 +1211,29 @@ def _apply_view(out: dict, recipe: Recipe, args):
         ing["altText"] = shown["alt"]
         ing["optional"] = shown["optional"]
         ing["unmeasured"] = shown["unmeasured"]
+
+
+@bp.post("/recipes/<recipe_id>/weights")
+@login_required
+# Each one can be a paid search at the household's AI provider.
+@limiter.limit("20 per minute")
+def find_weight(recipe_id):
+    """Body: {ingredientId, again?}. Look up the weight one line is missing. Answers
+    {found, reason}: the weight itself comes with the recipe, to be accepted there.
+    ``reason`` is "not_found", "busy", "no_search", "failed" or ""."""
+    from ..services import conversions, units
+
+    recipe = _get(recipe_id)
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    row = next((i for i in recipe.ingredients if i.id == data.get("ingredientId")), None)
+    if row is None:
+        abort(404)
+    pair = units.weight_to_find(row.display or "", conversions.resolver(recipe.group_id))
+    if pair is None:
+        return jsonify({"found": True, "reason": ""})
+    found, reason = conversions.find(*pair, recipe.group_id, again=data.get("again") is True)
+    return jsonify({"found": found is not None, "reason": reason})
 
 
 @bp.put("/recipes/<recipe_id>")

@@ -4,6 +4,21 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
+## 1.2.89
+
+- **⚖️ Weights now puts the weight first.** "1/2 tsp salt" reads "3 g salt
+  (1/2 tsp)". It used to add the weight at the end of the line. A weight the
+  recipe states itself is used before one worked out by myMeal.
+- **Spices show their weight too**, and so do varieties of a food myMeal already
+  knows, like Ceylon cinnamon and dark molasses. Small weights have a decimal.
+  Kosher, coarse and flaky salt stay without one: it depends on the brand. So
+  does a line that names a weight myMeal can't read for certain.
+- **A weight nobody knows is looked up when you turn on Weights.** myMeal asks
+  Edibl, which searches the web with the AI provider you set up there; that can
+  cost a little. Each find is shown with the page it came from, and is used once
+  you press "Use it". What Edibl can't find or isn't sure of is left out, and isn't searched for again
+  for a month unless you press "Search again".
+
 ## 1.2.88
 
 Build-only republish; no user-visible change.
