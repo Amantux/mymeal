@@ -97,7 +97,7 @@ def test_a_blank_apikey_on_resave_keeps_the_stored_one(noauth_app, gid):
     otherwise every unrelated save wipes it."""
     app = noauth_app
     c = app.test_client()
-    c.put("/api/v1/ai/job-settings", json={"enrich": {"apiKey": "sk-keep-me"}})
+    c.put("/api/v1/ai/job-settings", json={"enrich": {"provider": "openai", "apiKey": "sk-keep-me"}})
     # apiKey="" explicitly — what a form sends when the field is left empty.
     # Omitting the field instead never exercised the rule at all.
     c.put("/api/v1/ai/job-settings", json={"enrich": {"model": "other", "apiKey": ""}})
@@ -109,7 +109,7 @@ def test_a_blank_apikey_on_resave_keeps_the_stored_one(noauth_app, gid):
 def test_clearing_the_async_key_is_explicit(noauth_app, gid):
     app = noauth_app
     c = app.test_client()
-    c.put("/api/v1/ai/job-settings", json={"enrich": {"apiKey": "sk-gone"}})
+    c.put("/api/v1/ai/job-settings", json={"enrich": {"provider": "openai", "apiKey": "sk-gone"}})
     c.put("/api/v1/ai/job-settings", json={"enrich": {"clearApiKey": True}})
 
     with app.app_context():

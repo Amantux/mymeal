@@ -4,6 +4,12 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
+## 1.2.92
+
+- **A background task set to "Same as chat" uses only chat's server and key.** A key
+  saved for that task before stays saved, but is not used. If you give the task its own
+  provider again, Settings tells you if you need to enter the key again.
+
 ## 1.2.91
 
 - **Text with very long gaps no longer slows myMeal down.** A pasted recipe or a

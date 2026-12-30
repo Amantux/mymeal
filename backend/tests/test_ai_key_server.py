@@ -131,7 +131,8 @@ def test_an_older_key_belongs_to_the_address_in_use_at_the_first_start(ctx, gid)
     for name, value in {"ai_provider": "openai", "openai_base_url": A, "openai_api_key": "k-old",
                         "claude_api_key": "k-claude", "claude_api_key_server": "",
                         "enrich_provider": "ollama", "enrich_base_url": B,
-                        "enrich_api_key": "k-task", "organize_api_key": "k-same"}.items():
+                        "enrich_api_key": "k-task", "organize_provider": "openai",
+                        "organize_api_key": "k-same"}.items():
         db.session.add(Setting(group_id=gid, key=name, value=value))
     db.session.commit()
     assert key(ctx, gid) == ""              # not known yet: not sent
@@ -143,6 +144,34 @@ def test_an_older_key_belongs_to_the_address_in_use_at_the_first_start(ctx, gid)
     pc.set_overrides(gid, base_url=B)
     pc.bind_saved_keys(ctx)                 # the next start does not move it
     assert key(ctx, gid) == ""
+
+
+@pytest.mark.parametrize("left", [{}, {"enrich_base_url": B}])
+def test_a_key_left_on_same_as_chat_is_not_taken_for_chats(ctx, gid, left):
+    """It was entered for another choice, which is no longer known."""
+    for name, value in {"ai_provider": "openai", "openai_base_url": A, "openai_api_key": "k-chat",
+                        "enrich_provider": "", "enrich_api_key": "k-task", **left}.items():
+        db.session.add(Setting(group_id=gid, key=name, value=value))
+    # What 1.2.90 noted at its first start.
+    db.session.add(Setting(group_id=gid, key="openai_api_key_server",
+                           value="http://192.168.1.20:4000\nk-chat"))
+    db.session.add(Setting(group_id=gid, key="enrich_api_key_server",
+                           value="http://192.168.1.20:4000\nk-task"))
+    db.session.commit()
+
+    def sent():
+        p = resolve_job_provider("nutrition", gid)
+        return (p or provider_for_group(gid)).api_key
+    assert sent() == "k-chat"
+    pc.bind_saved_keys(ctx)
+    pc.set_job_prefs(gid, {"enrich": {"provider": "openai", "baseUrl": ""}})
+    assert sent() == "k-chat"
+    pc.set_job_prefs(gid, {"enrich": {"apiKey": "k-new"}})
+    assert sent() == "k-new"
+    pc.set_job_prefs(gid, {"enrich": {"provider": ""}})
+    assert sent() == "k-chat"
+    pc.set_job_prefs(gid, {"enrich": {"provider": "openai"}})
+    assert sent() == "k-new"
 
 
 def test_starting_the_app_does_it(app, gid):

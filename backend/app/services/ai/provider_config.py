@@ -129,7 +129,11 @@ def bind_saved_keys(base) -> None:
                 _save_key(gid, name, over[name], effective_settings(base, gid, provider=p))
         for area in JOB_AREAS:
             name = f"{area}_api_key"
-            if over.get(name) and not _key_server(over, name):
+            if over.get(name) and not over.get(f"{area}_provider"):
+                # Left from another choice, so not for chat's server, which 1.2.90 noted.
+                left = origin(over.get(f"{area}_base_url", "")) or UNKNOWN_SERVER
+                _set(gid, f"{name}_server", f"{left}\n{_mark(over[name])}")
+            elif over.get(name) and not _key_server(over, name):
                 _save_key(gid, name, over[name], _job_settings(base, gid, over, area))
     db.session.commit()
 
@@ -200,7 +204,8 @@ JOB_AREAS = ("enrich", "organize")
 def job_override(gid: str | None, kind: str) -> dict:
     """Stored async override for a background job: provider/model/base_url/api_key.
 
-    Blank fields mean "same as chat", so an unset area behaves exactly as before.
+    Blank fields mean "same as chat". Without a provider that is chat's server and key
+    too: Settings hides an address and a key left from before, and they are not used.
     """
     area = "enrich" if kind == "nutrition" else "organize"
     over = _all(gid) if gid else {}
@@ -208,7 +213,7 @@ def job_override(gid: str | None, kind: str) -> dict:
         "provider": over.get(f"{area}_provider") or None,
         "model": over.get(f"{area}_model") or None,
         "base_url": _job_url(over, area),
-        "api_key": over.get(f"{area}_api_key") or None,
+        "api_key": (over.get(f"{area}_api_key") or None) if over.get(f"{area}_provider") else None,
         "api_key_server": _key_server(over, f"{area}_api_key") or None,
     }
 
