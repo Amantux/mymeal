@@ -9,6 +9,9 @@ whether to hit Update — not for developers reading a diff.
 - **A background task set to "Same as chat" uses only chat's server and key.** A key
   saved for that task before stays saved, but is not used. If you give the task its own
   provider again, Settings tells you if you need to enter the key again.
+- If a background task has its own server and key, open Settings and check that both are
+  right. 1.2.90 could connect such a key to chat's server if the task was set to "Same as
+  chat" when you updated. To be sure, enter the key again.
 
 ## 1.2.91
 

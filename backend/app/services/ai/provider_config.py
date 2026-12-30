@@ -129,12 +129,18 @@ def bind_saved_keys(base) -> None:
                 _save_key(gid, name, over[name], effective_settings(base, gid, provider=p))
         for area in JOB_AREAS:
             name = f"{area}_api_key"
-            if over.get(name) and not over.get(f"{area}_provider"):
-                # Left from another choice, so not for chat's server, which 1.2.90 noted.
-                left = origin(over.get(f"{area}_base_url", "")) or UNKNOWN_SERVER
-                _set(gid, f"{name}_server", f"{left}\n{_mark(over[name])}")
-            elif over.get(name) and not _key_server(over, name):
-                _save_key(gid, name, over[name], _job_settings(base, gid, over, area))
+            if not over.get(name):
+                continue
+            noted = _key_server(over, name)
+            if over.get(f"{area}_provider"):
+                if not noted:
+                    _save_key(gid, name, over[name], _job_settings(base, gid, over, area))
+            elif not noted or noted == server_of(effective_settings(base, gid)):
+                # Left from another choice. 1.2.90 noted chat's server for it, which may
+                # be wrong. The address left may have changed since, so it proves nothing
+                # about a key that has a note.
+                left = "" if noted else origin(over.get(f"{area}_base_url", ""))
+                _set(gid, f"{name}_server", f"{left or UNKNOWN_SERVER}\n{_mark(over[name])}")
     db.session.commit()
 
 

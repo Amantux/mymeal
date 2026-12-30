@@ -5,7 +5,7 @@ import pytest
 from app.extensions import db
 from app.models import Setting
 from app.services.ai import provider_config as pc
-from app.services.ai.base import ProviderError
+from app.services.ai.base import KeyElsewhere, ProviderError
 from app.services.ai.registry import get_provider, provider_for_group, resolve_job_provider
 
 OPENAI = "https://api.openai.com"
@@ -172,6 +172,20 @@ def test_a_key_left_on_same_as_chat_is_not_taken_for_chats(ctx, gid, left):
     assert sent() == "k-chat"
     pc.set_job_prefs(gid, {"enrich": {"provider": "openai"}})
     assert sent() == "k-new"
+
+
+@pytest.mark.parametrize("then", [B, ""])
+def test_a_restart_does_not_move_a_key_of_a_task_that_is_the_same_as_chat(ctx, gid, then):
+    pc.set_overrides(gid, provider="claude", api_key="k-claude")
+    pc.set_job_prefs(gid, {"enrich": {"provider": "openai", "baseUrl": A, "apiKey": "k-a"}})
+    pc.set_job_prefs(gid, {"enrich": {"baseUrl": then}})
+    pc.set_job_prefs(gid, {"enrich": {"provider": ""}})
+    pc.bind_saved_keys(ctx)
+    pc.set_job_prefs(gid, {"enrich": {"provider": "openai"}})
+    with pytest.raises(KeyElsewhere):
+        resolve_job_provider("nutrition", gid)
+    pc.set_job_prefs(gid, {"enrich": {"baseUrl": A}})
+    assert resolve_job_provider("nutrition", gid).api_key == "k-a"
 
 
 def test_starting_the_app_does_it(app, gid):
