@@ -195,6 +195,7 @@ def edit_version(rid, vid):
                 json.loads(v.snapshot or "{}").get("ingredients"),
                 snap["ingredients"], is_household_food(v.group_id), panel_states)
         except ingredient_rows.Unclear as exc:
+            # Its own message, written for the person.
             return jsonify({"error": str(exc)}), 422
     v.snapshot = json.dumps(snap)
     if "label" in data:

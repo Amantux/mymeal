@@ -33,6 +33,7 @@ from urllib.parse import urlparse
 from sqlalchemy.exc import IntegrityError
 
 from ..extensions import db
+from ..logsafe import scrub
 from ..models import Setting
 from ..models.unit_conversion import UnitConversion
 from . import food_resolve, units, websearch
@@ -272,7 +273,7 @@ def learn(unit: str, food: str, group_id: str | None, *, settings=None) -> UnitC
     # later in the import rolls this back with everything else.
     db.session.flush()
     _LOGGER.info("learned conversion: 1 %s %s = %sg (%s, %s)",
-                 canonical, term, best, row.status, confidence)
+                 scrub(canonical), scrub(term), best, row.status, confidence)
     return row
 
 
@@ -491,5 +492,5 @@ def learn_for_lines(displays: list[str], group_id: str | None, *, settings=None)
             # after their recipe was already saved.
             db.session.rollback()
             _LOGGER.warning("conversion lookup failed for %s/%s: %s",
-                            unit, term, exc)
+                            scrub(unit), scrub(term), scrub(exc))
     return learned

@@ -45,32 +45,39 @@ _ING_HEAD = re.compile(
     # The commonest non-English headings. Cheap to recognise, and without them a
     # German or French recipe had its headings imported AS ingredients — worse
     # than the old behaviour, where it went to the model and came back correct.
-    r"|zutaten|ingr(?:e|é)dients?|ingredienti|ingredientes)\b\s*:?\s*$", re.I)
+    r"|zutaten|ingr(?:e|é)dients?|ingredienti|ingredientes)\b\s*(?::\s*)?$", re.I)
 _STEP_HEAD = re.compile(
     r"^(?:method|instructions?|directions?|steps?|preparation|procedure"
     r"|how\s+to\s+make(?:\s+it)?|to\s+make"
-    r"|zubereitung|pr(?:e|é)paration|preparazione|preparaci(?:o|ó)n)\b\s*:?\s*$", re.I)
+    r"|zubereitung|pr(?:e|é)paration|preparazione|preparaci(?:o|ó)n)\b\s*(?::\s*)?$", re.I)
 # Headings that END the recipe body. A trailing "Notes"/"Tips" section was being
 # imported as further method steps, because nothing terminated the step body.
 _TAIL_HEAD = re.compile(
     r"^(?:notes?|tips?|tip[s]?\s*&\s*tricks|variations?|storage|to\s+store"
     r"|make\s+ahead|nutrition(?:\s+information)?|equipment|comments?|reviews?"
-    r"|related|you\s+might\s+also\s+like)\b\s*:?\s*$", re.I)
+    r"|related|you\s+might\s+also\s+like)\b\s*(?::\s*)?$", re.I)
 # A sub-heading inside the ingredient list: "For the sauce:", "Topping:", or a
 # bare "For the topping" with no colon. schema.org has no field for these but
 # RecipeIngredient.section does, so they're captured rather than flattened away.
 # The author's own wording is kept verbatim (minus the colon) — "For the drizzle"
 # is how a recipe book labels it, and rewriting it to "drizzle" would be us
 # editing their text for no gain.
-_SUB_HEAD = re.compile(r"^(?:(?P<colon>.+?)\s*:|for\s+the\s+.+?)\s*$", re.I)
+_SUB_HEAD = re.compile(r"^(?:(?P<colon>.*\S|.)\s*:\s*$|for\s+the\s+\S.*$)", re.I)
 
 _STEP_NUMBER = re.compile(r"^\s*(?:step\s*)?(\d{1,2})\s*[.):\-–]\s+", re.I)
 _HEADING_MAX = 60          # a heading is a short line, not a sentence
 
 # "Serves 8", "Serves: 8-10", "8 servings", "Yield: 12 cookies", "Makes 24"
 _SERVES = re.compile(
-    r"\b(?:serves|servings?|yield|makes|portions?)\b\s*:?\s*(?P<n>\d+)"
-    r"|(?P<n2>\d+)\s*(?:servings?|portions?)\b", re.I)
+    r"\b(?:serves|servings?|yield|makes|portions?)\b ?:? ?(?P<n>\d{1,9})"
+    r"|(?P<n2>\d{1,9}) ?(?:servings?|portions?)\b", re.I)
+
+
+def _serves(line: str):
+    """Spaces are collapsed first: a pattern over a long run of them would be slow."""
+    return _SERVES.search(" ".join(line.split()))
+
+
 # "Prep 20 min", "Cook time: 1 hr 15 mins", "Total: 1 hour"
 _DURATION_LABEL = {
     "prep": ("prep", "preparation", "active", "hands-on", "hands on"),
@@ -762,7 +769,7 @@ def _parse_meta(lines: list[str]) -> dict:
     meta = {"servings": 0, "prepMinutes": 0, "cookMinutes": 0, "totalMinutes": 0,
             "recipeYield": ""}
     for ln in lines:
-        m = _SERVES.search(ln)
+        m = _serves(ln)
         if m and not meta["servings"]:
             meta["servings"] = int(m.group("n") or m.group("n2") or 0)
             meta["recipeYield"] = ln.strip()[:120]
@@ -878,7 +885,8 @@ _SEG_MAX_CHARS = 200       # one absurdly long segment = we read it wrong
 _SEG_NOISE = frozenset((
     "or", "and", "of", "the", "a", "an", "to", "plus", "each", "optional",
 ))
-_PAREN_ASIDE = re.compile(r"\([^)]*\)")
+# An unclosed bracket is matched to the end, so that it is read once, and is left alone.
+_PAREN_ASIDE = re.compile(r"\([^)]*(?P<closed>\))?")
 
 
 def _is_unit_word(word: str) -> bool:
@@ -906,7 +914,7 @@ def _has_food_words(seg: str) -> bool:
 
     "40 grams" on its own is a mis-cut, not an ingredient.
     """
-    rest = _PAREN_ASIDE.sub(" ", seg)
+    rest = _PAREN_ASIDE.sub(lambda m: " " if m["closed"] else m[0], seg)
     return any(w.lower() not in _SEG_NOISE and not _is_unit_word(w)
                for w in re.findall(r"[^\W\d_]{2,}", rest))
 
@@ -1087,7 +1095,7 @@ def _is_meta_line(line: str) -> bool:
     """A header line that states servings, a time, or a rating — not an amount of
     something. These carry numbers, which is exactly why they were being mistaken
     for the start of the ingredient list ("4.5 stars from 230 reviews")."""
-    if _SERVES.search(line):
+    if _serves(line):
         return True
     low = line.lower()
     if any(w in low for w in ("star", "rating", "review", "vote", "comment")):
@@ -1249,4 +1257,4 @@ def parse_pasted(text: str) -> dict | None:
 
 def _looks_like_html(s: str) -> bool:
     """A tag, not merely an angle bracket — "<1 cup" or "a < b" isn't markup."""
-    return bool(re.search(r"<\s*/?\s*[a-zA-Z][a-zA-Z0-9]*[\s/>]", s))
+    return bool(re.search(r"<\s*(?:/\s*)?[a-zA-Z][a-zA-Z0-9]*[\s/>]", s))
