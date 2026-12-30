@@ -386,12 +386,22 @@ def _match_unit(rest: str):
 # `display` stays the single source of truth; scale_line rewrites it whole,
 # alternative included, and DROPS a restatement that has gone stale (keeping
 # "(1 g)" beside a scaled "3 g" would be actively wrong).
-# (?<!\s) starts a match only where a run of spaces starts. Without it each space in a
-# long run is tried as a start, which takes time squared.
-_OPTIONAL_PAREN_RE = re.compile(r"(?:(?<!\s)\s+)?\(\s*optional\s*\)\s*", re.IGNORECASE)
-_OPTIONAL_TAIL_RE = re.compile(r"(?<!\s)(?:\s*[,;]\s*|\s+)optional\s*$", re.IGNORECASE)
-_TRAILING_PAREN_RE = re.compile(r"(?<!\s)\s*\(([^()]*)\)\s*$")
-_OR_RE = re.compile(r"(?<!\s)\s+or\s+", re.IGNORECASE)
+# None of these starts with a run of spaces: each space of a long run would be tried as a
+# start, which takes time squared. What is in front of a match is trimmed in code.
+_OPTIONAL_PAREN_RE = re.compile(r"\(\s*optional\s*\)\s*", re.IGNORECASE)
+_TRAILING_PAREN_RE = re.compile(r"\(([^()]*)\)\s*$")
+_OR_RE = re.compile(r"\sor\s+", re.IGNORECASE)
+
+
+def _without_optional_tail(text: str) -> str | None:
+    """``text`` without ", optional" or " optional" at its end; None when it has neither."""
+    text = text.rstrip()
+    if text[-8:].lower() != "optional":
+        return None
+    head = text[:-8].rstrip()
+    if head.endswith((",", ";")):
+        return head[:-1].rstrip()
+    return head if len(head) < len(text) - 8 else None
 
 
 def _base_amount(qty: float | None, unit: str | None):
@@ -438,7 +448,8 @@ def _split_measure_parts(rest: str, qty: float | None, unit: str | None):
     """``(food, alternative, optional)`` for an ingredient's food text."""
     alt = ""
     optional = bool(_OPTIONAL_PAREN_RE.search(rest))
-    food = _OPTIONAL_PAREN_RE.sub(" ", rest).strip()
+    *before, last = _OPTIONAL_PAREN_RE.split(rest)
+    food = " ".join([*(part.rstrip() for part in before), last]).strip()
 
     # The bare word "optional" and a restated bracket are both anchored at the
     # END, so either one HIDES the other and which one is outermost is up to the
@@ -448,9 +459,10 @@ def _split_measure_parts(rest: str, qty: float | None, unit: str | None):
     # because every pass that does anything makes the string strictly shorter.
     for _ in range(4):
         peeled = False
-        if _OPTIONAL_TAIL_RE.search(food):
+        without = _without_optional_tail(food)
+        if without is not None:
             optional, peeled = True, True
-            food = _OPTIONAL_TAIL_RE.sub("", food)
+            food = without
         # A trailing bracket holding NOTHING BUT the line's own amount again.
         # In the SAME unit it is a pure duplicate of the first column and is the
         # one piece deleted rather than reported — after scaling it would not
@@ -552,7 +564,7 @@ def parse_line(text: str) -> dict:
         return {"qty": None, "unit": None, "rest": raw, "range_hi": None,
                 "prefix": "", "alt": "",
                 "optional": bool(_OPTIONAL_PAREN_RE.search(raw)
-                                 or _OPTIONAL_TAIL_RE.search(raw))}
+                                 or _without_optional_tail(raw) is not None)}
     qty = _parse_number(m.group("qty"))
     unit, rest = _match_unit(body[m.start("rest"):].strip())
     hi = _parse_number(m.group("qty_hi")) if m.group("qty_hi") else None
@@ -1300,7 +1312,7 @@ _GRAMS = r"(\d+(?:\.\d+)?)\s*(?:g|grams?)\b"
 # A weight the author put beside a volume: "3/4 cup (150 g) sugar", "1 cup / 120 g
 # flour", "1/2 cup or 100 g butter" in front of the food; "sugar (150 g), sifted" behind.
 _WRITTEN_BEFORE = re.compile(rf"^(?:\(\s*{_GRAMS}\s*\)|(?:/|or\s)\s*{_GRAMS})\s*", re.I)
-_WRITTEN_AFTER = re.compile(rf"(?<!\s)\s*\(\s*{_GRAMS}\s*\)\s*(?=,|$)", re.I)
+_WRITTEN_AFTER = re.compile(rf"\(\s*{_GRAMS}\s*\)\s*(?=,|$)", re.I)
 _SECOND_AMOUNT = re.compile(r"(?:\bplus\b|\band\b|&|\+)\s*(?:\d|[¼-¾⅐-⅞]|an?\b)", re.I)
 _ANY_WEIGHT = re.compile(r"\d\s*(?:g|grams?|kg|oz|ounces?|lbs?|pounds?)\b", re.I)
 
@@ -1318,8 +1330,9 @@ def _written_grams(parsed: dict) -> tuple[float, str] | None:
     if dimension(parsed["unit"]) != "volume" or parsed["range_hi"]:
         return None
     rest = parsed["rest"]
+    after = _WRITTEN_AFTER.search(rest)
     for found, left in ((_WRITTEN_BEFORE.search(rest), _WRITTEN_BEFORE.sub("", rest)),
-                        (_WRITTEN_AFTER.search(rest), _WRITTEN_AFTER.sub("", rest, count=1)),
+                        (after, after and rest[:after.start()].rstrip() + rest[after.end():]),
                         (re.fullmatch(_GRAMS, parsed["alt"] or "", re.I), rest)):
         if found and not _ANY_WEIGHT.search(left):
             return float(next(filter(None, found.groups()))), left

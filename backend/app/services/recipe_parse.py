@@ -69,8 +69,15 @@ _HEADING_MAX = 60          # a heading is a short line, not a sentence
 
 # "Serves 8", "Serves: 8-10", "8 servings", "Yield: 12 cookies", "Makes 24"
 _SERVES = re.compile(
-    r"\b(?:serves|servings?|yield|makes|portions?)\b\s*(?::\s*)?(?P<n>\d+)"
-    r"|(?<!\d)(?P<n2>\d+)\s*(?:servings?|portions?)\b", re.I)
+    r"\b(?:serves|servings?|yield|makes|portions?)\b ?:? ?(?P<n>\d{1,9})"
+    r"|(?P<n2>\d{1,9}) ?(?:servings?|portions?)\b", re.I)
+
+
+def _serves(line: str):
+    """Spaces are collapsed first: a pattern over a long run of them would be slow."""
+    return _SERVES.search(" ".join(line.split()))
+
+
 # "Prep 20 min", "Cook time: 1 hr 15 mins", "Total: 1 hour"
 _DURATION_LABEL = {
     "prep": ("prep", "preparation", "active", "hands-on", "hands on"),
@@ -762,7 +769,7 @@ def _parse_meta(lines: list[str]) -> dict:
     meta = {"servings": 0, "prepMinutes": 0, "cookMinutes": 0, "totalMinutes": 0,
             "recipeYield": ""}
     for ln in lines:
-        m = _SERVES.search(ln)
+        m = _serves(ln)
         if m and not meta["servings"]:
             meta["servings"] = int(m.group("n") or m.group("n2") or 0)
             meta["recipeYield"] = ln.strip()[:120]
@@ -1088,7 +1095,7 @@ def _is_meta_line(line: str) -> bool:
     """A header line that states servings, a time, or a rating — not an amount of
     something. These carry numbers, which is exactly why they were being mistaken
     for the start of the ingredient list ("4.5 stars from 230 reviews")."""
-    if _SERVES.search(line):
+    if _serves(line):
         return True
     low = line.lower()
     if any(w in low for w in ("star", "rating", "review", "vote", "comment")):

@@ -20,11 +20,12 @@ GAP = " " * N
     (recipe_parse._SUB_HEAD.match, f"a{GAP}x"),
     (recipe_parse._SUB_HEAD.match, f"for the {GAP}a{GAP}\n"),
     (recipe_parse._ING_HEAD.match, f"ingredients{GAP}x"),
-    (recipe_parse._SERVES.search, f"serves{GAP}x"),
-    (recipe_parse._SERVES.search, "0" * N + "x"),
+    (recipe_parse._serves, f"serves{GAP}x"),
+    (recipe_parse._serves, "0" * N + "x"),
     (recipe_parse._has_food_words, "(" * N),
     (recipe_parse._looks_like_html, f"<{GAP}!"),
     (_parse_bulk_item_line, f"0{GAP}\nx"),
+    (_parse_bulk_item_line, "0" * 4000 + "\nx"),
 ])
 def test_a_long_run_is_read_quickly(read, text):
     start = time.process_time()
