@@ -38,6 +38,10 @@ class ProviderError(RuntimeError):
     """Raised when a provider is misconfigured or the upstream call fails."""
 
 
+class KeyElsewhere(ProviderError):
+    """There is a key, but for another server. ``str()`` is for the person."""
+
+
 class ModelNotFound(ProviderError):
     """The server answered that it has no such model. Every other call would get the same
     answer, so a job stops instead of skipping the item. ``str()`` is for the person."""

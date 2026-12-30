@@ -65,6 +65,28 @@ function showSaved() {
 const moved = () => form.baseUrl !== (shown.value.baseUrl || '')
 const sendsAddress = () => !!form.apiKey || moved()
 const address = () => (sendsAddress() ? { baseUrl: form.baseUrl } : {})
+// A key goes only to the server it was entered for. Says so before Save, for the address
+// in the box; `at` is where a blank one leads.
+function originOf(url) {
+  try { const u = new URL(url.trim()); return u.protocol.startsWith('http') ? u.origin : '' } catch { return '' }
+}
+function keyNote(typed, baseUrl, at, keyServers) {
+  const server = baseUrl ? originOf(baseUrl) : at
+  if (typed || !server || !keyServers?.length || keyServers.includes(server)) return ''
+  return `The API key is for ${keyServers[0]} and is not sent to ${server}. Enter the key for this server if it needs one.`
+}
+const chatKeyNote = computed(() => (form.provider
+  ? keyNote(form.apiKey, form.baseUrl, shown.value.defaultServer, shown.value.keyServers) : ''))
+// A task uses its own key, or chat's for the same provider, whichever is for its server.
+function jobKeyNote(area) {
+  const v = jobAi.value[area]
+  if (!v.provider) return ''        // same as chat, which has its own note
+  const chat = savedAi.value.connections?.[v.provider]
+  const at = (chat?.baseUrl && originOf(chat.baseUrl)) || chat?.defaultServer
+  const own = v.clearApiKey ? [] : v.keyServers || []
+  // Claude has no address of its own: one left in the box does nothing.
+  return keyNote(v.apiKey, v.provider === 'claude' ? '' : v.baseUrl, at, [...own, ...(chat?.keyServers || [])])
+}
 const probeBody = () => ({ provider: form.provider, ...address(), apiKey: form.apiKey || undefined })
 // Re-probe (debounced) as the host is typed, so the available models appear
 // without hunting for a button — the whole point of the Ollama setup.
@@ -690,6 +712,7 @@ async function findOllama() {
             <!-- Clearing also makes the provider the active one, so only for that one. -->
             <button v-if="apiKeySet && form.provider === savedAi.provider" type="button" class="linkish" @click="clearKey">Clear saved key</button>
           </span>
+          <span v-if="chatKeyNote" class="help err key-note">{{ chatKeyNote }}</span>
         </label>
 
         <label class="field">
@@ -768,6 +791,7 @@ async function findOllama() {
         <button v-if="jobAi[area.k].apiKeySet" type="button" class="secondary sm"
                 @click="clearJobKey(area.k)">Clear</button>
       </div>
+      <p v-if="jobKeyNote(area.k)" class="help err key-note">{{ jobKeyNote(area.k) }}</p>
     </div>
     <div class="row" style="margin-top:8px">
       <button type="button" class="secondary" :disabled="jobAiSaving" @click="saveJobAi">

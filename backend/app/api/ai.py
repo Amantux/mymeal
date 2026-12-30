@@ -14,10 +14,10 @@ from ..extensions import db, limiter
 from ..logsafe import scrub
 from ..services import conversions, ingredient_ai, ingredient_rows, recipe_complete
 from ..models import Recipe, MealPlanEntry
-from ..auth import login_required, owner_required, current_group
+from ..auth import login_required, owner_required, current_group, current_user
 from ..schemas.serializers import recipe_out, mealplan_entry_out
 from ..utils import unique_slug
-from ..services.ai.base import ProviderError, safe_upstream_detail
+from ..services.ai.base import KeyElsewhere, ProviderError, safe_upstream_detail
 from ..services.ai.registry import get_provider, list_providers
 from ..services.preferences import preferences_text
 from ..services.ai.recipe_import import (
@@ -58,6 +58,13 @@ def discover_ollama_endpoint():
     return jsonify({"found": True, **found})
 
 
+def _no_provider(exc) -> str:
+    if isinstance(exc, KeyElsewhere):
+        return ("the saved AI key is for another server; enter this server's key in "
+                "Settings → AI provider")
+    return "no AI provider is configured"
+
+
 @bp.get("/ai/providers")
 @login_required
 def providers():
@@ -69,7 +76,8 @@ def providers():
 def ai_status():
     """Whether a usable AI provider is configured, for the chat widget's setup
     state. Readable by any member (not just the owner who edits it). Returns the
-    effective provider NAME only — never a key or URL."""
+    effective provider NAME only — never a key or URL — and whether the reason is a key
+    saved for another server."""
     from ..services.ai import registry
     try:
         name = registry._configured_name(registry._effective()) or ""
@@ -77,10 +85,10 @@ def ai_status():
         name = ""
     try:
         get_provider()
-        enabled = True
-    except ProviderError:
-        enabled = False
-    return jsonify({"enabled": enabled, "provider": name})
+        enabled, elsewhere = True, False
+    except ProviderError as exc:
+        enabled, elsewhere = False, isinstance(exc, KeyElsewhere)
+    return jsonify({"enabled": enabled, "provider": name, "keyElsewhere": elsewhere})
 
 
 @bp.get("/ai/chat-settings")
@@ -109,7 +117,11 @@ def get_ai_job_settings():
     categorize + cluster. Blank field = same as chat. Never returns the key —
     only `apiKeySet`."""
     from ..services.ai.provider_config import get_job_prefs
-    return jsonify(get_job_prefs(current_group().id))
+    prefs = get_job_prefs(current_group().id)
+    if not current_user().is_owner:         # it can name chat's server
+        for area in prefs.values():
+            area.pop("keyServers")
+    return jsonify(prefs)
 
 
 @bp.put("/ai/job-settings")
@@ -457,8 +469,8 @@ def generate_recipe_endpoint():
         return jsonify({"error": "describe the recipe you'd like"}), 422
     try:
         provider = get_provider()
-    except ProviderError:
-        return jsonify({"error": "no AI provider is configured"}), 503
+    except ProviderError as exc:
+        return jsonify({"error": _no_provider(exc)}), 503
     try:
         servings = int(data.get("servings") or 0)
     except (TypeError, ValueError):
@@ -490,8 +502,8 @@ def parse_ingredients_endpoint():
     lines = [str(x)[:500] for x in lines][:200]
     try:
         provider = get_provider()
-    except ProviderError:
-        return jsonify({"error": "no AI provider is configured"}), 503
+    except ProviderError as exc:
+        return jsonify({"error": _no_provider(exc)}), 503
     try:
         result = parse_ingredients(lines, provider)
     except ProviderError as exc:
@@ -625,8 +637,8 @@ def photo_to_recipe_endpoint():
         return jsonify({"error": "image too large (max 10 MB)"}), 413
     try:
         provider = get_provider()
-    except ProviderError:
-        return jsonify({"error": "no AI provider is configured"}), 503
+    except ProviderError as exc:
+        return jsonify({"error": _no_provider(exc)}), 503
     b64 = base64.standard_b64encode(data).decode()
     try:
         payload = recipe_from_image(b64, media_type, provider)

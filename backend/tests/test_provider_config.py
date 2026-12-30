@@ -371,9 +371,12 @@ def test_every_provider_shows_its_own_saved_values(noauth_app):
     body = _put(c, {"provider": "claude"}).get_json()
     seen = body["connections"]
     assert set(seen) == {"claude", "openai", "ollama", "ollama_cloud"}
-    assert seen["claude"] == {k: body[k] for k in ("baseUrl", "model", "modelSaved", "apiKeySet", "modelNotice")}
+    assert seen["claude"] == {k: body[k] for k in ("baseUrl", "model", "modelSaved", "apiKeySet", "modelNotice",
+                                                "keyServers", "defaultServer")}
     assert seen["ollama"] == {"baseUrl": "http://192.168.1.9:11434", "model": "qwen3",
-                              "modelSaved": True, "apiKeySet": False, "modelNotice": None}
+                              "modelSaved": True, "apiKeySet": False, "modelNotice": None,
+                              "keyServers": [],
+                              "defaultServer": "http://localhost:11434"}
     assert (seen["claude"]["modelSaved"], seen["ollama_cloud"]["modelSaved"]) == (False, False)
     assert (seen["openai"]["model"], seen["openai"]["apiKeySet"]) == ("gpt-4o-mini", True)
     assert seen["openai"]["modelNotice"]["use"] == "gpt-6-luna"
@@ -409,7 +412,7 @@ def test_an_emptied_address_never_brings_a_key_to_the_wrong_server(noauth_app, p
             eff = probe_config(base, gid, provider=provider, **form)
             return getattr(eff, host), getattr(eff, key)
         assert asks(base_url="", api_key="k-typed") == (default, "k-typed")
-        assert asks(base_url="") == (saved, "k-saved")
+        assert asks(base_url="") == (default, "")
         assert asks() == (saved, "k-saved")
         assert asks(api_key="k-typed") == (saved, "k-typed")
         assert asks(base_url="http://192.168.1.30", api_key="k-typed") == (
