@@ -4,6 +4,16 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
+## 1.2.90
+
+- **🔑 A saved AI key goes only to the server it was entered for.** Change the
+  address in Settings, for chat or for background tasks, and myMeal keeps the
+  key but doesn't send it to the new address. Settings says so and asks for that
+  server's key. Go back to the old address and the key works again.
+  - Keys you already saved stay with the address in use when you update.
+  - A key set in the add-on options goes only to the address set there. If you
+    gave another address in myMeal's Settings, enter the key there too.
+
 ## 1.2.89
 
 - **⚖️ Weights now puts the weight first.** "1/2 tsp salt" reads "3 g salt

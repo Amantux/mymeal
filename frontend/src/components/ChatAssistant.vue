@@ -221,7 +221,10 @@ async function send(text) {
         <div ref="body" class="pbody">
           <div v-if="!msgs.length" class="empty">
             <template v-if="notConfigured">
-              <p class="muted">🔌 No AI provider is set up yet. Choose one — including a
+              <p v-if="aiStatus.keyElsewhere" class="muted">🔑 The saved AI key is for another
+                server, so it isn't sent to the one in use. Enter this server's key in
+                <router-link to="/settings" @click="toggle">Settings → AI provider</router-link>.</p>
+              <p v-else class="muted">🔌 No AI provider is set up yet. Choose one — including a
                 fully-local <strong>Ollama</strong> — in
                 <router-link to="/settings" @click="toggle">Settings → AI provider</router-link>,
                 where you can <strong>Find Ollama</strong> and see its available models.</p>

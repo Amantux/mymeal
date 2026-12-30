@@ -8,7 +8,6 @@ install needs no OpenAI dependency.
 from __future__ import annotations
 
 import json
-import os
 
 from .base import SEARCH_SECONDS, AIProvider, ChatResult, ProviderError, ToolCall
 from .openai_models import (
@@ -24,9 +23,8 @@ class OpenAIProvider(AIProvider):
     def __init__(self, settings=None):
         from .settings_access import resolved
         cfg = resolved(settings)
-        self.api_key = cfg.OPENAI_API_KEY or os.environ.get(
-            "OPENAI_API_KEY"
-        )
+        # OPENAI_API_KEY from the environment is in cfg, when it is for this server.
+        self.api_key = cfg.OPENAI_API_KEY
         self.timeout = cfg.AI_TIMEOUT_SECONDS
         self.base_url = cfg.OPENAI_BASE_URL or None  # optional override
         self.model = cfg.OPENAI_MODEL or default_model(self.base_url)

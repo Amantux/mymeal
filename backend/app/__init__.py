@@ -205,6 +205,13 @@ def _init_schema(app, data_dir):
             _run_migrations(app)
             from .auth import rotate_known_backdoor_passwords
             rotate_known_backdoor_passwords()
+            from .services.ai.provider_config import bind_saved_keys
+            try:
+                bind_saved_keys(app.config["SETTINGS"])
+            except Exception as exc:  # noqa: BLE001 - a key without its server is not sent
+                db.session.rollback()
+                app.logger.error("could not note the servers of saved AI keys: %s",
+                                 type(exc).__name__)
 
 
 def _run_migrations(app):
