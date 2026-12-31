@@ -4,6 +4,10 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
+## 1.2.93
+
+Build-only republish; no user-visible change.
+
 ## 1.2.92
 
 - **A background task set to "Same as chat" uses only chat's server and key.** A key
