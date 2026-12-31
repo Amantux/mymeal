@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, computed, watch } from 'vue'
+import { ref, onBeforeUnmount, onMounted, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, apiUrl, mediaUrl } from '../api'
 import { useUI } from '../stores/ui'
@@ -163,12 +163,16 @@ function resetServings() {
 function splitOne(ing) {
   let rest = ing.restText ?? ing.display ?? ''
   const note = (ing.note || '').trim()
+  // Weights on: the weight is what you scan, and the cup or spoon moves behind the
+  // food. A line with no weight, or written by weight, stays as it is.
+  const first = useWeight.value && !!ing.weightText
+  if (first) rest = ing.weightFood
   // Weight mode appends " (1191 g)" to the line. Hold it aside BEFORE testing for
   // the note, or the test fails and the note silently reverts to being
   // comma-spliced — on exactly the rows a scale user is reading. Only peeled in
   // weight mode, so a food that genuinely ends in brackets is untouched otherwise.
   let weight = ''
-  if (useWeight.value) {
+  if (useWeight.value && !first) {
     const m = rest.match(/\s*(\([^()]*\))\s*$/)
     if (m) {
       weight = m[1]
@@ -188,10 +192,12 @@ function splitOne(ing) {
   // unmeasured — "About 2 cups milk" also has an empty amount cell, but its
   // amount is real and is being shown inside the text beside it.
   const extra = {
-    alt: ing.altText || '',
+    alt: first && ing.altText === ing.weightText ? '' : ing.altText || '',
     optional: !!ing.optional,
-    amount: ing.unmeasured ? '—' : amountOf(ing),
+    source: (first && ing.weightSource) || '',
+    amount: first ? ing.weightText : ing.unmeasured ? '—' : amountOf(ing),
   }
+  if (first && ing.weightMeasure) weight = `(${ing.weightMeasure})`
   const tail = rest.slice(-(note.length + 2))
   if (note && tail.toLowerCase() === `, ${note.toLowerCase()}`) {
     return { ...extra, food: rest.slice(0, rest.length - tail.length), note, weight }
@@ -300,7 +306,75 @@ async function refreshView() {
     scaled.value = null
   }
 }
-watch([viewServings, useWeight], refreshView)
+watch(viewServings, refreshView)
+
+// --- Weights nobody has yet --------------------------------------------------
+//
+// Weights on, and a line has a measure but no weight: it is looked up, one food
+// after another because each can take a minute and Edibl does one at a time. The
+// server remembers what was not found, so opening a recipe again costs nothing.
+// What is found waits below the list, with its page, until somebody uses it.
+const finding = ref('')       // the food being looked up now
+const findNote = ref('')      // why some are still missing
+const using = ref('')
+const nowhere = ref([])       // {id, name} of lines looked for, and nobody knows
+let left = false
+onBeforeUnmount(() => { left = true })
+const FIND_NOTES = {
+  no_search: 'Some weights are missing, and myMeal can’t search for them. In Settings, choose '
+    + 'Claude or OpenAI as the AI provider, or connect Edibl.',
+  busy: 'Edibl is busy with other lookups. Turn Weights off and on in a minute to go on.',
+  failed: 'The search didn’t work. Check the AI provider in Settings, then turn Weights off '
+    + 'and on.',
+}
+const foundWeights = computed(() => !useWeight.value ? [] : [...new Map(
+  plainIngredients.value.filter((i) => i.weightFound)
+    .map((i) => [i.weightFound.id, i.weightFound])).values()])
+const siteOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, '') } catch { return '' } }
+
+async function findWeights(only = null) {
+  if (finding.value) return
+  findNote.value = ''
+  nowhere.value = only ? nowhere.value.filter((n) => n.id !== only) : []
+  const id = recipe.value?.id
+  const here = () => !left && useWeight.value && recipe.value?.id === id && !editing.value
+  const missing = (scaled.value || []).filter((i) => i.weightMissing && !i.weightFound
+    && (!only || i.id === only))
+  try {
+    for (const ing of missing) {
+      if (!here()) return
+      finding.value = ing.restText || ing.display
+      const got = await api.post(`/recipes/${id}/weights`, { ingredientId: ing.id, ...(only && { again: true }) })
+      if (got.found) { if (here()) await refreshView() }
+      else if (got.reason === 'not_found') nowhere.value.push({ id: ing.id, name: finding.value })
+      else { findNote.value = FIND_NOTES[got.reason] || FIND_NOTES.failed; return }
+    }
+  } catch {
+    findNote.value = 'The search didn’t work. Turn Weights off and on to try again.'
+  } finally {
+    finding.value = ''
+  }
+}
+watch(useWeight, async (on) => {
+  findNote.value = ''
+  nowhere.value = []
+  await refreshView()
+  if (on) await findWeights()
+})
+
+// Approved, it is this household's weight for the food in every recipe. Rejected, it is
+// not used and not suggested again unless somebody presses "Search again".
+async function decide(row, status) {
+  using.value = row.id
+  const lines = plainIngredients.value.filter((i) => i.weightFound?.id === row.id)
+  try {
+    await api.put(`/conversions/${row.id}`, { status })
+    await refreshView()
+    if (status === 'confirmed') ui.toast(`Approved. Every recipe now uses ${row.grams} g for ${measureOf(row)}.`)
+    else nowhere.value.push(...lines.map((i) => ({ id: i.id, name: i.restText || i.display })))
+  } catch (e) { ui.error(e.message) } finally { using.value = '' }
+}
+const measureOf = (w) => (w.unit === 'item' ? `1 ${w.food}` : `1 ${w.unit} of ${w.food}`)
 
 // --- Serving controls -------------------------------------------------------
 //
@@ -1455,13 +1529,36 @@ const imageSrc = computed(() =>
               <span class="ing-food">{{ row.food
                 }}<span v-if="row.alt" class="ing-alt">or {{ row.alt }}</span
                 ><span v-if="row.optional" class="ing-alt">· optional</span
-                ><span v-if="row.weight" class="ing-weight">{{ row.weight }}</span
+                ><span v-if="row.weight" class="ing-weight">{{ ` ${row.weight}` }}</span
+                ><a v-if="siteOf(row.source)" class="ing-weight" :href="row.source" target="_blank"
+                  rel="noopener noreferrer" :title="`This weight is from ${siteOf(row.source)}`">source ↗</a
                 ><span v-if="row.note" class="ing-note">· {{ row.note }}</span
                 ><span v-if="row.was" class="ing-was">· was {{ row.was }}</span></span>
             </li>
           </template>
         </ul>
         <p v-else-if="!componentIngredients.length" class="muted">No ingredients listed.</p>
+        <div v-if="useWeight" class="found-weights">
+          <p role="status" class="muted">{{ finding ? `Looking up the weight of ${finding}…` : findNote }}</p>
+          <p v-for="n in nowhere" :key="n.id" class="muted">
+            No weight yet for {{ n.name }}.
+            <button type="button" class="secondary sm" :disabled="!!finding"
+              :aria-label="`Search again for the weight of ${n.name}`"
+              @click="findWeights(n.id)">Search again</button>
+          </p>
+          <p v-for="w in foundWeights" :key="w.id">
+            {{ measureOf(w) }} ≈ {{ w.grams }} g
+            <a v-if="siteOf(w.sourceUrl)" :href="w.sourceUrl" target="_blank"
+               rel="noopener noreferrer">Source: {{ siteOf(w.sourceUrl) }} ↗</a>
+            <span v-else class="muted">from Edibl</span>
+            <button type="button" class="secondary sm" :disabled="!!using"
+              :aria-label="`Approve ${w.grams} g for ${measureOf(w)}`"
+              @click="decide(w, 'confirmed')">Approve</button>
+            <button type="button" class="secondary sm" :disabled="!!using"
+              :aria-label="`Reject ${w.grams} g for ${measureOf(w)}`"
+              @click="decide(w, 'rejected')">Reject</button>
+          </p>
+        </div>
 
         <div v-if="componentIngredients.length" class="components">
           <h3 class="components-h">🔗 Made with these recipes</h3>
@@ -2003,6 +2100,9 @@ label.servings-field { margin: 0; }
    generated content, so copying a row yields readable text. */
 .ing-note { color: var(--muted); margin-left: 6px; }
 .ing-weight { color: var(--muted); margin-left: 6px; }
+.found-weights p { margin: 8px 0 0; font-size: .9rem; }
+.found-weights p:empty { display: none; }
+.found-weights button { margin-left: 8px; }
 /* The base line behind a scaled amount ("· was 200 ml milk"). The WORDS
    carry the difference — muted like the other asides, never colour-alone, so
    the hint survives monochrome, colour-blindness and print. */

@@ -158,6 +158,7 @@ def chat():
     try:
         provider = get_provider()
     except ProviderError as exc:
+        # Our own sentence: providers never put upstream text in a ProviderError.
         return jsonify({"error": str(exc)}), 503
 
     gid = current_group().id
@@ -181,6 +182,7 @@ def chat():
             # never reaches the Timer, which would otherwise record a success.
             db.session.rollback()
             timer.set(ok=False)
+            # Our own sentence: providers never put upstream text in a ProviderError.
             return jsonify({"error": str(exc)}), 502
         timer.set(toolRounds=len(result["trace"]))
 
@@ -227,6 +229,7 @@ def chat_stream():
     try:
         provider = get_provider()
     except ProviderError as exc:
+        # Our own sentence: providers never put upstream text in a ProviderError.
         return jsonify({"error": str(exc)}), 503
 
     gid = current_group().id

@@ -31,9 +31,15 @@ from .openai_models import SHUTDOWN_DATE
 
 _LOGGER = logging.getLogger("mymeal")
 
+SEARCH_SECONDS = 75.0       # one web search, under what a browser waits for
+
 
 class ProviderError(RuntimeError):
     """Raised when a provider is misconfigured or the upstream call fails."""
+
+
+class KeyElsewhere(ProviderError):
+    """There is a key, but for another server. ``str()`` is for the person."""
 
 
 class ModelNotFound(ProviderError):
@@ -180,6 +186,15 @@ class AIProvider(ABC):
         if result.content:
             yield {"type": "delta", "text": result.content}
         yield {"type": "final", "result": result}
+
+    def can_search(self) -> bool:
+        """True when this provider can search the web itself."""
+        return False
+
+    def search_web(self, system: str, prompt: str) -> tuple[str, list]:
+        """One answer from a web search: ``(text, [(url, the page's words or None)])``,
+        a pair for each citation. Costs money, so it is tried once."""
+        raise ProviderError("this AI provider cannot search the web")
 
     def complete_json(
         self, prompt: str, system: str = "", max_tokens: int = 4096

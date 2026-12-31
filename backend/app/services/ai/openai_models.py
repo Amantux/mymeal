@@ -65,3 +65,9 @@ def image_params(model, base_url) -> dict:
     """OpenAI's newer models read a photo at full size and refuse a very large one.
     "high" makes the server scale it down."""
     return {"detail": "high"} if model == DEFAULT_MODEL and asks_openai(base_url) else {}
+
+
+def search_params(model) -> dict:
+    """The same for a web search in the Responses API, which only OpenAI itself is asked
+    for. "none" can make a search worse, and reasoning counts against the output."""
+    return {"reasoning": {"effort": "low"}} if model == DEFAULT_MODEL else {}

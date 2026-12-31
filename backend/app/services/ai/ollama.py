@@ -23,6 +23,7 @@ _LOGGER = logging.getLogger("mymeal")
 
 class OllamaProvider(AIProvider):
     name = "ollama"
+    key_servers = ()        # set when there is a key, but for another server
 
     def __init__(self, settings=None):
         # Settings are resolved once at startup and passed in, rather than each
@@ -34,6 +35,8 @@ class OllamaProvider(AIProvider):
         self.model = cfg.OLLAMA_MODEL
         self.timeout = cfg.AI_TIMEOUT_SECONDS
         self.api_key = getattr(cfg, "OLLAMA_API_KEY", "") or ""
+        if not self.api_key:
+            self.key_servers = getattr(cfg, "KEY_SERVERS", ())
         self._discovered = None
 
     def available(self) -> bool:
@@ -69,10 +72,13 @@ class OllamaProvider(AIProvider):
         NOT echoed. Anything unrecognised still falls back to the redacted
         summary so an unexpected failure is not swallowed.
         """
+        from .provider_config import origin, withheld_text
         where = self._where()
 
         if isinstance(exc, httpx.HTTPStatusError):
             code = exc.response.status_code
+            if code in (401, 403) and self.key_servers:
+                return withheld_text(self.key_servers[0], origin(self.host))
             if code in (401, 403):
                 return (f"{where} rejected the API key. Add or correct the Ollama "
                         f"API key in Settings → AI provider.")

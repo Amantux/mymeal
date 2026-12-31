@@ -4,6 +4,50 @@ All notable changes to the **myMeal add-on**. Home Assistant renders this file
 in the add-on's Changelog tab, so entries are written for someone deciding
 whether to hit Update — not for developers reading a diff.
 
+## 1.2.92
+
+- **A background task set to "Same as chat" uses only chat's server and key.** A key
+  saved for that task before stays saved, but is not used. If you give the task its own
+  provider again, Settings tells you if you need to enter the key again.
+- If a background task has its own server and key, open Settings and check that both are
+  right. 1.2.90 could connect such a key to chat's server if the task was set to "Same as
+  chat" when you updated. To be sure, enter the key again.
+
+## 1.2.91
+
+- **Text with very long gaps no longer slows myMeal down.** A pasted recipe or a
+  list line with thousands of spaces in a row could keep it busy for minutes.
+  Recipes are read exactly as before.
+
+## 1.2.90
+
+- **🔑 A saved AI key goes only to the server it was entered for.** Change the
+  address in Settings, for chat or for background tasks, and myMeal keeps the
+  key but doesn't send it to the new address. Settings says so and asks for that
+  server's key. Go back to the old address and the key works again.
+  - Keys you already saved stay with the address in use when you update.
+  - A key set in the add-on options goes only to the address set there. If you
+    gave another address in myMeal's Settings, enter the key there too.
+
+## 1.2.89
+
+- **⚖️ Weights now puts the weight first.** "1/2 tsp salt" reads "3 g salt
+  (1/2 tsp)". It used to add the weight at the end of the line. A weight the
+  recipe states itself is used before one worked out by myMeal.
+- **Spices show their weight too**, and so do varieties of a food myMeal already
+  knows, like Ceylon cinnamon and dark molasses. Small weights have a decimal.
+  A line that names a weight myMeal can't read for certain gets none.
+- **AI looks up the weights nobody knows, and shows its source.** With Claude or
+  OpenAI as your AI provider, turning on Weights searches the web for each food
+  without one: eggs, garlic cloves and kosher salt too. Without them it asks
+  Edibl. Searches can cost a little.
+- **You approve or reject each find.** It comes with a link to its page.
+  Approved, it is your standard weight for that food in every recipe, and the
+  link stays beside it. Rejected, it isn't used or suggested again. A food
+  without an answer is searched for again after a month, or when you press
+  "Search again". Settings, Learned weights lists them all.
+  Weights found while importing a recipe now wait for your approval too.
+
 ## 1.2.88
 
 Build-only republish; no user-visible change.

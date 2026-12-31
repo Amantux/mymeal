@@ -65,6 +65,28 @@ function showSaved() {
 const moved = () => form.baseUrl !== (shown.value.baseUrl || '')
 const sendsAddress = () => !!form.apiKey || moved()
 const address = () => (sendsAddress() ? { baseUrl: form.baseUrl } : {})
+// A key goes only to the server it was entered for. Says so before Save, for the address
+// in the box; `at` is where a blank one leads.
+function originOf(url) {
+  try { const u = new URL(url.trim()); return u.protocol.startsWith('http') ? u.origin : '' } catch { return '' }
+}
+function keyNote(typed, baseUrl, at, keyServers) {
+  const server = baseUrl ? originOf(baseUrl) : at
+  if (typed || !server || !keyServers?.length || keyServers.includes(server)) return ''
+  return `The API key is for ${keyServers[0]} and is not sent to ${server}. Enter the key for this server if it needs one.`
+}
+const chatKeyNote = computed(() => (form.provider
+  ? keyNote(form.apiKey, form.baseUrl, shown.value.defaultServer, shown.value.keyServers) : ''))
+// A task uses its own key, or chat's for the same provider, whichever is for its server.
+function jobKeyNote(area) {
+  const v = jobAi.value[area]
+  if (!v.provider) return ''        // same as chat, which has its own note
+  const chat = savedAi.value.connections?.[v.provider]
+  const at = (chat?.baseUrl && originOf(chat.baseUrl)) || chat?.defaultServer
+  const own = v.clearApiKey ? [] : v.keyServers || []
+  // Claude has no address of its own: one left in the box does nothing.
+  return keyNote(v.apiKey, v.provider === 'claude' ? '' : v.baseUrl, at, [...own, ...(chat?.keyServers || [])])
+}
 const probeBody = () => ({ provider: form.provider, ...address(), apiKey: form.apiKey || undefined })
 // Re-probe (debounced) as the host is typed, so the available models appear
 // without hunting for a button — the whole point of the Ollama setup.
@@ -186,16 +208,20 @@ async function loadConversions() {
 }
 onMounted(loadConversions)
 
-async function confirmConversion(row) {
+const measureOf = (c) => (c.unit === 'item' ? `1 ${c.foodTerm}` : `1 ${c.unit} of ${c.foodTerm}`)
+
+async function decideConversion(row, status) {
   conversionsBusy.value = row.id
   try {
-    Object.assign(row, await api.put(`/conversions/${row.id}`, { status: 'confirmed' }))
-    ui.toast(`Using ${row.gramsPerUnit} g per ${row.unit} of ${row.foodTerm}`)
+    Object.assign(row, await api.put(`/conversions/${row.id}`, { status }))
+    await loadConversions()     // a cup rejected takes the spoon with it
+    ui.toast(status === 'confirmed' ? `Every recipe now uses ${row.gramsPerUnit} g for ${measureOf(row)}`
+      : `Rejected. ${measureOf(row)} has no weight now`)
   } catch (e) { ui.error(e.message) } finally { conversionsBusy.value = '' }
 }
 
 async function forgetConversion(row) {
-  if (!confirm(`Forget "1 ${row.unit} of ${row.foodTerm} = ${row.gramsPerUnit} g"? `
+  if (!confirm(`Forget "${measureOf(row)} = ${row.gramsPerUnit} g"? `
     + 'Weights using it stop showing, and the next import that needs it looks it up again.')) return
   conversionsBusy.value = row.id
   try {
@@ -686,6 +712,7 @@ async function findOllama() {
             <!-- Clearing also makes the provider the active one, so only for that one. -->
             <button v-if="apiKeySet && form.provider === savedAi.provider" type="button" class="linkish" @click="clearKey">Clear saved key</button>
           </span>
+          <span v-if="chatKeyNote" class="help err key-note">{{ chatKeyNote }}</span>
         </label>
 
         <label class="field">
@@ -756,7 +783,7 @@ async function findOllama() {
         :notice="jobSaved[area.k].modelNotice" :saved="jobSaved[area.k].model" />
       <!-- Its own server + key. Blank = the same one chat uses. -->
       <div v-if="jobAi[area.k].provider" class="row job-row" style="gap:8px;margin-top:6px">
-        <input v-model="jobAi[area.k].baseUrl" style="flex:2"
+        <input v-if="jobAi[area.k].provider !== 'claude'" v-model="jobAi[area.k].baseUrl" style="flex:2"
                placeholder="server, e.g. http://192.168.1.50:11434 (blank = same as chat)" />
         <input v-model="jobAi[area.k].apiKey" type="password" style="flex:1"
                :placeholder="jobAi[area.k].apiKeySet
@@ -764,6 +791,7 @@ async function findOllama() {
         <button v-if="jobAi[area.k].apiKeySet" type="button" class="secondary sm"
                 @click="clearJobKey(area.k)">Clear</button>
       </div>
+      <p v-if="jobKeyNote(area.k)" class="help err key-note">{{ jobKeyNote(area.k) }}</p>
     </div>
     <div class="row" style="margin-top:8px">
       <button type="button" class="secondary" :disabled="jobAiSaving" @click="saveJobAi">
@@ -816,20 +844,22 @@ async function findOllama() {
       of anything on this list.
     </p>
     <p v-if="!conversions.length" class="muted" style="font-size:.85rem">
-      Nothing learned yet. This fills in on its own as you import recipes.
+      Nothing learned yet. This fills in as you import recipes or turn on Weights in one.
     </p>
     <ul v-else class="conv">
       <li v-for="c in conversions" :key="c.id" :class="{ pending: c.status === 'pending' }">
-        <span class="what">1 {{ c.unit }} of {{ c.foodTerm }}</span>
+        <span class="what">{{ measureOf(c) }}</span>
         <span class="tnum weight">{{ c.gramsPerUnit }} g</span>
         <span class="prov">
           <a v-if="c.sourceUrl" :href="c.sourceUrl" target="_blank" rel="noopener noreferrer">found on the web ↗</a>
-          <span v-else class="muted">{{ c.source === 'user' ? 'you set this' : 'found on the web' }}</span>
-          <span v-if="c.status === 'pending'" class="badge">not used yet</span>
+          <span v-else class="muted">{{ c.source === 'user' ? 'you set this' : c.source === 'edibl' ? 'from Edibl' : 'found on the web' }}</span>
+          <span v-if="c.status !== 'confirmed'" class="badge">{{ c.status === 'rejected' ? 'rejected' : 'not used yet' }}</span>
         </span>
         <span class="acts">
-          <button v-if="c.status === 'pending'" type="button" class="secondary"
-            :disabled="conversionsBusy === c.id" @click="confirmConversion(c)">Use it</button>
+          <button v-if="c.status !== 'confirmed'" type="button" class="secondary"
+            :disabled="conversionsBusy === c.id" @click="decideConversion(c, 'confirmed')">Approve</button>
+          <button v-if="c.status !== 'rejected'" type="button" class="secondary"
+            :disabled="conversionsBusy === c.id" @click="decideConversion(c, 'rejected')">Reject</button>
           <button type="button" class="secondary" :disabled="conversionsBusy === c.id"
             @click="forgetConversion(c)">Forget</button>
         </span>

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 
@@ -18,10 +18,10 @@ vi.mock('../../api', () => ({
   streamPost: vi.fn(),
 }))
 
-function statusResponses({ enabled = true, provider = 'claude' } = {}) {
+function statusResponses({ enabled = true, provider = 'claude', keyElsewhere = false } = {}) {
   get.mockImplementation(async (path) => {
     if (path === '/ai/chat-settings') return { stream: false }
-    if (path === '/ai/status') return { enabled, provider }
+    if (path === '/ai/status') return { enabled, provider, keyElsewhere }
     return {}
   })
 }
@@ -46,6 +46,16 @@ beforeEach(() => {
 })
 
 describe('ChatAssistant provider status', () => {
+  it('says when the key is for another server, not that nothing is set up', async () => {
+    statusResponses({ enabled: false, keyElsewhere: true })
+    const wrapper = mountChat()
+    await flushPromises()
+    await wrapper.find('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('for another server')
+    expect(wrapper.text()).not.toContain('No AI provider is set up')
+  })
+
   it('asks the status endpoint on mount', async () => {
     statusResponses()
     mountChat()

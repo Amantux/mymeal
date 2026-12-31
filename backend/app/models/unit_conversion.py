@@ -38,8 +38,8 @@ class UnitConversion(IDMixin, TimestampMixin, db.Model):
     source: Mapped[str] = mapped_column(String(16), default="web")
     source_url: Mapped[str] = mapped_column(String(1024), default="", server_default="")
     confidence: Mapped[float] = mapped_column(Float, default=0.0)
-    # confirmed | pending. A pending row is NEVER used in a calculation; it sits
-    # in the review list until a human accepts it.
+    # confirmed | pending | rejected. Only a confirmed row is used in a calculation. A
+    # pending one waits for a person; a rejected one stays so it is not suggested again.
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
 
     group_id: Mapped[Optional[str]] = mapped_column(

@@ -13,7 +13,8 @@ def test_job_preference_unset_is_none(auth_client, app, gid):
     with app.app_context():
         for kind in ("nutrition", "categorize"):
             assert pc.job_override(gid, kind) == {
-                "provider": None, "model": None, "base_url": None, "api_key": None}
+                "provider": None, "model": None, "base_url": None, "api_key": None,
+                "api_key_server": None}
 
 
 def test_organize_shared_nutrition_separate(auth_client, app, gid):
@@ -57,7 +58,8 @@ def test_job_settings_endpoint_roundtrip_and_validation(auth_client):
         "enrich": {"provider": "ollama", "model": "m1"}, "organize": {}})
     assert r.status_code == 200
     assert r.get_json()["enrich"] == {"provider": "ollama", "model": "m1",
-                                      "baseUrl": "", "apiKeySet": False, "modelNotice": None}
+                                      "baseUrl": "", "apiKeySet": False, "keyServers": [],
+                                      "modelNotice": None}
     assert auth_client.get("/api/v1/ai/job-settings").get_json()["enrich"]["provider"] == "ollama"
     assert auth_client.put("/api/v1/ai/job-settings",
                            json={"enrich": {"provider": "bogus"}}).status_code == 422

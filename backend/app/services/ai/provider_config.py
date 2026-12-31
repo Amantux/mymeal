@@ -10,12 +10,19 @@ Storage is **per provider** — keys are namespaced ``<provider>_<field>`` (e.g.
 key slot would let one vendor's secret be sent to another vendor's endpoint
 when you switch providers. Each provider's config is remembered independently.
 
+A key goes only to the server (scheme, host, port) it was entered for, kept beside it
+as ``<...>_api_key_server``. At another address it stays saved and is not sent. The
+env / add-on key belongs to the env / add-on address in the same way.
+
 Precedence (per field): non-empty DB override  >  env / add-on default.
 """
 from __future__ import annotations
 
 import logging
+import os
 from types import SimpleNamespace
+
+import httpx
 
 from ...extensions import db
 from ...models import Setting
@@ -28,6 +35,7 @@ FIELDS = ("base_url", "model", "api_key")   # per-provider, namespaced
 VALID_PROVIDERS = ("", "claude", "ollama", "ollama_cloud", "openai")
 SECRET_FIELD = "api_key"
 OLLAMA_CLOUD_HOST = "https://ollama.com"
+UNKNOWN_SERVER = "another server"     # kept for a key whose server cannot be told
 
 # Attributes the provider classes read off the settings object. The effective
 # object exposes exactly these, so the provider classes need no change.
@@ -54,6 +62,88 @@ def _set(gid: str, key: str, value: str) -> None:
         db.session.add(Setting(group_id=gid, key=key, value=value))
 
 
+def origin(url: str) -> str:
+    """``scheme://host[:port]``, read by the library that makes the request. "" when it
+    cannot be read. Never any userinfo."""
+    try:
+        u = httpx.URL((url or "").strip())
+        host = u.raw_host.decode()
+    except (httpx.InvalidURL, UnicodeError):
+        return ""
+    if u.scheme not in ("http", "https") or not host:
+        return ""
+    port = "" if u.port in (None, {"http": 80, "https": 443}[u.scheme]) else f":{u.port}"
+    return f"{u.scheme}://{f'[{host}]' if ':' in host else host}{port}"
+
+
+def openai_url(eff) -> str:
+    """With no URL in the settings the SDK reads OPENAI_BASE_URL, then asks OpenAI."""
+    return (eff.OPENAI_BASE_URL or os.environ.get("OPENAI_BASE_URL")
+            or "https://api.openai.com/v1")
+
+
+def server_of(eff) -> str:
+    """The server requests with these settings go to."""
+    p = eff.AI_PROVIDER
+    if p in ("ollama", "ollama_cloud"):
+        return origin(eff.OLLAMA_HOST)
+    if p == "openai":
+        return origin(openai_url(eff))
+    if p == "claude":       # no setting of ours; the SDK reads this one
+        return origin(os.environ.get("ANTHROPIC_BASE_URL") or "https://api.anthropic.com")
+    return ""
+
+
+def withheld_text(key_server: str, server: str) -> str:
+    return (f"The API key is for {key_server}, so it is not sent to "
+            f"{server or 'this address'}. Enter the key for this server in Settings.")
+
+
+def _mark(key: str) -> str:
+    """Enough to tell that a key was replaced. It is kept in the same table as the key."""
+    return key[-6:]
+
+
+def _save_key(gid, name: str, key: str, eff) -> None:
+    _set(gid, name, key)
+    _set(gid, f"{name}_server",
+         f"{server_of(eff) or UNKNOWN_SERVER}\n{_mark(key)}" if key else "")
+
+
+def _key_server(over: dict, name: str) -> str:
+    """The server a saved key is for, or "" when that is not known: also for a key that an
+    earlier version (after a downgrade) put in the place of the one we noted it for."""
+    server, _, mark = over.get(f"{name}_server", "").partition("\n")
+    return server if mark == _mark(over.get(name, "")) else ""
+
+
+def bind_saved_keys(base) -> None:
+    """At startup: a key saved before servers were kept belongs to the address in use."""
+    rows = db.session.query(Setting).filter(
+        Setting.key.endswith("_api_key", autoescape=True), Setting.value != "").all()
+    for gid in {r.group_id for r in rows}:
+        over = _all(gid)
+        for p in VALID_PROVIDERS[1:]:
+            name = _pkey(p, "api_key")
+            if over.get(name) and not _key_server(over, name):
+                _save_key(gid, name, over[name], effective_settings(base, gid, provider=p))
+        for area in JOB_AREAS:
+            name = f"{area}_api_key"
+            if not over.get(name):
+                continue
+            noted = _key_server(over, name)
+            if over.get(f"{area}_provider"):
+                if not noted:
+                    _save_key(gid, name, over[name], _job_settings(base, gid, over, area))
+            elif not noted or noted == server_of(effective_settings(base, gid)):
+                # Left from another choice. 1.2.90 noted chat's server for it, which may
+                # be wrong. The address left may have changed since, so it proves nothing
+                # about a key that has a note.
+                left = "" if noted else origin(over.get(f"{area}_base_url", ""))
+                _set(gid, f"{name}_server", f"{left or UNKNOWN_SERVER}\n{_mark(over[name])}")
+    db.session.commit()
+
+
 def active_provider(base, gid: str | None) -> str:
     over = _all(gid) if gid else {}
     return over.get(KEY_PROVIDER) or base.AI_PROVIDER
@@ -72,7 +162,10 @@ def set_overrides(gid, provider=None, base_url=None, model=None,
     - api_key is written only when a non-empty value is given (so re-saving a
       form that never receives the key back does not wipe it);
     - clear_api_key=True explicitly removes the stored key.
+
+    A key is kept for the address that is saved after this call.
     """
+    from .settings_access import resolved
     if provider is not None:
         _set(gid, KEY_PROVIDER, provider.strip())
 
@@ -83,10 +176,9 @@ def set_overrides(gid, provider=None, base_url=None, model=None,
             _set(gid, _pkey(target, "base_url"), base_url.strip())
         if model is not None:
             _set(gid, _pkey(target, "model"), model.strip())
-        if clear_api_key:
-            _set(gid, _pkey(target, "api_key"), "")
-        elif api_key:  # non-empty only
-            _set(gid, _pkey(target, "api_key"), api_key)
+        if clear_api_key or api_key:  # non-empty only
+            _save_key(gid, _pkey(target, "api_key"), "" if clear_api_key else api_key,
+                      effective_settings(resolved(), gid, provider=target))
     db.session.commit()
 
 
@@ -118,16 +210,29 @@ JOB_AREAS = ("enrich", "organize")
 def job_override(gid: str | None, kind: str) -> dict:
     """Stored async override for a background job: provider/model/base_url/api_key.
 
-    Blank fields mean "same as chat", so an unset area behaves exactly as before.
+    Blank fields mean "same as chat". Without a provider that is chat's server and key
+    too: Settings hides an address and a key left from before, and they are not used.
     """
     area = "enrich" if kind == "nutrition" else "organize"
     over = _all(gid) if gid else {}
     return {
         "provider": over.get(f"{area}_provider") or None,
         "model": over.get(f"{area}_model") or None,
-        "base_url": over.get(f"{area}_base_url") or None,
-        "api_key": over.get(f"{area}_api_key") or None,
+        "base_url": _job_url(over, area),
+        "api_key": (over.get(f"{area}_api_key") or None) if over.get(f"{area}_provider") else None,
+        "api_key_server": _key_server(over, f"{area}_api_key") or None,
     }
+
+
+def _job_url(over: dict, area: str) -> str | None:
+    """"Same as chat" is chat's server too: Settings hides an address left from before."""
+    return (over.get(f"{area}_base_url") or None) if over.get(f"{area}_provider") else None
+
+
+def _job_settings(base, gid, over, area):
+    """Where an area's requests go: its own provider and address, else chat's."""
+    return effective_settings(base, gid, provider=over.get(f"{area}_provider") or None,
+                              base_url=_job_url(over, area))
 
 
 def get_job_prefs(gid: str | None) -> dict:
@@ -139,17 +244,18 @@ def get_job_prefs(gid: str | None) -> dict:
         """About the model the job ends up with, also when the area leaves it blank. An
         area that is the same as chat has chat's own warning."""
         own = {f: over.get(f"{area}_{f}") for f in ("provider", "model", "base_url")}
-        eff = effective_settings(resolved(), gid, provider=own["provider"])
+        eff = _job_settings(resolved(), gid, over, area)
         if eff.AI_PROVIDER != "openai" or not any(own.values()):
             return None
-        eff.OPENAI_BASE_URL = own["base_url"] or eff.OPENAI_BASE_URL
         return shutdown_notice(own["model"] or openai_model(eff), eff.OPENAI_BASE_URL)
 
     return {area: {"provider": over.get(f"{area}_provider", ""),
                    "model": over.get(f"{area}_model", ""),
                    "modelNotice": notice(area),
                    "baseUrl": over.get(f"{area}_base_url", ""),
-                   "apiKeySet": bool(over.get(f"{area}_api_key", ""))}
+                   "apiKeySet": bool(over.get(f"{area}_api_key", "")),
+                   "keyServers": [_key_server(over, f"{area}_api_key") or UNKNOWN_SERVER]
+                   if over.get(f"{area}_api_key") else []}
             for area in JOB_AREAS}
 
 
@@ -161,6 +267,7 @@ def set_job_prefs(gid: str, prefs: dict) -> None:
     blank as "clear" would wipe the key on every unrelated save), and clearing
     is an explicit flag.
     """
+    from .settings_access import resolved
     for area in JOB_AREAS:
         blk = prefs.get(area)
         if not isinstance(blk, dict):
@@ -171,29 +278,48 @@ def set_job_prefs(gid: str, prefs: dict) -> None:
             _set(gid, f"{area}_model", str(blk.get("model") or "")[:100])
         if "baseUrl" in blk:
             _set(gid, f"{area}_base_url", str(blk.get("baseUrl") or "").strip()[:300])
-        if blk.get("clearApiKey"):
-            _set(gid, f"{area}_api_key", "")
-        elif blk.get("apiKey"):          # non-empty only
-            _set(gid, f"{area}_api_key", str(blk["apiKey"]))
+        if blk.get("clearApiKey") or blk.get("apiKey"):          # non-empty only
+            _save_key(gid, f"{area}_api_key",
+                      "" if blk.get("clearApiKey") else str(blk["apiKey"]),
+                      _job_settings(resolved(), gid, _all(gid), area))
     db.session.commit()
 
 
-def effective_settings(base, gid: str | None, provider: str | None = None):
+def effective_settings(base, gid: str | None, provider: str | None = None,
+                       base_url: str | None = None):
     """Env-derived settings with the chosen provider's fields overridden by this
     group's non-empty DB values. Per-provider namespacing means a stored key or
     host for one provider can never leak into another.
 
     ``provider`` forces which provider is resolved (e.g. a background job that runs
     on a different provider than the group's active chat one); default None resolves
-    the group's active provider."""
+    the group's active provider. ``base_url`` is another address than the saved one
+    ("" = the default).
+
+    Only a key for the resulting server is filled in. ``KEY_SERVERS`` says which servers
+    there are keys for."""
     over = _all(gid) if gid else {}
 
     def pick(provider, field, fallback):
         v = over.get(_pkey(provider, field))
+        if field == "base_url" and base_url is not None:
+            v = base_url.strip()
         return v if v else fallback  # non-empty override wins; else env default
+
+    def pick_key(provider, env_key, env_settings):
+        saved = _pkey(provider, "api_key")
+        keys = [(over.get(saved), _key_server(over, saved) or UNKNOWN_SERVER)]
+        if env_key:
+            keys.append((env_key, server_of(env_settings) or UNKNOWN_SERVER))
+        keys = [k for k in keys if k[0]]
+        ns.KEY_SERVERS = [at for _, at in keys]
+        return next((key for key, at in keys if at == server_of(ns)), "")
 
     ns = SimpleNamespace(**{attr: getattr(base, attr) for attr in _PASSTHROUGH})
     ns.AI_PROVIDER = provider or over.get(KEY_PROVIDER) or base.AI_PROVIDER
+    ns.KEY_SERVERS = []
+    env = SimpleNamespace(AI_PROVIDER=ns.AI_PROVIDER, OLLAMA_HOST=base.OLLAMA_HOST,
+                          OPENAI_BASE_URL=base.OPENAI_BASE_URL)
 
     if ns.AI_PROVIDER in ("ollama", "ollama_cloud"):
         p = ns.AI_PROVIDER
@@ -204,14 +330,15 @@ def effective_settings(base, gid: str | None, provider: str | None = None):
         ns.OLLAMA_HOST = pick(p, "base_url", default_host)
         ns.OLLAMA_MODEL = pick(p, "model", base.OLLAMA_MODEL)
         # The env OLLAMA_API_KEY only applies to a local Ollama, not the cloud.
-        ns.OLLAMA_API_KEY = pick(p, "api_key", base.OLLAMA_API_KEY if p == "ollama" else "")
+        ns.OLLAMA_API_KEY = pick_key(p, base.OLLAMA_API_KEY if p == "ollama" else "", env)
     elif ns.AI_PROVIDER == "openai":
         ns.OPENAI_BASE_URL = pick("openai", "base_url", base.OPENAI_BASE_URL)
         ns.OPENAI_MODEL = pick("openai", "model", base.OPENAI_MODEL)
-        ns.OPENAI_API_KEY = pick("openai", "api_key", base.OPENAI_API_KEY)
+        ns.OPENAI_API_KEY = pick_key(
+            "openai", base.OPENAI_API_KEY or os.environ.get("OPENAI_API_KEY"), env)
     elif ns.AI_PROVIDER == "claude":
         ns.CLAUDE_MODEL = pick("claude", "model", base.CLAUDE_MODEL)
-        ns.ANTHROPIC_API_KEY = pick("claude", "api_key", base.ANTHROPIC_API_KEY)
+        ns.ANTHROPIC_API_KEY = pick_key("claude", base.ANTHROPIC_API_KEY, env)
     return ns
 
 
@@ -226,13 +353,13 @@ def _active_view(eff) -> dict:
     p = eff.AI_PROVIDER
     if p in ("ollama", "ollama_cloud"):
         return {"baseUrl": eff.OLLAMA_HOST, "model": eff.OLLAMA_MODEL,
-                "apiKeySet": bool(getattr(eff, "OLLAMA_API_KEY", ""))}
+                "apiKeySet": bool(eff.KEY_SERVERS)}
     if p == "openai":
         return {"baseUrl": eff.OPENAI_BASE_URL, "model": openai_model(eff),
-                "apiKeySet": bool(eff.OPENAI_API_KEY)}
+                "apiKeySet": bool(eff.KEY_SERVERS)}
     if p == "claude":
         return {"baseUrl": "", "model": eff.CLAUDE_MODEL,
-                "apiKeySet": bool(eff.ANTHROPIC_API_KEY)}
+                "apiKeySet": bool(eff.KEY_SERVERS)}
     return {"baseUrl": "", "model": "", "apiKeySet": False}
 
 
@@ -244,7 +371,11 @@ def settings_view(base, gid: str | None) -> dict:
     def view(eff):
         out = _active_view(eff)
         # A default is not the household's choice: the form must not save it as one.
-        return {**out, "modelSaved": bool(over.get(_pkey(eff.AI_PROVIDER, "model"))),
+        # The form compares these with the address in it, to say when a key is not sent.
+        return {**out, "keyServers": eff.KEY_SERVERS,
+                "defaultServer": server_of(effective_settings(
+                    base, gid, provider=eff.AI_PROVIDER, base_url="")),
+                "modelSaved": bool(over.get(_pkey(eff.AI_PROVIDER, "model"))),
                 "modelNotice": (shutdown_notice(out["model"], out["baseUrl"])
                                        if eff.AI_PROVIDER == "openai" else None)}
     return {"provider": eff.AI_PROVIDER, **view(eff),
@@ -268,23 +399,15 @@ def probe_config(base, gid, provider=None, base_url=None, api_key=None):
     # "ollama" kept ollama.com AND carried the cloud API key with it — exactly
     # the cross-provider bleed effective_settings exists to prevent.
     p = (provider or effective_settings(base, gid).AI_PROVIDER or "").strip()
-    eff = effective_settings(base, gid, provider=p)
+    # An emptied address means the default server, as it does on Save.
+    eff = effective_settings(base, gid, provider=p, base_url=base_url)
     eff.AI_PROVIDER = p
-    # An emptied address means the default server, as it does on Save, so a typed key goes
-    # there. Without one it stays the saved server: its key must not go to the default.
-    given = base_url or (api_key and base_url is not None)
-    if p in ("ollama", "ollama_cloud"):
-        if given:
-            eff.OLLAMA_HOST = base_url.strip() or (
-                OLLAMA_CLOUD_HOST if p == "ollama_cloud" else base.OLLAMA_HOST)
-        # Ollama Cloud needs the key to list models; use the form value if given.
-        if api_key:
+    if api_key:             # typed now, for the address in the form
+        if p in ("ollama", "ollama_cloud"):
             eff.OLLAMA_API_KEY = api_key
-    elif p == "openai":
-        if given:
-            eff.OPENAI_BASE_URL = base_url.strip() or base.OPENAI_BASE_URL
-        if api_key:
+        elif p == "openai":
             eff.OPENAI_API_KEY = api_key
+        eff.KEY_SERVERS = []
     return eff
 
 
@@ -295,8 +418,6 @@ def _model_list_hint(exc, provider: str, base_url: str) -> str:
     httpx string leads with the URL, which is almost never the cause and sends
     people looking in the wrong place.
     """
-    import httpx
-
     from .url_guard import UnsafeHostError, is_ollama_cloud_host
 
     where = "Ollama Cloud" if is_ollama_cloud_host(base_url or "") else base_url
@@ -335,8 +456,6 @@ def list_models_result(eff, timeout: float = 12.0) -> dict:
     models" and "your key is wrong" are different problems and looked identical
     in the picker.
     """
-    import httpx
-
     from .url_guard import llm_pinned_get_args, llm_url_ok
 
     p = eff.AI_PROVIDER
@@ -349,7 +468,7 @@ def list_models_result(eff, timeout: float = 12.0) -> dict:
     if p in ("ollama", "ollama_cloud"):
         base_url = (eff.OLLAMA_HOST or "").rstrip("/")
     elif p == "openai":
-        base_url = (eff.OPENAI_BASE_URL or "https://api.openai.com/v1").rstrip("/")
+        base_url = openai_url(eff).rstrip("/")
     else:
         # claude has no list endpoint; the UI falls back to a free-text field.
         return {"models": [], "error": None}
@@ -394,4 +513,8 @@ def list_models_result(eff, timeout: float = 12.0) -> dict:
         # newline crafted to forge a fake log entry — scrub before logging.
         _LOGGER.warning("model list failed for provider=%s at %s: %s",
                         scrub(p), scrub(base_url), scrub(detail))
+        at = getattr(eff, "KEY_SERVERS", [])
+        if (at and server_of(eff) not in at and isinstance(exc, httpx.HTTPStatusError)
+                and exc.response.status_code in (401, 403)):
+            return {"models": [], "error": withheld_text(at[0], server_of(eff))}
         return {"models": [], "error": _model_list_hint(exc, p, base_url)}

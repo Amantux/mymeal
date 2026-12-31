@@ -24,7 +24,7 @@ GAS_MARK_C = {
 # and guessing from magnitude would be wrong for exactly the recipes where it
 # matters. Degrees symbol optional; the word "degrees" accepted.
 _TEMP_RE = re.compile(
-    r"(?P<value>\d{2,3})\s*(?:°|\s*degrees?\s*)?\s*"
+    r"(?P<value>\d{2,3})\s*(?:(?:°|degrees?)\s*)?"
     # Spelled-out units are common in scraped text ("220 degrees celsius").
     # Longest alternatives first so "celsius" wins over a bare "c".
     r"(?P<unit>celsius|centigrade|fahrenheit|[CF])\b",
