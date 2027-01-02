@@ -13,7 +13,7 @@ data/
 *.sqlite3
 
 # Node / frontend build
-node_modules/
+node_modules
 frontend/dist/
 
 # Env
